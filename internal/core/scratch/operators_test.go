@@ -23,6 +23,34 @@ import (
 
 type embeddedValue struct{ Value }
 
+func TestRoundTies(t *testing.T) {
+	for _, tt := range []struct{ input, want float64 }{
+		{-2.5, -2}, {-1.5, -1}, {-0.5, 0}, {0.5, 1}, {1.5, 2},
+		{math.Nextafter(0.5, 0), 0}, {math.Nextafter(1, 0), 1},
+		{math.Nextafter(-1.5, math.Inf(-1)), -2}, {math.Nextafter(-1.5, 0), -1},
+	} {
+		if got := Round(tt.input); got != tt.want {
+			t.Errorf("Round(%g) = %g, want %g", tt.input, got, tt.want)
+		}
+	}
+}
+
+func TestRoundPreservesFloatingPointEdges(t *testing.T) {
+	for _, v := range []float64{-0.1, -0.5, math.Copysign(0, -1)} {
+		if got := Round(v); got != 0 || !math.Signbit(got) {
+			t.Errorf("Round(%g) = %g, want negative zero", v, got)
+		}
+	}
+	for _, v := range []float64{math.MaxFloat64, math.Inf(1), math.Inf(-1)} {
+		if got := Round(v); got != v {
+			t.Errorf("Round(%g) = %g, want %g", v, got, v)
+		}
+	}
+	if got := Round(math.NaN()); !math.IsNaN(got) {
+		t.Errorf("Round(NaN) = %g, want NaN", got)
+	}
+}
+
 func TestLimitPrecision(t *testing.T) {
 	negativeZero := math.Copysign(0, -1)
 	inside := math.Nextafter(1e-9, 0)

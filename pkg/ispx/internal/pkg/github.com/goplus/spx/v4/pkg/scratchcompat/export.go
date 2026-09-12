@@ -65,6 +65,7 @@ func init() {
 			"Div":                     reflect.ValueOf(q.Div),
 			"Equal":                   reflect.ValueOf(q.Equal),
 			"FloorMod":                reflect.ValueOf(q.FloorMod),
+			"Iround":                  reflect.ValueOf(q.Iround),
 			"KeyFromString":           reflect.ValueOf(q.KeyFromString),
 			"LimitPrecision":          reflect.ValueOf(q.LimitPrecision),
 			"ListIndex":               reflect.ValueOf(q.ListIndex),
@@ -95,6 +96,7 @@ func init() {
 		"Div":                     func_Div,
 		"Equal":                   func_Equal,
 		"FloorMod":                func_FloorMod,
+		"Iround":                  func_Iround,
 		"KeyFromString":           func_KeyFromString,
 		"LimitPrecision":          func_LimitPrecision,
 		"ListIndex":               func_ListIndex,
@@ -138,6 +140,10 @@ func func_Equal(ctx ixgo.DirectCallContext) {
 
 func func_FloorMod(ctx ixgo.DirectCallContext) {
 	ctx.SetResult(q.FloorMod(ixgo.DirectCallArg[float64](ctx, 0), ixgo.DirectCallArg[float64](ctx, 1)))
+}
+
+func func_Iround(ctx ixgo.DirectCallContext) {
+	ctx.SetResult(q.Iround(ixgo.DirectCallArg[float64](ctx, 0)))
 }
 
 func func_KeyFromString(ctx ixgo.DirectCallContext) {

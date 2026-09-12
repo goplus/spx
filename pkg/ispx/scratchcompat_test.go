@@ -109,6 +109,12 @@ func main() {
 	if !compat.Equal(number, 3.5) || compat.Compare(items.At(0), "apple") != 0 {
 		panic("wrapped operator arguments")
 	}
+	if !compat.Equal("0x10", 16) || compat.Equal("--1", 1) {
+		panic("number coercion")
+	}
+	if compat.Iround(-1.5) != -1 {
+		panic("negative rounding tie")
+	}
 	if !compat.Equal(spx.NewValue("İ"), "i") || !compat.Contains("ΟΣ", "οσ") || compat.Compare("😀", "\ue000") != -1 {
 		panic("Unicode operator bindings")
 	}
@@ -226,6 +232,7 @@ func TestInterpreterScratchCompat(t *testing.T) {
 						"github.com/goplus/spx/v4/pkg/scratchcompat.Div":                     scratchcompat.Div,
 						"github.com/goplus/spx/v4/pkg/scratchcompat.Equal":                   scratchcompat.Equal,
 						"github.com/goplus/spx/v4/pkg/scratchcompat.FloorMod":                scratchcompat.FloorMod,
+						"github.com/goplus/spx/v4/pkg/scratchcompat.Iround":                  scratchcompat.Iround,
 						"github.com/goplus/spx/v4/pkg/scratchcompat.KeyFromString":           scratchcompat.KeyFromString,
 						"github.com/goplus/spx/v4/pkg/scratchcompat.LimitPrecision":          scratchcompat.LimitPrecision,
 						"github.com/goplus/spx/v4/pkg/scratchcompat.NewList":                 scratchcompat.NewList,

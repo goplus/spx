@@ -26,6 +26,20 @@ import (
 
 const maxEqualityULPs = 2
 
+// Round rounds to the nearest integer with ties toward positive infinity,
+// matching JavaScript's Math.round.
+func Round(v float64) float64 {
+	integer, fraction := math.Modf(v)
+	switch {
+	case fraction >= 0.5:
+		return integer + 1
+	case fraction < -0.5:
+		return integer - 1
+	default:
+		return integer
+	}
+}
+
 // LimitPrecision rounds a coordinate when it is strictly within 1e-9 of an
 // integer. NaN and infinities pass through.
 func LimitPrecision(coordinate float64) float64 {

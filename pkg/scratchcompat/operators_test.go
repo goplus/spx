@@ -27,6 +27,9 @@ import (
 
 // The semantic matrices live in internal/core/scratch; this checks the public facade.
 func TestOperatorDelegation(t *testing.T) {
+	if got := scratchcompat.Iround(-1.5); got != -1 {
+		t.Errorf("Iround(-1.5) = %d, want -1", got)
+	}
 	if got := scratchcompat.LimitPrecision(5e-10); got != 0 {
 		t.Errorf("LimitPrecision = %v", got)
 	}
