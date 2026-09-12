@@ -309,6 +309,34 @@ func TestCompareAndEqual(t *testing.T) {
 	}
 }
 
+func TestCompareExact(t *testing.T) {
+	for _, n := range []float64{0, -1, 1, 116, 1e12, math.MaxFloat64, math.Inf(-1)} {
+		next := math.Nextafter(n, math.Inf(1))
+		if got := CompareExact(n, next); got != -1 {
+			t.Errorf("CompareExact(%g, %g) = %d, want -1", n, next, got)
+		}
+	}
+
+	nan := math.NaN()
+	for _, tt := range []struct {
+		a, b any
+		want int
+	}{
+		{NewValue("116.00000000000001"), 116, 1},
+		{NewValue("116.0"), 116, 0},
+		{nan, 1, 1},
+		{nan, "NaN", 0},
+		{nan, nan, 0},
+	} {
+		if got := CompareExact(tt.a, tt.b); got != tt.want {
+			t.Errorf("CompareExact(%v, %v) = %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+		if got := CompareExact(tt.b, tt.a); got != -tt.want {
+			t.Errorf("CompareExact(%v, %v) = %d, want %d", tt.b, tt.a, got, -tt.want)
+		}
+	}
+}
+
 func TestOutOfRangeListItemDoesNotEqualZero(t *testing.T) {
 	list := NewList(1)
 	item := list.At(17)

@@ -17,8 +17,8 @@
 // Package scratchcompat provides SPX's compatibility helpers for Scratch
 // programs, using List and spx.Value. Converters select them per block.
 //
-// Its operators retain SPX's equality tolerance and NaN-to-zero division;
-// they are not an exact emulation of the Scratch VM.
+// List lookup and spx.Value.Equal retain SPX's numeric tolerance.
+// Use Equal for the Scratch equality operator.
 package scratchcompat
 
 import (
@@ -77,13 +77,12 @@ func CharAt(s string, idx int) string {
 
 // Compare compares numbers when both operands are numeric, otherwise strings
 // ignoring case. It accepts spx.Value and parses numeric strings using Scratch syntax.
-// It returns -1, 0, or 1 without Equal's numeric tolerance.
+// It returns -1, 0, or 1. NaN operands compare as text.
 func Compare(a, b any) int {
-	return scratch.Compare(a, b)
+	return scratch.CompareExact(a, b)
 }
 
-// Equal compares like Compare, allowing up to two ULPs of numeric rounding error.
-// Numeric comparisons involving NaN return false. It accepts spx.Value operands.
+// Equal reports whether Compare returns zero. Numeric equality is exact.
 func Equal(a, b any) bool {
-	return scratch.Equal(a, b)
+	return Compare(a, b) == 0
 }
