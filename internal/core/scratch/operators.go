@@ -18,7 +18,6 @@
 package scratch
 
 import (
-	"encoding/json"
 	"math"
 	"slices"
 	"strings"
@@ -147,24 +146,12 @@ func compareText(v1, v2 any, exact bool) int {
 	return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))
 }
 
-// comparisonText formats numbers as JavaScript String(number) does when
-// Cast.compare falls back to text. JSON uses the same finite number format.
+// Scratch compares all built-in numeric types as JavaScript numbers.
 func comparisonText(value any) string {
-	n, ok := numeric.Float64(value)
-	switch {
-	case !ok:
-		return ToString(value)
-	case n == 0:
-		return "0"
-	case math.IsInf(n, 1):
-		return "Infinity"
-	case math.IsInf(n, -1):
-		return "-Infinity"
-	case math.IsNaN(n):
-		return "NaN"
+	if n, ok := numeric.Float64(value); ok {
+		return formatNumber(n)
 	}
-	b, _ := json.Marshal(n)
-	return string(b)
+	return ToString(value)
 }
 
 func nearlyEqual(a, b float64) bool {
