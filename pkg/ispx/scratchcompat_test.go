@@ -98,6 +98,11 @@ func main() {
 	if stringify(&items) != "APPLE 03.5" || valueNumber.Float() != 3.5 || items.At(1).Raw() != "03.5" {
 		panic("alias identity and methods")
 	}
+	numbers := compat.NewList(1, 2)
+	letters := spx.NewList("你", "好")
+	if numbers.String() != "1 2" || letters.String() != "你好" {
+		panic("list contents separators")
+	}
 	var copied compat.List
 	copied.Init([]any{"init", 7}...)
 	if copied.String() != "init 7" {

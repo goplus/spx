@@ -18,6 +18,34 @@ package scratch
 
 import "testing"
 
+func TestScratchListContents(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		values []any
+		want   string
+	}{
+		{"numbers", []any{1, 2}, "1 2"},
+		{"digit strings", []any{"1", "2"}, "12"},
+		{"mixed", []any{"1", 2}, "1 2"},
+		{"single UTF-16 units", []any{"你", "好"}, "你好"},
+		{"surrogate pair", []any{"😀", "a"}, "😀 a"},
+		{"combining sequence", []any{"e\u0301", "a"}, "e\u0301 a"},
+		{"empty item", []any{"", "a"}, " a"},
+		{"booleans", []any{true, false}, "true false"},
+		{"wrapped strings", []any{NewValue("你"), NewValue("好")}, "你好"},
+		{"wrapped number", []any{NewValue(1), "2"}, "1 2"},
+		{"empty list", nil, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var list List
+			list.Init(tt.values...)
+			if got := list.String(); got != tt.want {
+				t.Errorf("String() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestListInitFromOwnsElementStorage(t *testing.T) {
 	var source, copied List
 	source.Init("first", "second")
@@ -148,9 +176,7 @@ func TestListSetOutOfBoundsIsNoOp(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			list := NewList(1, 2, 3)
 			list.Set(tt.index, 99)
-			if got := list.String(); got != "123" {
-				t.Fatalf("List.Set(%d, 99) changed list to %q, want %q", tt.index, got, "123")
-			}
+			assertListItems(t, &list, []any{1, 2, 3})
 		})
 	}
 
@@ -164,9 +190,7 @@ func TestListSetOutOfBoundsIsNoOp(t *testing.T) {
 func TestListSetLast(t *testing.T) {
 	list := NewList(1, 2, 3)
 	list.Set(ListLast, 9)
-	if got := list.String(); got != "129" {
-		t.Fatalf("List.Set(ListLast, 9) produced %q, want %q", got, "129")
-	}
+	assertListItems(t, &list, []any{1, 2, 9})
 }
 
 func assertListItems(t *testing.T, list *List, want []any) {

@@ -20,6 +20,7 @@ import (
 	"math/rand"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Special list positions retain their SPX values and types.
@@ -75,16 +76,18 @@ func ListItems(list List) []string {
 	return items
 }
 
+// String joins without spaces only when every item is a single UTF-16 code unit string.
 func (p *List) String() string {
-	items := ListItems(*p)
 	sep := ""
-	for _, item := range items {
-		if len(item) != 1 {
+	for _, item := range p.data {
+		text, _ := UnwrapValue(item).(string)
+		// A single UTF-16 code unit takes at most three UTF-8 bytes.
+		if len(text) > 3 || utf8.RuneCountInString(text) != 1 {
 			sep = " "
 			break
 		}
 	}
-	return strings.Join(items, sep)
+	return strings.Join(ListItems(*p), sep)
 }
 
 // Contains returns true if the list contains value.
