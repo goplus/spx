@@ -2153,9 +2153,16 @@ func TestResolveCostumeIndex(t *testing.T) {
 		{name: "negative whole cycle", costume: "-1", want: 0},
 		{name: "negative remainder", costume: "-2", want: 1},
 		{name: "explicit positive sign", costume: "+2", want: 1},
-		{name: "integer overflow", costume: strconv.Itoa(math.MaxInt) + "0", want: -1},
-		{name: "fraction is not an integer", costume: "2.5", want: -1},
-		{name: "whitespace is not trimmed", costume: " 2 ", want: -1},
+		{name: "large numeric string", costume: "1e30", want: 0},
+		{name: "fraction rounds up", costume: "2.5", want: 0},
+		{name: "numeric whitespace", costume: " 2 ", want: 1},
+		{name: "binary", costume: "0b10", want: 1},
+		{name: "hexadecimal", costume: "0x2", want: 1},
+		{name: "numeric infinity", costume: "1e999", want: 0},
+		{name: "no number", costume: " ", want: -1},
+		{name: "negative fraction", costume: "-0.5", want: 1},
+		{name: "next", costume: "next costume", want: 0},
+		{name: "previous", costume: "previous costume", want: 0},
 		{name: "compound signs are not accepted", costume: "--2", want: -1},
 		{name: "invalid", costume: "missing", want: -1},
 	}
@@ -2169,8 +2176,20 @@ func TestResolveCostumeIndex(t *testing.T) {
 	}
 }
 
+func TestResolveCostumeActions(t *testing.T) {
+	sprite := newTestRenderSprite()
+	sprite.costumes = append(sprite.costumes, &costume{name: "third"})
+	sprite.costumeIndex = 2
+	if got := sprite.ResolveCostumeIndex("next costume"); got != 0 {
+		t.Errorf("next after last = %d, want 0", got)
+	}
+	if got := sprite.ResolveCostumeIndex("previous costume"); got != 1 {
+		t.Errorf("previous before last = %d, want 1", got)
+	}
+}
+
 func TestResolveCostumeIndexPrefersNames(t *testing.T) {
-	for _, name := range []string{"2", "0", "-2", " 2 ", strconv.Itoa(math.MaxInt) + "0"} {
+	for _, name := range []string{"2", "0", "-2", " 2 ", "next costume", "previous costume", "2.5", strconv.Itoa(math.MaxInt) + "0"} {
 		t.Run(name, func(t *testing.T) {
 			sprite := newTestRenderSprite()
 			sprite.costumes[0].name = name

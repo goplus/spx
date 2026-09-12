@@ -17,13 +17,11 @@
 package spx
 
 import (
-	"strconv"
-
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/core/scratch"
 )
 
-// ResolveCostumeIndex resolves a costume name or 1-based integer string to an index.
+// ResolveCostumeIndex resolves a Scratch costume name, action, or numeric string to an index.
 //
 // Deprecated: Use [github.com/goplus/spx/v4/pkg/scratchcompat.ResolveCostumeIndex] instead.
 func (p *SpriteImpl) ResolveCostumeIndex(costume string) int {
@@ -33,11 +31,7 @@ func (p *SpriteImpl) ResolveCostumeIndex(costume string) int {
 	if idx := p.findCostume(costume); idx >= 0 {
 		return idx
 	}
-	number, err := strconv.Atoi(costume)
-	if err != nil {
-		return -1
-	}
-	return p.ResolveCostumeNumber(number)
+	return scratch.ParseCostumeIndex(costume, p.costumeIndex, len(p.costumes))
 }
 
 // ResolveCostumeNumber wraps a 1-based Scratch costume number over this sprite's costumes.

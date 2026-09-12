@@ -59,6 +59,9 @@ func main() {
 		if compat.ResolveCostumeIndex(resolver, "3") != 2 || compat.ResolveCostumeIndex(resolver, 3) != 2 {
 			panic("native and interpreted costume resolvers")
 		}
+		if compat.ResolveCostumeIndex(resolver, " 2.5 ") != 2 || compat.ResolveCostumeIndex(resolver, "next costume") != 1 {
+			panic("dynamic costume selectors")
+		}
 	}
 	var game spx.Game
 	var backdrop compat.BackdropResolver = &game
