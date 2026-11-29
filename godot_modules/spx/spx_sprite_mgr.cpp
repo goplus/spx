@@ -87,15 +87,47 @@ constexpr int PIXEL_QUERY_MIN_PARALLEL_TILES = 4;
 // Sensing uses integer world coordinates; keep the phase choice explicit.
 constexpr SamplePointMode SENSING_POINT_MODE = SamplePointMode::INTEGER;
 
+enum class SelfColorSamplingMode {
+	PREMULTIPLIED,
+	STRAIGHT,
+};
+
+// Select the source-pixel representation used by color sensing. Keep
+// PREMULTIPLIED available for compatibility with the previous behavior.
+constexpr SelfColorSamplingMode SELF_COLOR_SAMPLING_MODE = SelfColorSamplingMode::STRAIGHT;
+
 // Direction bits always follow SpritePair's normalized ID order.
 constexpr uint8_t FIRST_TO_SECOND = 1;
 constexpr uint8_t SECOND_TO_FIRST = 2;
 
-static _FORCE_INLINE_ GdFloat color_rgb_distance_squared(const GdColor &p_a, const GdColor &p_b) {
-	const GdFloat dr = p_a.r - p_b.r;
-	const GdFloat dg = p_a.g - p_b.g;
-	const GdFloat db = p_a.b - p_b.b;
-	return dr * dr + dg * dg + db * db;
+static _FORCE_INLINE_ uint8_t scratch_color_channel(GdFloat p_channel) {
+	return static_cast<uint8_t>(Math::round(CLAMP(p_channel, (GdFloat)0.0, (GdFloat)1.0) * 255.0));
+}
+
+static _FORCE_INLINE_ bool scratch_rgb_matches(const GdColor &p_wanted, const GdColor &p_sample) {
+	const uint8_t wanted_r = scratch_color_channel(p_wanted.r);
+	const uint8_t wanted_g = scratch_color_channel(p_wanted.g);
+	const uint8_t wanted_b = scratch_color_channel(p_wanted.b);
+	const uint8_t sample_r = scratch_color_channel(p_sample.r);
+	const uint8_t sample_g = scratch_color_channel(p_sample.g);
+	const uint8_t sample_b = scratch_color_channel(p_sample.b);
+	return (wanted_r & 0xF8) == (sample_r & 0xF8) &&
+			(wanted_g & 0xF8) == (sample_g & 0xF8) &&
+			(wanted_b & 0xF0) == (sample_b & 0xF0);
+}
+
+static _FORCE_INLINE_ bool scratch_source_color_matches(const GdColor &p_wanted, const GdColor &p_sample) {
+	const uint8_t wanted_a = scratch_color_channel(p_wanted.a);
+	const uint8_t sample_a = scratch_color_channel(p_sample.a);
+	return scratch_rgb_matches(p_wanted, p_sample) &&
+			(wanted_a & 0xF0) == (sample_a & 0xF0);
+}
+
+static _FORCE_INLINE_ bool sample_self_color(const Snapshot &p_query, const Vector2 &p_sample_pos, Color &r_color) {
+	if constexpr (SELF_COLOR_SAMPLING_MODE == SelfColorSamplingMode::STRAIGHT) {
+		return SpxPixelQuery::sample(p_query, p_sample_pos, r_color);
+	}
+	return SpxPixelQuery::sample_premultiplied(p_query, p_sample_pos, r_color);
 }
 
 bool capture_sprite_pixels(SpxSprite &p_sprite, Snapshot &r_snapshot, bool p_require_visible, bool p_apply_collision_alpha) {
@@ -1059,17 +1091,17 @@ GdBool SpxSpriteMgr::check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat
 }
 
 GdBool SpxSpriteMgr::check_collision_by_color(GdObj obj, GdColor color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
+	(void)color_threshold;
 	return _check_scene_color_collision(obj,
 			[=](GdColor self) { return !(self.a <= alpha_threshold); },
-			[=](GdColor scene) { return color_rgb_distance_squared(color, scene) < threshold_sq; });
+			[=](GdColor scene) { return scratch_rgb_matches(color, scene); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_colors(GdObj obj, GdColor sprite_color, GdColor target_color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
+	(void)color_threshold;
 	return _check_scene_color_collision(obj,
-			[=](GdColor self) { return !(self.a <= alpha_threshold) && !(color_rgb_distance_squared(sprite_color, self) >= threshold_sq); },
-			[=](GdColor scene) { return color_rgb_distance_squared(target_color, scene) < threshold_sq; });
+			[=](GdColor self) { return !(self.a <= alpha_threshold) && scratch_source_color_matches(sprite_color, self); },
+			[=](GdColor scene) { return scratch_rgb_matches(target_color, scene); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold) {
@@ -1141,7 +1173,7 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 
 	return parallel_any_sample_point(SpxPixelQuery::sample_points(self_query.bounds, SENSING_POINT_MODE), SENSING_POINT_MODE, pixel_collision_sampling_step, [&](const Vector2 &sample_pos) {
 		Color self_color;
-		return SpxPixelQuery::sample_premultiplied(self_query, sample_pos, self_color) &&
+		return sample_self_color(self_query, sample_pos, self_color) &&
 				self_matches(self_color) && scene_matches(SpxPixelQuery::composite(scene_queries, sample_pos));
 	}, String("SPXSceneColorCollision"));
 }
