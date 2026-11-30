@@ -87,15 +87,32 @@ constexpr int PIXEL_QUERY_MIN_PARALLEL_TILES = 4;
 // Sensing uses integer world coordinates; keep the phase choice explicit.
 constexpr SamplePointMode SENSING_POINT_MODE = SamplePointMode::INTEGER;
 
+enum class SelfColorSamplingMode {
+	PREMULTIPLIED,
+	STRAIGHT,
+};
+
+// Select the source-pixel representation used by color sensing. Keep
+// PREMULTIPLIED available for compatibility with the previous behavior.
+constexpr SelfColorSamplingMode SELF_COLOR_SAMPLING_MODE = SelfColorSamplingMode::STRAIGHT;
+
 // Direction bits always follow SpritePair's normalized ID order.
 constexpr uint8_t FIRST_TO_SECOND = 1;
 constexpr uint8_t SECOND_TO_FIRST = 2;
 
-static _FORCE_INLINE_ GdFloat color_rgb_distance_squared(const GdColor &p_a, const GdColor &p_b) {
-	const GdFloat dr = p_a.r - p_b.r;
-	const GdFloat dg = p_a.g - p_b.g;
-	const GdFloat db = p_a.b - p_b.b;
-	return dr * dr + dg * dg + db * db;
+constexpr uint32_t RGB_SIGNIFICANT_BITS_MASK = 0xF8F8F000;
+constexpr uint32_t RGBA_SIGNIFICANT_BITS_MASK = 0xF8F8F0F0;
+
+static _FORCE_INLINE_ bool masked_color_equal(const GdColor &p_wanted, const GdColor &p_sample, uint32_t p_mask) {
+	const uint32_t difference = p_wanted.clamp().to_rgba32() ^ p_sample.clamp().to_rgba32();
+	return (difference & p_mask) == 0;
+}
+
+static _FORCE_INLINE_ bool sample_self_color(const Snapshot &p_query, const Vector2 &p_sample_pos, Color &r_color) {
+	if constexpr (SELF_COLOR_SAMPLING_MODE == SelfColorSamplingMode::STRAIGHT) {
+		return SpxPixelQuery::sample(p_query, p_sample_pos, r_color);
+	}
+	return SpxPixelQuery::sample_premultiplied(p_query, p_sample_pos, r_color);
 }
 
 bool capture_sprite_pixels(SpxSprite &p_sprite, Snapshot &r_snapshot, bool p_require_visible, bool p_apply_collision_alpha) {
@@ -380,7 +397,7 @@ GdBool SpxSpriteMgr::check_collision_with_point(GdObj obj, GdVec2 point, GdBool 
 	}
 
 	Snapshot query;
-	// Scratch keeps point sensing and click picking distinct:
+	// Point sensing and click picking intentionally use different visibility rules:
 	// - click queries respect visibility and ghost alpha
 	// - sensing queries ignore both and use the sprite silhouette directly
 	if (capture_sprite_pixels(*sprite, query, is_click_query, is_click_query) && SpxPixelQuery::load_image(query)) {
@@ -1059,24 +1076,24 @@ GdBool SpxSpriteMgr::check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat
 }
 
 GdBool SpxSpriteMgr::check_collision_by_color(GdObj obj, GdColor color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
+	(void)color_threshold;
 	return _check_scene_color_collision(obj,
 			[=](GdColor self) { return !(self.a <= alpha_threshold); },
-			[=](GdColor scene) { return color_rgb_distance_squared(color, scene) < threshold_sq; });
+			[=](GdColor scene) { return masked_color_equal(color, scene, RGB_SIGNIFICANT_BITS_MASK); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_colors(GdObj obj, GdColor sprite_color, GdColor target_color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
+	(void)color_threshold;
 	return _check_scene_color_collision(obj,
-			[=](GdColor self) { return !(self.a <= alpha_threshold) && !(color_rgb_distance_squared(sprite_color, self) >= threshold_sq); },
-			[=](GdColor scene) { return color_rgb_distance_squared(target_color, scene) < threshold_sq; });
+			[=](GdColor self) { return !(self.a <= alpha_threshold) && masked_color_equal(sprite_color, self, RGBA_SIGNIFICANT_BITS_MASK); },
+			[=](GdColor scene) { return masked_color_equal(target_color, scene, RGB_SIGNIFICANT_BITS_MASK); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold) {
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the mask even when ghosted or hidden.
+	// Color sensing uses the caller's silhouette/color as the mask even when ghosted or hidden.
 	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
@@ -1100,7 +1117,7 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the query mask even when ghosted or hidden.
+	// Color sensing uses the caller's silhouette/color as the query mask even when ghosted or hidden.
 	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
@@ -1141,7 +1158,7 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 
 	return parallel_any_sample_point(SpxPixelQuery::sample_points(self_query.bounds, SENSING_POINT_MODE), SENSING_POINT_MODE, pixel_collision_sampling_step, [&](const Vector2 &sample_pos) {
 		Color self_color;
-		return SpxPixelQuery::sample_premultiplied(self_query, sample_pos, self_color) &&
+		return sample_self_color(self_query, sample_pos, self_color) &&
 				self_matches(self_color) && scene_matches(SpxPixelQuery::composite(scene_queries, sample_pos));
 	}, String("SPXSceneColorCollision"));
 }
