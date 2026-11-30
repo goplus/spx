@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "runtime_version": "4.0.3",
+  "runtime_version": "4.0.4",
   "runtime_abi": 4,
   "release_repository": "goplus/spx",
   "manifest": "runtime-manifest.json",
@@ -27,7 +27,7 @@
   "godot": {
     "repository": "https://github.com/goplus/godot.git",
     "ref": "spx4.4.1",
-    "commit": "311bc8463691b163a96962625dcef8810da298ec",
+    "commit": "38d394da33cc5ea7bfbfa78a4df9b22268812c41",
     "version": "4.4.1.stable"
   },
   "module": {

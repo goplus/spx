@@ -90,6 +90,7 @@ var historicalSPXRuntimeMappings = []spxRuntimeMapping{
 	{spxVersion: "v4.0.0", runtimeVersion: "4.0.0"},
 	{spxVersion: "v4.0.1", runtimeVersion: "4.0.1"},
 	{spxVersion: "v4.0.2", runtimeVersion: "4.0.2"},
+	{spxVersion: "v4.0.3", runtimeVersion: "4.0.3"},
 }
 
 type releaseCatalog struct {
