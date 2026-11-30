@@ -23,6 +23,9 @@ import (
 	"github.com/goplus/spx/v4/internal/engine/ui"
 )
 
+// noBubbleTimeout distinguishes an omitted duration from an explicit zero.
+const noBubbleTimeout Seconds = -1
+
 func (p *SpriteImpl) Ask(question any) {
 	if isDebugInstrEnabled() {
 		spxlog.Debug("Ask: sprite=%s, msg=%v", p.name, question)
@@ -40,7 +43,7 @@ func (p *SpriteImpl) Ask(question any) {
 }
 
 func (p *SpriteImpl) Say__0(word any) {
-	p.SayWith(word, 0)
+	p.SayWith(word, noBubbleTimeout)
 }
 
 func (p *SpriteImpl) Say__1(word any, seconds Seconds) {
@@ -52,7 +55,7 @@ func (p *SpriteImpl) SayWith(word any, __xgo_optional_seconds Seconds) {
 		spxlog.Debug("Say: sprite=%s, msg=%v, secs=%v", p.name, word, __xgo_optional_seconds)
 	}
 	token := p.sayOrThink(word, ui.StyleSay)
-	if __xgo_optional_seconds > 0 {
+	if __xgo_optional_seconds >= 0 {
 		p.waitAndExpireText(__xgo_optional_seconds, token)
 	}
 }

@@ -2413,6 +2413,22 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 	component.stopAll()
 }
 
+func TestSayDistinguishesUntimedFromZeroDuration(t *testing.T) {
+	installAskTestUiMgr(t)
+	_, sprite, component := newBubbleTestSprite()
+
+	sprite.Say__0("untimed")
+	if component.textObj == nil || component.textObj.timedRemovalPending {
+		t.Fatal("untimed Say scheduled bubble removal")
+	}
+
+	sprite.Say__1("zero duration", 0)
+	if component.textObj == nil || !component.textObj.timedRemovalPending {
+		t.Fatal("zero-duration Say did not schedule bubble removal")
+	}
+	component.stopAll()
+}
+
 func TestBubbleRemovalUnlocksBeforeDestroy(t *testing.T) {
 	for _, kind := range []string{"text", "quote"} {
 		for _, removal := range []string{"stop", "expire"} {
