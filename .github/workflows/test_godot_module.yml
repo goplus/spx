@@ -68,7 +68,7 @@ jobs:
     name: Build and test current SPX module
     needs: resolve-inputs
     # Pin the workflow independently from the locked canonical engine source.
-    uses: goplus/godot/.github/workflows/spx_module_checks.yml@311bc8463691b163a96962625dcef8810da298ec
+    uses: goplus/godot/.github/workflows/spx_module_checks.yml@38d394da33cc5ea7bfbfa78a4df9b22268812c41
     with:
       runtime_version: ${{ needs.resolve-inputs.outputs.runtime_version }}
       runtime_abi: ${{ needs.resolve-inputs.outputs.runtime_abi }}
