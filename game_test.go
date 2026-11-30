@@ -2413,20 +2413,90 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 	component.stopAll()
 }
 
-func TestSayDistinguishesUntimedFromZeroDuration(t *testing.T) {
+func TestBubbleDurationOverloadsDistinguishExplicitZero(t *testing.T) {
+	installAskTestUiMgr(t)
+	tests := []struct {
+		name        string
+		call        func(*SpriteImpl)
+		quote       bool
+		wantPending bool
+	}{
+		{"say/untimed overload", func(p *SpriteImpl) { p.Say__0("message") }, false, false},
+		{"say/optional duration omitted", func(p *SpriteImpl) { p.SayWith("message", 0) }, false, false},
+		{"say/explicit zero", func(p *SpriteImpl) { p.Say__1("message", 0) }, false, true},
+		{"think/untimed overload", func(p *SpriteImpl) { p.Think__0("message") }, false, false},
+		{"think/optional duration omitted", func(p *SpriteImpl) { p.ThinkWith("message", 0) }, false, false},
+		{"think/explicit zero", func(p *SpriteImpl) { p.Think__1("message", 0) }, false, true},
+		{"quote/untimed overload", func(p *SpriteImpl) { p.Quote__0("message") }, true, false},
+		{"quote/optional duration omitted", func(p *SpriteImpl) { p.QuoteMsg("message", 0) }, true, false},
+		{"quote with description/untimed overload", func(p *SpriteImpl) { p.Quote__2("message", "description") }, true, false},
+		{"quote with description/optional duration omitted", func(p *SpriteImpl) { p.QuoteMsgEx("message", "description", 0) }, true, false},
+		{"quote/explicit zero", func(p *SpriteImpl) { p.Quote__1("message", 0) }, true, true},
+		{"quote with description/explicit zero", func(p *SpriteImpl) { p.Quote__3("message", "description", 0) }, true, true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, sprite, component := newBubbleTestSprite()
+			test.call(sprite)
+			var pending bool
+			if test.quote {
+				if component.quoteObj == nil {
+					t.Fatal("call did not create a quote bubble")
+				}
+				pending = component.quoteObj.timedRemovalPending
+			} else {
+				if component.textObj == nil {
+					t.Fatal("call did not create a text bubble")
+				}
+				pending = component.textObj.timedRemovalPending
+			}
+			if pending != test.wantPending {
+				t.Fatalf("timed removal pending = %v, want %v", pending, test.wantPending)
+			}
+			component.stopAll()
+		})
+	}
+}
+
+func TestOptionalBubbleDuration(t *testing.T) {
+	tests := []struct {
+		name    string
+		seconds Seconds
+		want    Seconds
+	}{
+		{"positive zero", 0, noBubbleTimeout},
+		{"negative zero", math.Copysign(0, -1), noBubbleTimeout},
+		{"positive", 1.5, 1.5},
+		{"negative", -2, -2},
+		{"positive infinity", math.Inf(1), math.Inf(1)},
+		{"negative infinity", math.Inf(-1), math.Inf(-1)},
+		{"NaN", math.NaN(), math.NaN()},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := optionalBubbleDuration(test.seconds)
+			if got != test.want && !(math.IsNaN(got) && math.IsNaN(test.want)) {
+				t.Fatalf("optionalBubbleDuration(%v) = %v, want %v", test.seconds, got, test.want)
+			}
+		})
+	}
+}
+
+func TestTimedQuoteWithEmptyMessageStopsBubble(t *testing.T) {
 	installAskTestUiMgr(t)
 	_, sprite, component := newBubbleTestSprite()
 
-	sprite.Say__0("untimed")
-	if component.textObj == nil || component.textObj.timedRemovalPending {
-		t.Fatal("untimed Say scheduled bubble removal")
+	sprite.Quote__0("message")
+	if component.quoteObj == nil {
+		t.Fatal("Quote did not create a bubble")
 	}
 
-	sprite.Say__1("zero duration", 0)
-	if component.textObj == nil || !component.textObj.timedRemovalPending {
-		t.Fatal("zero-duration Say did not schedule bubble removal")
+	sprite.Quote__1("", 0)
+	if component.quoteObj != nil {
+		t.Fatal("timed Quote with an empty message did not stop the bubble")
 	}
-	component.stopAll()
 }
 
 func TestBubbleRemovalUnlocksBeforeDestroy(t *testing.T) {
@@ -2471,36 +2541,121 @@ func TestBubbleRemovalUnlocksBeforeDestroy(t *testing.T) {
 }
 
 func TestTimedBubbleEntryPointsScheduleRemoval(t *testing.T) {
+	entryPoints := []struct {
+		name  string
+		quote bool
+		call  func(*SpriteImpl, Seconds)
+	}{
+		{"say", false, func(p *SpriteImpl, secs Seconds) { p.Say__1("say", secs) }},
+		{"think", false, func(p *SpriteImpl, secs Seconds) { p.Think__1("think", secs) }},
+		{"quote", true, func(p *SpriteImpl, secs Seconds) { p.Quote__3("quote", "description", secs) }},
+	}
+	for _, secs := range []Seconds{0, math.Copysign(0, -1), 0.01} {
+		for _, entryPoint := range entryPoints {
+			t.Run(fmt.Sprintf("%s/%g", entryPoint.name, secs), func(t *testing.T) {
+				installAskTestUiMgr(t)
+				currentScheduler := setupRuntimeScheduler(t)
+				clock.Start()
+				game, sprite, component := newBubbleTestSprite()
+
+				done := false
+				thread := currentScheduler.Create(sprite, func(coroutine.Thread) {
+					entryPoint.call(sprite, secs)
+					done = true
+				})
+				currentScheduler.JoinFirstSlice(thread)
+				if done {
+					t.Fatal("timed bubble call did not yield")
+				}
+
+				var bubble bubbleShape
+				if entryPoint.quote {
+					bubble = component.quoteObj
+				} else {
+					bubble = component.textObj
+				}
+				if bubble == nil {
+					t.Fatal("timed call did not create a bubble before yielding")
+				}
+				currentScheduler.Update()
+				if done {
+					t.Fatal("timed bubble call resumed in its issuing frame")
+				}
+
+				clock.Update(secs, 30)
+				currentScheduler.Update()
+				if !done {
+					t.Fatal("timed bubble call did not resume at its deadline")
+				}
+				var pending bool
+				if entryPoint.quote {
+					pending = component.quoteObj != nil && component.quoteObj.timedRemovalPending
+				} else {
+					pending = component.textObj != nil && component.textObj.timedRemovalPending
+				}
+				if !pending {
+					t.Fatal("resumed timed call did not request bubble expiration")
+				}
+
+				bubble.flushPendingRemoval(clock.Frame())
+				shape := bubble.(Shape)
+				if game.scene.findShapeIndex(shape) < 0 {
+					t.Fatal("bubble was removed in its expiration frame")
+				}
+				clock.Update(0, 30)
+				bubble.flushPendingRemoval(clock.Frame())
+				var remaining bool
+				if entryPoint.quote {
+					remaining = component.quoteObj != nil
+				} else {
+					remaining = component.textObj != nil
+				}
+				if remaining || game.scene.findShapeIndex(shape) >= 0 {
+					t.Fatal("bubble was not removed on the frame after expiration")
+				}
+				currentScheduler.Join(thread)
+			})
+		}
+	}
+}
+
+func TestZeroDurationBubbleTokenDoesNotExpireRenewedGeneration(t *testing.T) {
 	installAskTestUiMgr(t)
 	currentScheduler := setupRuntimeScheduler(t)
 	clock.Start()
-	_, sprite, component := newBubbleTestSprite()
+	game, sprite, component := newBubbleTestSprite()
 
 	done := false
 	thread := currentScheduler.Create(sprite, func(coroutine.Thread) {
-		sprite.Say__1("say", 0.01)
-		sprite.Think__1("think", 0.01)
-		sprite.Quote__3("quote", "description", 0.01)
+		sprite.Say__1("old", 0)
 		done = true
 	})
 	currentScheduler.JoinFirstSlice(thread)
+	if done || component.textObj == nil {
+		t.Fatal("zero-duration Say did not yield after creating its bubble")
+	}
+	bubble := component.textObj
+	generation := bubble.generation
+
+	sprite.Say__0("new")
+	if component.textObj != bubble || bubble.generation != generation+1 || bubble.timedRemovalPending {
+		t.Fatal("untimed Say did not renew the bubble while the old call was waiting")
+	}
+
+	clock.Update(0, 30)
 	currentScheduler.Update()
-	if done {
-		t.Fatal("timed bubble calls completed in their issuing frame")
-	}
-	for range 3 {
-		clock.Update(1.0/30, 30)
-		currentScheduler.Update()
-	}
 	if !done {
-		t.Fatal("timed bubble calls did not complete after their deadlines")
+		t.Fatal("zero-duration Say did not resume on the next frame")
 	}
-	if component.textObj == nil || !component.textObj.timedRemovalPending {
-		t.Fatal("timed Think did not schedule text bubble removal")
+	if component.textObj != bubble || bubble.timedRemovalPending {
+		t.Fatal("stale token expired the renewed bubble")
 	}
-	if component.quoteObj == nil || !component.quoteObj.timedRemovalPending {
-		t.Fatal("timed Quote did not schedule quote bubble removal")
+	clock.Update(0, 30)
+	bubble.flushPendingRemoval(clock.Frame())
+	if component.textObj != bubble || game.scene.findShapeIndex(bubble) < 0 {
+		t.Fatal("renewed bubble was removed after the stale call resumed")
 	}
+	currentScheduler.Join(thread)
 	component.stopAll()
 }
 

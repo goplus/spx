@@ -23,7 +23,6 @@ import (
 	"github.com/goplus/spx/v4/internal/engine/ui"
 )
 
-// noBubbleTimeout distinguishes an omitted duration from an explicit zero.
 const noBubbleTimeout Seconds = -1
 
 func (p *SpriteImpl) Ask(question any) {
@@ -42,74 +41,76 @@ func (p *SpriteImpl) Ask(question any) {
 	})
 }
 
+// XGo optional parameters default to zero, so only explicit overloads treat zero as a duration.
 func (p *SpriteImpl) Say__0(word any) {
-	p.SayWith(word, noBubbleTimeout)
+	p.Say__1(word, noBubbleTimeout)
 }
 
 func (p *SpriteImpl) Say__1(word any, seconds Seconds) {
-	p.SayWith(word, seconds)
+	if isDebugInstrEnabled() {
+		spxlog.Debug("Say: sprite=%s, msg=%v, secs=%v",
+			p.name, word, seconds)
+	}
+	token := p.sayOrThink(word, ui.StyleSay)
+	if seconds >= 0 {
+		p.waitAndExpireText(seconds, token)
+	}
 }
 
 func (p *SpriteImpl) SayWith(word any, __xgo_optional_seconds Seconds) {
-	if isDebugInstrEnabled() {
-		spxlog.Debug("Say: sprite=%s, msg=%v, secs=%v", p.name, word, __xgo_optional_seconds)
-	}
-	token := p.sayOrThink(word, ui.StyleSay)
-	if __xgo_optional_seconds >= 0 {
-		p.waitAndExpireText(__xgo_optional_seconds, token)
-	}
+	p.Say__1(word, optionalBubbleDuration(__xgo_optional_seconds))
 }
 
 func (p *SpriteImpl) Think__0(word any) {
-	p.ThinkWith(word, 0)
+	p.Think__1(word, noBubbleTimeout)
 }
 
 func (p *SpriteImpl) Think__1(word any, seconds Seconds) {
-	p.ThinkWith(word, seconds)
+	if isDebugInstrEnabled() {
+		spxlog.Debug("Think: sprite=%s, msg=%v, secs=%v", p.name, word, seconds)
+	}
+	token := p.sayOrThink(word, ui.StyleThink)
+	if seconds >= 0 {
+		p.waitAndExpireText(seconds, token)
+	}
 }
 
 func (p *SpriteImpl) ThinkWith(word any, __xgo_optional_seconds Seconds) {
-	if isDebugInstrEnabled() {
-		spxlog.Debug("Think: sprite=%s, msg=%v, secs=%v", p.name, word, __xgo_optional_seconds)
-	}
-	token := p.sayOrThink(word, ui.StyleThink)
-	if __xgo_optional_seconds > 0 {
-		p.waitAndExpireText(__xgo_optional_seconds, token)
-	}
+	p.Think__1(word, optionalBubbleDuration(__xgo_optional_seconds))
 }
 
 func (p *SpriteImpl) Quote__0(message string) {
-	p.QuoteMsg(message, 0)
+	p.Quote__1(message, noBubbleTimeout)
 }
 
 func (p *SpriteImpl) Quote__1(message string, secs Seconds) {
-	p.QuoteMsg(message, secs)
-}
-
-func (p *SpriteImpl) Quote__2(message, description string) {
-	p.QuoteMsgEx(message, description, 0)
-}
-
-func (p *SpriteImpl) Quote__3(message, description string, secs Seconds) {
-	p.QuoteMsgEx(message, description, secs)
-}
-
-func (p *SpriteImpl) QuoteMsg(message string, __xgo_optional_secs Seconds) {
 	if message == "" {
 		p.stopQuoteBubble()
 		return
 	}
-	p.QuoteMsgEx(message, "", __xgo_optional_secs)
+	p.Quote__3(message, "", secs)
+}
+
+func (p *SpriteImpl) Quote__2(message, description string) {
+	p.Quote__3(message, description, noBubbleTimeout)
+}
+
+func (p *SpriteImpl) Quote__3(message, description string, secs Seconds) {
+	if isDebugInstrEnabled() {
+		spxlog.Debug("Quote: sprite=%s, message=%s, description=%s, secs=%v", p.name, message, description, secs)
+	}
+	token := p.bubble().upsertQuote(message, description)
+	if secs >= 0 {
+		p.waitAndExpireQuote(secs, token)
+	}
+}
+
+func (p *SpriteImpl) QuoteMsg(message string, __xgo_optional_secs Seconds) {
+	p.Quote__1(message, optionalBubbleDuration(__xgo_optional_secs))
 }
 
 func (p *SpriteImpl) QuoteMsgEx(message, description string, __xgo_optional_secs Seconds) {
-	if isDebugInstrEnabled() {
-		spxlog.Debug("Quote: sprite=%s, message=%s, description=%s, secs=%v", p.name, message, description, __xgo_optional_secs)
-	}
-	token := p.bubble().upsertQuote(message, description)
-	if __xgo_optional_secs > 0 {
-		p.waitAndExpireQuote(__xgo_optional_secs, token)
-	}
+	p.Quote__3(message, description, optionalBubbleDuration(__xgo_optional_secs))
 }
 
 func (p *SpriteImpl) sayOrThink(msg any, style int) bubbleToken {
@@ -170,4 +171,12 @@ func (p *SpriteImpl) bubbleBounds() *mathf.Rect2 {
 		Position: mathf.Vec2{X: x - w*0.5, Y: y - h*0.5},
 		Size:     mathf.Vec2{X: w, Y: h},
 	}
+}
+
+// XGo supplies zero for an omitted optional duration.
+func optionalBubbleDuration(seconds Seconds) Seconds {
+	if seconds == 0 {
+		return noBubbleTimeout
+	}
+	return seconds
 }
