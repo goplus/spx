@@ -108,7 +108,7 @@ If the relevant animation is absent, the position or heading changes immediately
 | `setLayer Front`, `setLayer Back`, `setLayer Forward, 1`, `setLayer Backward, 1` | Send the sprite to either end of the drawing order or move it a number of layers. |
 | `costumeName`, `costumeIndex`, `setCostume "idle"`, `setCostume 0`, `setCostume Next`, `setCostume Prev` | Read the current costume or switch by asset name, zero-based index, or adjacent costume. |
 | `animate "walk"`, `animate "walk", true`, `animateAndWait "clap"`, `stopAnimation "walk"` | Start once, loop, wait for playback, or stop the currently playing animation if its name matches. |
-| `say "Ready"`, `think "Hmm"`, `say "Go!", 1`, `think "Hmm", 1` | Display a speech or thought bubble. A positive duration waits that many seconds and clears that bubble. An empty message clears the bubble immediately. |
+| `say "Ready"`, `think "Hmm"`, `say "Go!", 1`, `think "Hmm", 1` | Display a speech or thought bubble. Omitting the duration leaves the bubble visible; supplying a nonnegative duration waits that many seconds and clears it, including an explicit zero. An empty message clears the bubble immediately. |
 
 ## Sprite sensing and clones
 
