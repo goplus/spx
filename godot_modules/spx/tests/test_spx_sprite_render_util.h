@@ -535,15 +535,15 @@ TEST_CASE("[SceneTree][SPX] Color sensing filters the source and excludes it fro
 	CHECK_FALSE(fixture.sprites->check_collision_by_color(id, Color(1, 0, 0), 0.01, 0.99));
 	CHECK(fixture.sprites->check_collision_by_colors(id, Color(1, 0, 0), Color(0, 0, 1), 0.01, 0.99));
 	CHECK_FALSE(fixture.sprites->check_collision_by_colors(id, Color(0, 1, 0), Color(0, 0, 1), 0.01, 0.99));
-	// The public threshold is retained for API compatibility; Scratch color
-	// sensing uses channel masks, so an exact RGB match is still a match at 0.
+	// The public threshold is retained for API compatibility. Color sensing uses
+	// fixed channel masks, so an exact RGB match is still a match at 0.
 	CHECK(fixture.sprites->check_collision_by_colors(id, Color(1, 0, 0), Color(0, 0, 1), 0.0, 0.99));
 	CHECK_FALSE(fixture.sprites->check_collision_by_colors(id, Color(1, 0, 0), Color(0, 0, 1), 0.01, 1.0));
 	other->hide();
 	CHECK_FALSE(fixture.sprites->check_collision_by_color(id, Color(0, 0, 1), 0.01, 0.99));
 }
 
-TEST_CASE("[SceneTree][SPX] Color sensing matches Scratch color channel masks") {
+TEST_CASE("[SceneTree][SPX] Color sensing compares masked color channels") {
 	REQUIRE_FALSE(SpxEngine::is_initialized());
 	VisualFixture fixture;
 	fixture.resources->set_game_datas(fixture.png_path.get_base_dir(), Vector<String>());
@@ -568,6 +568,75 @@ TEST_CASE("[SceneTree][SPX] Color sensing matches Scratch color channel masks") 
 	far_frames->add_frame("default", ImageTexture::create_from_image(far_color));
 	other->get_anim2d()->set_sprite_frames(far_frames);
 	CHECK_FALSE(fixture.sprites->check_collision_by_color(id, Color(1, 0, 0), 0.035, 0.99));
+}
+
+TEST_CASE("[SceneTree][SPX] Masked color sensing covers every channel boundary") {
+	REQUIRE_FALSE(SpxEngine::is_initialized());
+	VisualFixture fixture;
+	fixture.resources->set_game_datas(fixture.png_path.get_base_dir(), Vector<String>());
+
+	auto make_frames = [](const Color &p_color) {
+		Ref<Image> image = Image::create_empty(8, 6, false, Image::FORMAT_RGBA8);
+		image->fill(p_color);
+		Ref<SpriteFrames> frames;
+		frames.instantiate();
+		frames->add_frame("default", ImageTexture::create_from_image(image));
+		return frames;
+	};
+	auto color8 = [](uint8_t p_r, uint8_t p_g, uint8_t p_b, uint8_t p_a = 0xFF) {
+		return Color::from_rgba8(p_r, p_g, p_b, p_a);
+	};
+
+	SpxSprite *self = fixture.create_sprite();
+	SpxSprite *other = fixture.create_sprite();
+	const GdObj id = self->get_gid();
+	const Color wanted_self = color8(0xA0, 0xB0, 0xC0);
+	const Color wanted_target = color8(0x20, 0x40, 0x60);
+	auto senses_colors = [&](const Color &p_self, const Color &p_target,
+			const Color &p_wanted_self, const Color &p_wanted_target,
+			GdFloat p_alpha_threshold) {
+		self->get_anim2d()->set_sprite_frames(make_frames(p_self));
+		other->get_anim2d()->set_sprite_frames(make_frames(p_target));
+		return fixture.sprites->check_collision_by_colors(id, p_wanted_self, p_wanted_target, 0.0, p_alpha_threshold);
+	};
+	auto senses = [&](const Color &p_self, const Color &p_target) {
+		return senses_colors(p_self, p_target, wanted_self, wanted_target, 0.0);
+	};
+	auto senses_target = [&](const Color &p_target, const Color &p_wanted_target) {
+		self->get_anim2d()->set_sprite_frames(make_frames(wanted_self));
+		other->get_anim2d()->set_sprite_frames(make_frames(p_target));
+		return fixture.sprites->check_collision_by_color(id, p_wanted_target, 0.0, 0.0);
+	};
+
+	// Differences in masked-out low bits do not change equality.
+	CHECK(senses(color8(0xA7, 0xB7, 0xCF, 0xF7), color8(0x27, 0x47, 0x6F)));
+
+	// A significant-bit difference in any source RGB channel prevents a match.
+	CHECK_FALSE(senses(color8(0xA8, 0xB0, 0xC0), wanted_target));
+	CHECK_FALSE(senses(color8(0xA0, 0xB8, 0xC0), wanted_target));
+	CHECK_FALSE(senses(color8(0xA0, 0xB0, 0xD0), wanted_target));
+
+	// Source alpha participates in masked equality and in the visibility threshold.
+	CHECK_FALSE(senses(color8(0xA0, 0xB0, 0xC0, 0xEF), wanted_target));
+	CHECK_FALSE(senses_colors(color8(0xA0, 0xB0, 0xC0, 0xF7), wanted_target,
+			wanted_self, wanted_target, 0.98));
+
+	// A significant-bit difference in any target RGB channel prevents a match.
+	CHECK_FALSE(senses(wanted_self, color8(0x28, 0x40, 0x60)));
+	CHECK_FALSE(senses(wanted_self, color8(0x20, 0x48, 0x60)));
+	CHECK_FALSE(senses(wanted_self, color8(0x20, 0x40, 0x70)));
+
+	// The single-color operation uses the same RGB mask.
+	CHECK(senses_target(color8(0x27, 0x47, 0x6F), wanted_target));
+	CHECK_FALSE(senses_target(color8(0x28, 0x40, 0x60), wanted_target));
+	CHECK_FALSE(senses_target(color8(0x20, 0x48, 0x60), wanted_target));
+	CHECK_FALSE(senses_target(color8(0x20, 0x40, 0x70), wanted_target));
+
+	// Public color inputs are clamped before their significant bits are compared.
+	CHECK(senses_target(Color(0, 0x40 / 255.0, 0x60 / 255.0),
+			Color(-1, 0x40 / 255.0, 0x60 / 255.0)));
+	CHECK(senses_target(Color(1, 0x40 / 255.0, 0x60 / 255.0),
+			Color(2, 0x40 / 255.0, 0x60 / 255.0)));
 }
 
 TEST_CASE("[SceneTree][SPX] Pixel queries preserve results across multiple sampling tiles") {

@@ -100,27 +100,12 @@ constexpr SelfColorSamplingMode SELF_COLOR_SAMPLING_MODE = SelfColorSamplingMode
 constexpr uint8_t FIRST_TO_SECOND = 1;
 constexpr uint8_t SECOND_TO_FIRST = 2;
 
-static _FORCE_INLINE_ uint8_t scratch_color_channel(GdFloat p_channel) {
-	return static_cast<uint8_t>(Math::round(CLAMP(p_channel, (GdFloat)0.0, (GdFloat)1.0) * 255.0));
-}
+constexpr uint32_t RGB_SIGNIFICANT_BITS_MASK = 0xF8F8F000;
+constexpr uint32_t RGBA_SIGNIFICANT_BITS_MASK = 0xF8F8F0F0;
 
-static _FORCE_INLINE_ bool scratch_rgb_matches(const GdColor &p_wanted, const GdColor &p_sample) {
-	const uint8_t wanted_r = scratch_color_channel(p_wanted.r);
-	const uint8_t wanted_g = scratch_color_channel(p_wanted.g);
-	const uint8_t wanted_b = scratch_color_channel(p_wanted.b);
-	const uint8_t sample_r = scratch_color_channel(p_sample.r);
-	const uint8_t sample_g = scratch_color_channel(p_sample.g);
-	const uint8_t sample_b = scratch_color_channel(p_sample.b);
-	return (wanted_r & 0xF8) == (sample_r & 0xF8) &&
-			(wanted_g & 0xF8) == (sample_g & 0xF8) &&
-			(wanted_b & 0xF0) == (sample_b & 0xF0);
-}
-
-static _FORCE_INLINE_ bool scratch_source_color_matches(const GdColor &p_wanted, const GdColor &p_sample) {
-	const uint8_t wanted_a = scratch_color_channel(p_wanted.a);
-	const uint8_t sample_a = scratch_color_channel(p_sample.a);
-	return scratch_rgb_matches(p_wanted, p_sample) &&
-			(wanted_a & 0xF0) == (sample_a & 0xF0);
+static _FORCE_INLINE_ bool masked_color_equal(const GdColor &p_wanted, const GdColor &p_sample, uint32_t p_mask) {
+	const uint32_t difference = p_wanted.clamp().to_rgba32() ^ p_sample.clamp().to_rgba32();
+	return (difference & p_mask) == 0;
 }
 
 static _FORCE_INLINE_ bool sample_self_color(const Snapshot &p_query, const Vector2 &p_sample_pos, Color &r_color) {
@@ -412,7 +397,7 @@ GdBool SpxSpriteMgr::check_collision_with_point(GdObj obj, GdVec2 point, GdBool 
 	}
 
 	Snapshot query;
-	// Scratch keeps point sensing and click picking distinct:
+	// Point sensing and click picking intentionally use different visibility rules:
 	// - click queries respect visibility and ghost alpha
 	// - sensing queries ignore both and use the sprite silhouette directly
 	if (capture_sprite_pixels(*sprite, query, is_click_query, is_click_query) && SpxPixelQuery::load_image(query)) {
@@ -1094,21 +1079,21 @@ GdBool SpxSpriteMgr::check_collision_by_color(GdObj obj, GdColor color, GdFloat 
 	(void)color_threshold;
 	return _check_scene_color_collision(obj,
 			[=](GdColor self) { return !(self.a <= alpha_threshold); },
-			[=](GdColor scene) { return scratch_rgb_matches(color, scene); });
+			[=](GdColor scene) { return masked_color_equal(color, scene, RGB_SIGNIFICANT_BITS_MASK); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_colors(GdObj obj, GdColor sprite_color, GdColor target_color, GdFloat color_threshold, GdFloat alpha_threshold) {
 	(void)color_threshold;
 	return _check_scene_color_collision(obj,
-			[=](GdColor self) { return !(self.a <= alpha_threshold) && scratch_source_color_matches(sprite_color, self); },
-			[=](GdColor scene) { return scratch_rgb_matches(target_color, scene); });
+			[=](GdColor self) { return !(self.a <= alpha_threshold) && masked_color_equal(sprite_color, self, RGBA_SIGNIFICANT_BITS_MASK); },
+			[=](GdColor scene) { return masked_color_equal(target_color, scene, RGB_SIGNIFICANT_BITS_MASK); });
 }
 
 GdBool SpxSpriteMgr::check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold) {
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the mask even when ghosted or hidden.
+	// Color sensing uses the caller's silhouette/color as the mask even when ghosted or hidden.
 	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
@@ -1132,7 +1117,7 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the query mask even when ghosted or hidden.
+	// Color sensing uses the caller's silhouette/color as the query mask even when ghosted or hidden.
 	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
