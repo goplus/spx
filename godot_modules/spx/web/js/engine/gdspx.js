@@ -3314,6 +3314,16 @@ gdspx_ui_get_flip(obj_low,obj_high,horizontal) {
 gdspx_ui_set_flip(obj_low,obj_high,horizontal,is_flip) {
 	var _call = Module['_gdspx_ui_set_flip'];
 	_call(GdInt64FromParts(obj_low, obj_high), horizontal ? 1 : 0, is_flip ? 1 : 0);
+}
+gdspx_ui_set_font_preferences(obj_low,obj_high,preferences) {
+	var _call = Module['_gdspx_ui_set_font_preferences'];
+	var _arg1;
+	try {
+		_arg1 = ToGdArray(preferences);
+		_call(GdInt64FromParts(obj_low, obj_high), _arg1);
+	} finally {
+		if (_arg1) FreeGdArray(_arg1);
+	}
 }}
 
 GdspxFuncs['arrayOutputs'] = {
@@ -3660,4 +3670,5 @@ GdspxFuncs.prototype['gdspx_ui_get_rotation'] = GdspxFuncs.prototype.gdspx_ui_ge
 GdspxFuncs.prototype['gdspx_ui_set_rotation'] = GdspxFuncs.prototype.gdspx_ui_set_rotation;
 GdspxFuncs.prototype['gdspx_ui_get_flip'] = GdspxFuncs.prototype.gdspx_ui_get_flip;
 GdspxFuncs.prototype['gdspx_ui_set_flip'] = GdspxFuncs.prototype.gdspx_ui_set_flip;
+GdspxFuncs.prototype['gdspx_ui_set_font_preferences'] = GdspxFuncs.prototype.gdspx_ui_set_font_preferences;
 globalThis['GdspxFuncs'] = GdspxFuncs;

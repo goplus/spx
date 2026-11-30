@@ -1884,5 +1884,12 @@ EMSCRIPTEN_KEEPALIVE
 void gdspx_ui_set_flip(GdObj obj, GdBool horizontal, GdBool is_flip) {
 	 uiMgr->set_flip(obj, horizontal, is_flip);
 }
+EMSCRIPTEN_KEEPALIVE
+void gdspx_ui_set_font_preferences(GdObj obj, GdArray *preferences) {
+	if (!gdspx_validate_array_wrapper(preferences)) {
+		return;
+	}
+	 uiMgr->set_font_preferences(obj, *preferences);
+}
 
 }

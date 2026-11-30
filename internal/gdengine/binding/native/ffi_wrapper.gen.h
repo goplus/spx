@@ -2046,4 +2046,10 @@ void cgo_callfn_GDExtensionSpxUiSetFlip(const GDExtensionSpxUiSetFlip fn, GdObj 
 	}
 	fn(obj, horizontal, is_flip);
 }
+void cgo_callfn_GDExtensionSpxUiSetFontPreferences(const GDExtensionSpxUiSetFontPreferences fn, GdObj obj, GdArray preferences) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, preferences);
+}
 #endif

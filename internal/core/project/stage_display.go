@@ -35,6 +35,7 @@ type MonitorShape struct {
 	Target, Val, Name, Label string
 	Mode                     float64
 	Style                    string
+	FontPreferences          []string // nil inherits the project fonts. An empty slice overrides them.
 	Size, X, Y               float64
 	Visible                  bool
 }
@@ -78,11 +79,38 @@ func ParseMonitorShape(shape StageShape) (config MonitorShape, err error) {
 		return
 	}
 	config.Style, _ = ShapeValue(shape, "style", "default").(string)
+	if config.FontPreferences, err = shapeStringList(shape, "fontPreferences"); err != nil {
+		return
+	}
 	config.Size = 1
 	if shape["size"] != nil {
 		config.Size, _ = numeric.ParseFloat64(shape["size"])
 	}
 	return
+}
+
+func shapeStringList(shape StageShape, key string) ([]string, error) {
+	switch values := shape[key].(type) {
+	case nil:
+		return nil, nil
+	case []string:
+		return values, nil
+	case []any:
+		if values == nil {
+			return nil, nil
+		}
+		names := make([]string, len(values))
+		for i, value := range values {
+			name, ok := value.(string)
+			if !ok {
+				return nil, fmt.Errorf("stage shape field %q[%d] has type %T, want string", key, i, value)
+			}
+			names[i] = name
+		}
+		return names, nil
+	default:
+		return nil, fmt.Errorf("stage shape field %q has type %T, want an array of strings", key, values)
+	}
 }
 
 func ParseMeasureShape(shape StageShape) (config MeasureShape, err error) {

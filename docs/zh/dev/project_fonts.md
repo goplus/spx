@@ -48,6 +48,14 @@ Family 的 `index.json` 格式如下：
 - 显式 `[]`：不使用任何全局字体；不会自动补回 `default`。
 - 显式 `["default"]`：只使用模板默认字体。
 
+## 监视器字体
+
+在 `assets/index.json` 的 `zorder` 中，可以为某个 `monitor` 设置 `fontPreferences`。它适用于监视器的所有文字，包括滑块和列表。例如，`"fontPreferences": ["Pixel", "Basic Chinese", "default"]` 会优先使用 Pixel，遇到缺字再尝试 Basic Chinese，最后尝试 SPX 内置字体。
+
+显式列表覆盖项目全局字体偏好。运行时会跳过未知字体族。如果列表为空，或其中的字体族都不可用，该监视器就没有可用字体。需要 SPX 内置字体时，在列表的相应位置写入 `"default"`。
+
+省略列表或设为 `null` 时，监视器继承项目字体偏好。监视器的字体偏好只影响该监视器，不会改变项目全局字体偏好或其他监视器。
+
 ## 加载与校验
 
 加载规则如下：

@@ -18,6 +18,7 @@ package project
 
 import (
 	"maps"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -36,6 +37,9 @@ func TestParseMonitorShape(t *testing.T) {
 	}
 	if got.Mode != MonitorModeSlider || got.Size != 2.5 || got.Style != "scratch" || got.X != 12 || got.Y != -5 || !got.Visible {
 		t.Fatalf("parsed monitor = %+v", got)
+	}
+	if got.FontPreferences != nil {
+		t.Fatalf("omitted font preferences = %#v, want nil", got.FontPreferences)
 	}
 
 	for _, tt := range []struct {
@@ -56,6 +60,43 @@ func TestParseMonitorShape(t *testing.T) {
 	got, err = ParseMonitorShape(shape)
 	if err != nil || got.Size != 0 {
 		t.Fatalf("invalid monitor size changed its fallback: %+v, %v", got, err)
+	}
+}
+
+func TestParseMonitorFontPreferences(t *testing.T) {
+	shape := StageShape{
+		"target": "", "val": "score", "name": "score", "label": "Score",
+		"mode": 1.0, "x": 0.0, "y": 0.0, "visible": true,
+	}
+	for _, test := range []struct {
+		name        string
+		preferences any
+		want        []string
+	}{
+		{"null", nil, nil},
+		{"untyped nil", []any(nil), nil},
+		{"typed nil", []string(nil), nil},
+		{"ordered", []any{"Missing", "Sans Serif", "default"}, []string{"Missing", "Sans Serif", "default"}},
+		{"typed", []string{"default"}, []string{"default"}},
+		{"empty", []any{}, []string{}},
+		{"typed empty", []string{}, []string{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			shape["fontPreferences"] = test.preferences
+			got, err := ParseMonitorShape(shape)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.FontPreferences, test.want) {
+				t.Errorf("font preferences = %#v, want %#v", got.FontPreferences, test.want)
+			}
+		})
+	}
+	for _, value := range []any{"Arial", []any{"Arial", 1.0}, []any{nil}} {
+		shape["fontPreferences"] = value
+		if _, err := ParseMonitorShape(shape); err == nil || !strings.Contains(err.Error(), "fontPreferences") {
+			t.Errorf("invalid monitor fontPreferences %#v: %v", value, err)
+		}
 	}
 }
 

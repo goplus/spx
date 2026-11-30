@@ -32,8 +32,11 @@
 #define TEST_SPX_UI_MGR_H
 
 #include "../spx_list_monitor.h"
+#include "../spx_res_mgr.h"
 #include "../spx_ui_mgr.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/theme.h"
+#include "spx_test_data.h"
 #include "spx_test_fixtures.h"
 
 namespace TestSpxUiMgr {
@@ -135,6 +138,119 @@ TEST_CASE("[SceneTree][SPX] UI transforms styling and image flips reach the cont
 	CHECK(ui->get_texture(id) == nullptr);
 	CHECK(ui->destroy_node(id));
 	CHECK(control->is_queued_for_deletion());
+}
+
+static void set_monitor_fonts(SpxUiMgr *ui, GdObj id, Vector<GdString> families) {
+	GdArrayInfo preferences = {};
+	preferences.type = GD_ARRAY_TYPE_STRING;
+	preferences.size = families.size();
+	preferences.data = families.ptrw();
+	ui->set_font_preferences(id, &preferences);
+}
+
+TEST_CASE("[SceneTree][SPX] Monitor font preferences are inherited by labels and scoped to the selected monitor") {
+	TestSpx::EngineScene scene;
+	SpxUiMgr *ui = scene.engine->get_ui();
+	SpxResMgr *resources = scene.engine->get_res();
+	const CharString arabic_path = TestSpxData::get_path("fonts/noto_complex_scripts/NotoSansArabic-Subset.ttf").utf8();
+	resources->set_default_font(arabic_path.get_data());
+	const CharString path = TestSpxData::get_path("fonts/noto_sans_clusters/NotoSans-Medium.ttf").utf8();
+	resources->register_font_face(path.get_data(), "Project");
+	Vector<GdString> project_families = { "Project", "default" };
+	GdArrayInfo project_preferences = {};
+	project_preferences.type = GD_ARRAY_TYPE_STRING;
+	project_preferences.size = project_families.size();
+	project_preferences.data = project_families.ptrw();
+	resources->set_font_preferences(&project_preferences);
+
+	Ref<Theme> shared_theme;
+	shared_theme.instantiate();
+	shared_theme->set_font_size("font_size", "Label", 26);
+	Control *scalar = memnew(Control);
+	const GdObj scalar_id = ui->on_create_node(scalar, (int)ESpxUiType::Control)->get_gid();
+	scalar->set_theme(shared_theme);
+	Label *value = memnew(Label);
+	scalar->add_child(value);
+	// The value label in the default monitor prefab has its own empty theme.
+	Ref<Theme> value_theme;
+	value_theme.instantiate();
+	value->set_theme(value_theme);
+	SpxListMonitor *list = memnew(SpxListMonitor);
+	const GdObj list_id = ui->on_create_node(list, (int)ESpxUiType::Control)->get_gid();
+	list->set_theme(shared_theme);
+	const Ref<Font> inherited_font = list->get_theme_font("font", "Label");
+	REQUIRE(inherited_font->has_char(U'\u0633'));
+	REQUIRE(inherited_font->has_char(U'A'));
+
+	set_monitor_fonts(ui, scalar_id, { "pRoJeCt" });
+	const Ref<FontVariation> selected = value->get_theme_font("font");
+	REQUIRE(selected.is_valid());
+	const Ref<Font> project_font = selected->get_base_font();
+	REQUIRE(project_font.is_valid());
+	CHECK(project_font->has_char(U'A'));
+	CHECK_FALSE(project_font->has_char(U'\u0633'));
+	CHECK(selected->has_char(U'A'));
+	CHECK_FALSE(selected->has_char(U'\u0633'));
+	CHECK(selected->get_fallbacks().is_empty());
+	CHECK(project_font->get_fallbacks().is_empty());
+	CHECK(value->get_theme_font_size("font_size") == 26);
+	CHECK(list->get_theme_font("font", "Label") == inherited_font);
+	set_monitor_fonts(ui, scalar_id, { "default" });
+	const Ref<FontVariation> replaced = value->get_theme_font("font");
+	REQUIRE(replaced.is_valid());
+	const Ref<Font> default_font = replaced->get_base_font();
+	// "default" selects the bundled face, not the entire project chain.
+	CHECK(replaced->has_char(U'\u0633'));
+	CHECK_FALSE(replaced->has_char(U'A'));
+
+	set_monitor_fonts(ui, list_id, { "missing", "pRoJeCt", "default" });
+	const Ref<FontVariation> list_font = list->get_theme_font("font", "Label");
+	REQUIRE(list_font.is_valid());
+	CHECK(list_font->get_base_font() == project_font);
+	REQUIRE(list_font->get_fallbacks().size() == 1);
+	CHECK(Ref<Font>(list_font->get_fallbacks()[0]) == default_font);
+	CHECK(list_font->has_char(U'\u0633'));
+	set_monitor_fonts(ui, list_id, { "default", "Project" });
+	const Ref<FontVariation> reversed = list->get_theme_font("font", "Label");
+	REQUIRE(reversed.is_valid());
+	CHECK(reversed->get_base_font() == default_font);
+	REQUIRE(reversed->get_fallbacks().size() == 1);
+	CHECK(Ref<Font>(reversed->get_fallbacks()[0]) == project_font);
+	for (const Vector<GdString> &families : { Vector<GdString>{}, Vector<GdString>{ "missing" } }) {
+		set_monitor_fonts(ui, list_id, families);
+		const Ref<FontFile> empty = list->get_theme_font("font", "Label");
+		REQUIRE(empty.is_valid());
+		CHECK_FALSE(empty->is_allow_system_fallback());
+		CHECK_FALSE(empty->has_char(U'A'));
+		CHECK_FALSE(empty->has_char(U'\u0633'));
+	}
+	CHECK(value->get_theme_font("font") == replaced);
+	CHECK(shared_theme->get_default_font().is_null());
+}
+
+TEST_CASE("[SceneTree][SPX] Monitor font creates a theme and rejects malformed preferences") {
+	TestSpx::EngineScene scene;
+	SpxResMgr *resources = scene.engine->get_res();
+	const CharString path = TestSpxData::get_path("fonts/noto_sans_clusters/NotoSans-Medium.ttf").utf8();
+	resources->register_font_face(path.get_data(), "Project");
+
+	SpxUiMgr *ui = scene.engine->get_ui();
+	const GdObj id = ui->create_label("", "A");
+	REQUIRE(id != NULL_OBJECT_ID);
+	Label *label = ui->get_node(id)->get_label();
+	REQUIRE(label->get_theme().is_null());
+	set_monitor_fonts(ui, id, { "Project" });
+
+	REQUIRE(label->get_theme().is_valid());
+	const Ref<FontVariation> selected = label->get_theme_font("font");
+	REQUIRE(selected.is_valid());
+	CHECK(selected->get_fallbacks().is_empty());
+	CHECK(selected->has_char(U'A'));
+	const Ref<Theme> theme = label->get_theme();
+	ERR_PRINT_OFF;
+	ui->set_font_preferences(id, nullptr);
+	ERR_PRINT_ON;
+	CHECK(label->get_theme() == theme);
 }
 
 struct RangeListener : Object {
@@ -478,6 +594,7 @@ TEST_CASE("[SceneTree][SPX] Stale UI handles cannot mutate surviving controls") 
 	ui->set_rect(stale, Rect2(1, 2, 3, 4));
 	ui->set_color(stale, Color(1, 0, 0));
 	ui->set_font_size(stale, 72);
+	set_monitor_fonts(ui, stale, { "default" });
 	ui->set_visible(stale, false);
 	ui->set_interactable(stale, false);
 	ui->set_layout_direction(stale, Control::LAYOUT_DIRECTION_RTL);
@@ -529,8 +646,11 @@ TEST_CASE("[SceneTree][SPX] Detached UI wrappers reject property access and mism
 	auto *ui = scene.engine->get_ui();
 	const GdObj id = ui->create_button("", "keep");
 	SpxUi *wrapper = ui->get_node(id);
+	Control *button = wrapper->get_control();
+	const Ref<Theme> theme = button->get_theme();
 	wrapper->detach_control_binding();
 	ERR_PRINT_OFF;
+	set_monitor_fonts(ui, id, { "default" });
 	wrapper->queue_free();
 	wrapper->set_rect(Rect2(1, 2, 3, 4));
 	wrapper->set_color(Color(1, 0, 0));
@@ -553,6 +673,7 @@ TEST_CASE("[SceneTree][SPX] Detached UI wrappers reject property access and mism
 	CHECK(wrapper->get_button() == nullptr);
 	CHECK(wrapper->set_text_max_width("detached", 100) == 0);
 	ERR_PRINT_ON;
+	CHECK(button->get_theme() == theme);
 	CHECK_FALSE(wrapper->owns_binding(ObjectID()));
 }
 

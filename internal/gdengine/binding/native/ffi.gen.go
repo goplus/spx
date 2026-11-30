@@ -375,6 +375,7 @@ type GDExtensionInterface struct {
 	SpxUiSetRotation                            GDExtensionSpxUiSetRotation
 	SpxUiGetFlip                                GDExtensionSpxUiGetFlip
 	SpxUiSetFlip                                GDExtensionSpxUiSetFlip
+	SpxUiSetFontPreferences                     GDExtensionSpxUiSetFontPreferences
 }
 
 func (x *GDExtensionInterface) resolveAPIFunctions() {
@@ -717,4 +718,5 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxUiSetRotation = (GDExtensionSpxUiSetRotation)(resolveCFunc("spx_ui_set_rotation"))
 	x.SpxUiGetFlip = (GDExtensionSpxUiGetFlip)(resolveCFunc("spx_ui_get_flip"))
 	x.SpxUiSetFlip = (GDExtensionSpxUiSetFlip)(resolveCFunc("spx_ui_set_flip"))
+	x.SpxUiSetFontPreferences = (GDExtensionSpxUiSetFontPreferences)(resolveCFunc("spx_ui_set_font_preferences"))
 }

@@ -560,6 +560,13 @@ void SpxResMgr::_commit_project_fonts(ProjectFonts::Prepared &&p_prepared) {
 	svg_cache.clear();
 }
 
+Ref<Font> SpxResMgr::get_monitor_font(GdArray p_preferences) const {
+	Vector<String> families;
+	String error;
+	ERR_FAIL_COND_V_MSG(!ProjectFonts::strings_from_array(p_preferences, "Monitor font preferences", families, error), Ref<Font>(), error);
+	return ProjectFonts::build_display_font_chain(display_fonts, families);
+}
+
 void SpxResMgr::set_default_font(GdString font_path) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "Project fonts must be applied on the engine main thread.");
 	Vector<uint8_t> data;

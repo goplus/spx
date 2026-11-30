@@ -561,6 +561,7 @@ typedef void (*GDExtensionSpxUiGetRotation)(GdObj obj, GdFloat *ret_value);
 typedef void (*GDExtensionSpxUiSetRotation)(GdObj obj, GdFloat value);
 typedef void (*GDExtensionSpxUiGetFlip)(GdObj obj, GdBool horizontal, GdBool *ret_value);
 typedef void (*GDExtensionSpxUiSetFlip)(GdObj obj, GdBool horizontal, GdBool is_flip);
+typedef void (*GDExtensionSpxUiSetFontPreferences)(GdObj obj, GdArray preferences);
 
 
 #ifdef __cplusplus

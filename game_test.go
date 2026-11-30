@@ -3563,6 +3563,21 @@ func TestMonitorAppearance(t *testing.T) {
 	}
 }
 
+func TestPrepareMonitorFontPreferences(t *testing.T) {
+	want := []string{"Sans Serif", "default"}
+	monitor, err := prepareMonitor(coreproject.StageShape{
+		"target": "", "val": "score", "name": "score", "label": "Score",
+		"mode": 1.0, "x": 0.0, "y": 0.0, "visible": true, "style": "scratch",
+		"fontPreferences": want,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := monitor.style.FontPreferences; !reflect.DeepEqual(got, want) {
+		t.Errorf("font preferences = %#v, want %#v", got, want)
+	}
+}
+
 func TestParseMonitorModes(t *testing.T) {
 	shape := coreproject.StageShape{"target": "", "val": "score", "name": "score", "label": "score", "x": 0.0, "y": 0.0, "visible": true}
 	for _, mode := range []any{1.0, 2.0, 3.0, 4.0, "slider", "list"} {
@@ -3689,7 +3704,7 @@ func TestTutorialMonitorFixtures(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if got.config != fixture.config {
+					if !reflect.DeepEqual(got.config, fixture.config) {
 						t.Errorf("monitor config = %+v, want %+v", got.config, fixture.config)
 					}
 					if got.style.Appearance != ui.MonitorAppearanceCompatible {

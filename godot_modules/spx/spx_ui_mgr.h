@@ -113,6 +113,7 @@ public:
 
 	SPX_BIND GdBool get_flip(GdObj obj, GdBool horizontal);
 	SPX_BIND void set_flip(GdObj obj, GdBool horizontal, GdBool is_flip);
+	SPX_BIND void set_font_preferences(GdObj obj, GdArray preferences);
 };
 
 #endif // SPX_UI_MGR_H

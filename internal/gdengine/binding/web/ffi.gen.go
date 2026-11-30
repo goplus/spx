@@ -379,6 +379,7 @@ type GDExtensionInterface struct {
 	SpxUiSetRotation                            js.Value
 	SpxUiGetFlip                                js.Value
 	SpxUiSetFlip                                js.Value
+	SpxUiSetFontPreferences                     js.Value
 }
 
 func (x *GDExtensionInterface) resolveAPIFunctions() {
@@ -721,4 +722,5 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxUiSetRotation = resolveJSFunc("gdspx_ui_set_rotation")
 	x.SpxUiGetFlip = resolveJSFunc("gdspx_ui_get_flip")
 	x.SpxUiSetFlip = resolveJSFunc("gdspx_ui_set_flip")
+	x.SpxUiSetFontPreferences = resolveJSFunc("gdspx_ui_set_font_preferences")
 }

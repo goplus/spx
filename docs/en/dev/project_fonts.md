@@ -10,6 +10,14 @@ A project can declare an ordered collection of preferred fonts. Order matters: t
 
 Each font family name becomes a subdirectory of `assets/fonts/`. Use the same POSIX segment rules as for sprite and sound names. [Resource names and paths in project indexes](project_assets.md#resource-names-and-paths-in-project-indexes).
 
+## Monitor fonts
+
+A `monitor` entry in the `zorder` of `assets/index.json` can set its own `fontPreferences` for all its text, including slider and list text. For example, `"fontPreferences": ["Pixel", "Basic Chinese", "default"]` tries Pixel first, then Basic Chinese for missing glyphs, and finally the bundled SPX font.
+
+An explicit list replaces the project's font preferences. Unknown families are skipped. An empty list, or a list containing only unknown families, leaves the monitor with no usable font. Include `"default"` at the desired position to use the bundled font.
+
+When the list is omitted or `null`, the monitor inherits the project preferences. Monitor preferences affect only that monitor; they do not change the project's font preferences or other monitors.
+
 ## Loading and validation
 
 The runtime loads every configured font, validates it, and builds a replacement collection before publishing the new configuration. If required input is invalid, the previous valid configuration remains active instead of exposing a partial update.

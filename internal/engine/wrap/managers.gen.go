@@ -2158,6 +2158,12 @@ func (u *UiMgrImpl) SetFlip(obj gdx.Object, horizontal bool, is_flip bool) {
 		binding.target().SetFlip(obj, horizontal, is_flip)
 	})
 }
+func (u *UiMgrImpl) SetFontPreferences(obj gdx.Object, preferences gdx.Array) {
+	binding := u.resolve()
+	CallInMainThread(func() {
+		binding.target().SetFontPreferences(obj, preferences)
+	})
+}
 
 func (a *AudioMgrImpl) resolve() *managerBinding[gdx.IAudioMgr] {
 	return resolveManager[*AudioMgrImpl](a.managerBinding, &gdx.AudioMgr, "audio")
