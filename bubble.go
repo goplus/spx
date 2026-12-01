@@ -17,7 +17,6 @@
 package spx
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"sync"
@@ -69,7 +68,6 @@ type textBubble struct {
 	style      int // styleSay, styleThink
 	panel      *ui.UiSay
 
-	layoutID  uint64
 	content   ui.SayBubbleContent
 	layout    ui.SayBubbleLayout
 	hasLayout bool
@@ -82,13 +80,10 @@ type quoteBubble struct {
 	panel       *ui.UiQuote
 }
 
-// bubbleLayout caches the ordered inputs and results of scene-wide layout.
+// bubbleLayout tracks the bubble shapes rendered at the end of each frame.
 type bubbleLayout struct {
-	bubbles                []bubbleShape
-	textBubbles            []*textBubble
-	activeTextBubbles      []*textBubble
-	sayLayouts             []ui.SayBubbleLayout
-	nextTextBubbleLayoutID uint64
+	bubbles     []bubbleShape
+	textBubbles []*textBubble
 }
 
 func (b *bubbleComponent) onDestroy() {
@@ -361,23 +356,9 @@ func (p *quoteBubble) refresh() {
 	p.panel.SetText(center, size.Divf(2).Addf(extSize), p.message, p.description)
 }
 
-func (s *bubbleLayout) ensureLayoutID(bubble *textBubble) {
-	if bubble.layoutID != 0 {
-		return
-	}
-	s.nextTextBubbleLayoutID++
-	if s.nextTextBubbleLayoutID == 0 {
-		s.nextTextBubbleLayoutID++
-	}
-	bubble.layoutID = s.nextTextBubbleLayoutID
-}
-
 func (s *bubbleLayout) reset() {
 	s.bubbles = base.Reset(s.bubbles, 0)
 	s.textBubbles = base.Reset(s.textBubbles, 0)
-	s.activeTextBubbles = base.Reset(s.activeTextBubbles, 0)
-	s.sayLayouts = base.Reset(s.sayLayouts, 0)
-	s.nextTextBubbleLayoutID = 0
 }
 
 func (s *bubbleLayout) flushBubbleVisuals(items []Shape) {
@@ -412,42 +393,19 @@ func (s *bubbleLayout) collectBubbles(items []Shape) {
 }
 
 func (s *bubbleLayout) layoutTextBubbles() {
-	s.sayLayouts = base.Reset(s.sayLayouts, 0)
-
 	s.textBubbles = slices.DeleteFunc(s.textBubbles, func(bubble *textBubble) bool {
 		return bubble.panel == nil || !bubble.sprite.Visible()
 	})
 
-	slices.SortStableFunc(s.textBubbles, func(a, b *textBubble) int {
-		return cmp.Compare(a.layoutID, b.layoutID)
-	})
-	topologyChanged := !slices.Equal(s.textBubbles, s.activeTextBubbles)
-	if topologyChanged {
-		s.activeTextBubbles = base.CopyInto(s.activeTextBubbles, s.textBubbles, 0)
-	}
 	if len(s.textBubbles) == 0 {
 		return
 	}
 
 	width, height := s.textBubbles[0].sprite.g.windowSize()
 	context := ui.NewSayBubbleLayoutContext(mathf.NewVec2(float64(width), float64(height)))
-	needsResolve := topologyChanged
 	for _, bubble := range s.textBubbles {
 		center, size := bubble.getBounds()
-		layout := context.NewLayout(bubble.layoutID, center, size, bubble.content)
-		if bubble.hasLayout {
-			layout = layout.WithPreviousDirection(bubble.layout)
-		}
-		needsResolve = needsResolve || !bubble.hasLayout || !bubble.layout.SameInput(layout)
-		s.sayLayouts = append(s.sayLayouts, layout)
-	}
-	if !needsResolve {
-		return
-	}
-
-	ui.ResolveSayBubbleLayouts(s.sayLayouts)
-	for i, bubble := range s.textBubbles {
-		bubble.setLayout(s.sayLayouts[i])
+		bubble.setLayout(context.NewLayout(center, size, bubble.content))
 	}
 }
 

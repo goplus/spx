@@ -109,9 +109,6 @@ func (s *sceneObjects) add(shape Shape) {
 		}
 		s.proxies.trackExistingDirtySprite(sprite)
 	}
-	if bubble, ok := shape.(*textBubble); ok {
-		s.bubbles.ensureLayoutID(bubble)
-	}
 	s.items = append(s.items, shape)
 	clear(s.named)
 }

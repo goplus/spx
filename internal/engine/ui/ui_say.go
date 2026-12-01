@@ -16,17 +16,10 @@
 
 package ui
 
-import (
-	"strings"
-
-	"github.com/goplus/spx/v4/internal/engine"
-)
+import "github.com/goplus/spx/v4/internal/engine"
 
 const (
-	sayMsgSpliteWidth   = 25
-	sayMsgLineHeight    = 26
-	sayMsgDefaultHeight = 77
-	thinkScale          = 0.8
+	thinkScale = 0.8
 )
 
 const (
@@ -74,7 +67,7 @@ func (s *UiSay) OnStart() {
 	}
 }
 
-// SetTextLayout applies a layout resolved together with the other active bubbles.
+// SetTextLayout places the tail anchor and lets Godot measure and wrap the text.
 func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
 	selected := sayBubbleTemplateIndex(layout.content.style, layout.isLeft)
 	selectedNodes := s.variants[selected]
@@ -84,18 +77,7 @@ func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
 	label := selectedNodes.label.GetId()
 	engine.Managers().UiMgr.SetScale(s.GetId(), layout.renderScale)
 	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(layout.position))
-	message := layout.directionLayout(layout.isLeft).wrappedMessage
-	if message == "" {
-		message = layout.content.formattedMessage
-	}
-	engine.Managers().UiMgr.SetText(label, message)
-}
-
-func formatSayMessage(msg string) string {
-	if strings.ContainsRune(msg, '\n') {
-		return msg
-	}
-	return splitTextLines(msg, sayMsgSpliteWidth)
+	engine.Managers().UiMgr.SetTextMaxWidth(label, layout.content.message, layout.maxTextWidth)
 }
 
 // sayBubbleTemplateIndex returns the matching VLSay, VRSay, VLThink, or
