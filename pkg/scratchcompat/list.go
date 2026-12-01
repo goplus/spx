@@ -34,3 +34,13 @@ const (
 func NewList(items ...any) List {
 	return scratch.NewList(items...)
 }
+
+// ListIndex converts a Scratch one-based list index to a List position.
+// Only the strings "all", "last", "random", and "any" select special positions;
+// numeric indices are floored and invalid indices return Invalid. List methods
+// validate the upper bound and whether the selected position is supported.
+// For example, list.Delete(ListIndex(-2)) leaves the list unchanged,
+// while list.Delete(ListIndex("all")) clears it.
+func ListIndex(value any) int {
+	return scratch.ListIndex(value)
+}

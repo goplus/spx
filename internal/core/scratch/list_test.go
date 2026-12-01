@@ -47,9 +47,13 @@ func TestListInsertPositions(t *testing.T) {
 		{"first", 0, []any{"new", "a", "b"}},
 		{"middle", 1, []any{"a", "new", "b"}},
 		{"end", 2, []any{"a", "b", "new"}},
-		{"past end", 10, []any{"a", "b", "new"}},
+		{"past end", 10, []any{"a", "b"}},
 		{"last", ListLast, []any{"a", "b", "new"}},
 		{"invalid", ListInvalid, []any{"a", "b"}},
+		{"all", ListAll, []any{"a", "b"}},
+		{"other negative", -100, []any{"a", "b"}},
+		{"out of bounds", 4, []any{"a", "b"}},
+		{"far past end", 999, []any{"a", "b"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			list := NewList("a", "b")
@@ -57,10 +61,12 @@ func TestListInsertPositions(t *testing.T) {
 			assertListItems(t, &list, test.want)
 		})
 	}
-	var empty List
-	empty.Insert(ListLast, "first")
-	if empty.Len() != 1 || empty.At(ListLast).String() != "first" {
-		t.Fatalf("Insert(ListLast) into empty list = %q", empty.String())
+	for _, index := range []int{0, ListLast, ListRandom} {
+		var empty List
+		empty.Insert(index, "first")
+		if empty.Len() != 1 || empty.At(ListLast).String() != "first" {
+			t.Fatalf("Insert(%d) into empty list = %q", index, empty.String())
+		}
 	}
 }
 

@@ -70,7 +70,7 @@ func CharAt(s string, idx int) string {
 }
 
 // Compare compares numbers when both operands are numeric, otherwise strings
-// ignoring case. It accepts spx.Value and compound signs from older converters.
+// ignoring case. It accepts spx.Value and parses numeric strings using Scratch syntax.
 // It returns -1, 0, or 1 without Equal's numeric tolerance.
 func Compare(a, b any) int {
 	return scratch.Compare(a, b)

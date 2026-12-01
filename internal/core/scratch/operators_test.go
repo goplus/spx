@@ -248,7 +248,7 @@ func TestCompareAndEqual(t *testing.T) {
 		{"empty item", items.At(10), "", 0, true},
 		{"empty item is not zero", items.At(10), 0, -1, false},
 		{"blank is not zero", NewValue(" "), 0, -1, false},
-		{"old converter signs", NewValue("--7"), 7, 0, true},
+		{"compound signs use string comparison", NewValue("--7"), 7, -1, false},
 		{"nonnumeric right operand", 10, "2x", -1, false},
 		{"single wrapper is numeric", value, 10, -1, false},
 		{"nested wrapper stays textual", nested.At(0), 10, 1, false},
