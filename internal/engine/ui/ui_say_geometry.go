@@ -31,13 +31,13 @@ type sayBubbleRect struct {
 }
 
 func (l SayBubbleLayout) candidate(isLeft bool) sayBubbleRect {
-	x := float64(l.anchorPosition.X)
+	x := float64(l.tailAnchorPosition.X)
 	extent := l.extent(isLeft)
 	width := float64(extent.X)
 	height := float64(extent.Y)
-	y := float64(l.anchorPosition.Y)
+	y := float64(l.tailAnchorPosition.Y)
 	if l.clampPosition {
-		y = mathfClamp(
+		y = clampFloat64(
 			y,
 			l.viewport.bottom+sayBubbleViewportInset,
 			l.viewport.top-sayBubbleViewportInset-height,
@@ -49,24 +49,28 @@ func (l SayBubbleLayout) candidate(isLeft bool) sayBubbleRect {
 	return sayBubbleRect{left: x - width, right: x, bottom: y, top: y + height}
 }
 
-func (l SayBubbleLayout) extent(isLeft bool) mathf.Vec2 {
-	return l.variant(isLeft).extent
+func (l SayBubbleLayout) extent(tailOnLeft bool) mathf.Vec2 {
+	return l.directionLayout(tailOnLeft).extent
 }
 
-func (l SayBubbleLayout) variant(isLeft bool) sayBubbleVariantLayout {
-	return l.variants[sayDirectionIndex(isLeft)]
+// directionLayout returns the text and extent for one tail direction.
+func (l SayBubbleLayout) directionLayout(tailOnLeft bool) sayBubbleDirectionLayout {
+	return l.directionLayouts[sayBubbleDirectionIndex(tailOnLeft)]
 }
 
-func (l SayBubbleLayout) availableViewWidth(isLeft bool) float64 {
-	x := float64(l.anchorPosition.X)
-	if isLeft {
+// availableViewWidth returns the space from the tail anchor to the viewport
+// edge in the direction in which the bubble body extends.
+func (l SayBubbleLayout) availableViewWidth(tailOnLeft bool) float64 {
+	x := float64(l.tailAnchorPosition.X)
+	if tailOnLeft {
 		return math.Max(1, l.viewport.right-sayBubbleViewportInset-x)
 	}
 	return math.Max(1, x-(l.viewport.left+sayBubbleViewportInset))
 }
 
-func sayDirectionIndex(isLeft bool) int {
-	if isLeft {
+// sayBubbleDirectionIndex maps tail-left to index 0 and tail-right to index 1.
+func sayBubbleDirectionIndex(tailOnLeft bool) int {
+	if tailOnLeft {
 		return 0
 	}
 	return 1
@@ -119,26 +123,30 @@ func calculateSayRenderScale(
 	return cameraZoom.Divf(windowScale).Mulf(uniformScale)
 }
 
-func mathfClamp(value, minimum, maximum float64) float64 {
+func clampFloat64(value, minimum, maximum float64) float64 {
 	if maximum < minimum {
 		return minimum
 	}
 	return math.Max(minimum, math.Min(value, maximum))
 }
 
-func fitSayMessageToOuterWidth(formatted string, style int, maxOuterWidth float64) string {
-	if float64(estimateSayBubbleExtent(formatted, style).X) <= maxOuterWidth {
-		return formatted
+// wrapSayMessageToOuterWidth preserves the upstream formatting when it fits
+// and wraps further only when the estimated outer width exceeds the limit.
+func wrapSayMessageToOuterWidth(formattedMessage string, style int, maxLocalOuterWidth float64) string {
+	if float64(estimateSayBubbleExtent(formattedMessage, style).X) <= maxLocalOuterWidth {
+		return formattedMessage
 	}
-	return splitTextLinesHard(formatted, maxSayMessageDisplayWidth(style, maxOuterWidth))
+	return wrapTextBreakingLongWords(formattedMessage, maxSayMessageDisplayUnits(style, maxLocalOuterWidth))
 }
 
-func maxSayMessageDisplayWidth(style int, maxOuterWidth float64) int {
+// maxSayMessageDisplayUnits converts an outer width in Control-local pixels to
+// the display-width units used by the text wrapper.
+func maxSayMessageDisplayUnits(style int, maxLocalOuterWidth float64) int {
 	padding, charWidth := sayBubbleHorizontalPadding, sayBubbleCharWidth
 	if style == StyleThink {
 		padding, charWidth = thinkBubbleHorizontalPad, thinkBubbleCharWidth
 	}
-	return max(1, int(math.Floor((maxOuterWidth-padding)/charWidth)))
+	return max(1, int(math.Floor((maxLocalOuterWidth-padding)/charWidth)))
 }
 
 func estimateSayBubbleExtent(msg string, style int) mathf.Vec2 {
