@@ -133,9 +133,10 @@ class ReleasePlanTest(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(output.read_text(), f"package_platforms={json.dumps(expected)}\n")
 
-    def test_development_requires_canonical_repository_branch_and_no_tag(self):
+    def test_dev_target_validation(self):
         cases = (
             ("goplus/spx", "refs/heads/dev", "", True),
+            ("goplus/spx", "refs/heads/dev", "v4.0.1", True),
             ("someone/spx", "refs/heads/dev", "", False),
             ("goplus/spx", "refs/heads/release/v4.0.0", "", False),
             ("goplus/spx", "refs/heads/dev", "v4.0.0", False),
@@ -144,11 +145,11 @@ class ReleasePlanTest(unittest.TestCase):
             with self.subTest(repository=repository, ref=ref, release_tag=release_tag):
                 completed = run_plan(
                     "dev-target",
-                    cwd=REPO_ROOT,
                     env={
                         "CURRENT_REF": ref,
                         "CURRENT_REPOSITORY": repository,
                         "RELEASE_TAG_INPUT": release_tag,
+                        "DEFAULT_RELEASE_TAG": "v4.0.1",
                     },
                 )
                 self.assertEqual(completed.returncode == 0, succeeds, completed.stderr)

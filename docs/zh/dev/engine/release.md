@@ -123,7 +123,7 @@ resolver 先按源版本自己的不可变 lock snapshot 校验 release，再比
 
 ## 开发版 npm 包
 
-`publish-dev-npm` 是独立的按需操作，不属于上述三阶段正式发版。它只允许从 canonical `goplus/spx` 的 `dev` 分支触发；`release_tag` 必须留空，`platforms` 会被忽略：
+`publish-dev-npm` 只允许从 `goplus/spx` 的 `dev` 分支按需运行。表单中的 `release_tag` 可保留预填值或留空，命令行可省略该参数。此操作忽略 `platforms`。
 
 ```sh
 gh workflow run release.yml \

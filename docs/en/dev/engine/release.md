@@ -123,7 +123,7 @@ Old manifests without `engine_source_sha256` cannot supply reusable engines. The
 
 ## Development npm package
 
-`publish-dev-npm` is an independent on-demand operation, not a fourth stage of the production release. It is restricted to the canonical `goplus/spx` `dev` branch; leave `release_tag` empty and note that `platforms` is ignored:
+`publish-dev-npm` runs on demand only from the `dev` branch of `goplus/spx`. Keep the prefilled `release_tag` or leave it blank in the form. On the command line you can omit it. This operation ignores `platforms`.
 
 ```sh
 gh workflow run release.yml \

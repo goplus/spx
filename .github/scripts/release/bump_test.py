@@ -11,14 +11,10 @@ from unittest import mock
 from release import bump
 from runtime import build_contract as contract
 from runtime import lock_snapshot
-from test_support import REPO_ROOT, SCRIPTS
+from test_support import REPO_ROOT, SCRIPTS, WORKFLOWS, load_workflow
 
 
-def accept_release_boundary(*_):
-    return None
-
-
-def accept_post_write_validation(*_):
+def accept_validation(*_):
     return None
 
 
@@ -51,22 +47,14 @@ class ReleaseBumpTest(unittest.TestCase):
         lock_path = root / "runtime.lock.json"
         current_path = root / "current_spx_version.go"
         release_meta_path = root / "release_meta.go"
+        workflow_path = root / "release.yml"
         snapshot_directory = root / "runtime_locks"
         snapshot_directory.mkdir()
-        shutil.copyfile(
-            REPO_ROOT / "internal/release/runtime.lock.json",
-            lock_path,
-        )
-        shutil.copyfile(
-            REPO_ROOT / "internal/release/current_spx_version.go",
-            current_path,
-        )
-        shutil.copyfile(
-            REPO_ROOT / "internal/release/release_meta.go",
-            release_meta_path,
-        )
+        shutil.copyfile(WORKFLOWS / "release.yml", workflow_path)
+        for path in (lock_path, current_path, release_meta_path):
+            shutil.copyfile(REPO_ROOT / "internal/release" / path.name, path)
         lock = contract.load_runtime_lock(lock_path)
-        current_spx_version, _ = bump.read_current_spx_version(current_path)
+        inputs = load_workflow(workflow_path)["on"]["workflow_dispatch"]["inputs"]
         current_snapshot = snapshot_directory / f"{lock['runtime_version']}.json"
         shutil.copyfile(lock_path, current_snapshot)
         historical_snapshot = snapshot_directory / "1.0.0.json"
@@ -75,15 +63,19 @@ class ReleaseBumpTest(unittest.TestCase):
             "lock": lock_path,
             "current": current_path,
             "meta": release_meta_path,
+            "workflow": workflow_path,
             "snapshots": snapshot_directory,
             "current_snapshot": current_snapshot,
             "historical_snapshot": historical_snapshot,
-            "current_spx_version": current_spx_version,
+            "current_spx_version": inputs["release_tag"]["default"],
             "current_runtime_version": lock["runtime_version"],
             "current_runtime_abi": lock["runtime_abi"],
         }
 
-    def bump(self, paths, spx_version=None, runtime_version=None, runtime_abi=None):
+    def bump(
+        self, paths, spx_version=None, runtime_version=None, runtime_abi=None,
+        *, post_write_validator=accept_validation,
+    ):
         spx_version = spx_version or self.next_patch(paths["current_spx_version"])
         runtime_version = runtime_version or self.next_patch(
             paths["current_runtime_version"]
@@ -92,12 +84,13 @@ class ReleaseBumpTest(unittest.TestCase):
             spx_version,
             runtime_version,
             runtime_abi,
-            paths["lock"],
-            paths["snapshots"],
-            paths["current"],
-            paths["meta"],
-            accept_release_boundary,
-            accept_post_write_validation,
+            lock_path=paths["lock"],
+            snapshot_directory=paths["snapshots"],
+            current_spx_version_path=paths["current"],
+            release_meta_path=paths["meta"],
+            release_workflow_path=paths["workflow"],
+            release_guard=accept_validation,
+            post_write_validator=post_write_validator,
         )
 
     def test_bump_archives_current_mapping_and_creates_snapshot(self):
@@ -111,6 +104,8 @@ class ReleaseBumpTest(unittest.TestCase):
             new_runtime_version = self.next_patch(paths["current_runtime_version"])
             self.assertEqual(result["previous_spx_version"], paths["current_spx_version"])
             self.assertEqual(result["spx_version"], new_spx_version)
+            inputs = load_workflow(paths["workflow"])["on"]["workflow_dispatch"]["inputs"]
+            self.assertEqual(inputs["release_tag"]["default"], new_spx_version)
             self.assertEqual(
                 result["previous_runtime_version"], paths["current_runtime_version"]
             )
@@ -150,44 +145,49 @@ class ReleaseBumpTest(unittest.TestCase):
                 contract.load_runtime_lock(paths["lock"])["runtime_abi"], new_abi
             )
 
-    def test_bump_rejects_non_increasing_versions_without_writing(self):
+    def test_bump_rejects_invalid_target_versions_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
-            baseline = self.fixture(directory)
+            paths = self.fixture(directory)
+            next_spx = self.next_patch(paths["current_spx_version"])
+            next_runtime = self.next_patch(paths["current_runtime_version"])
+            originals = snapshot_files(directory)
             cases = (
-                (
-                    baseline["current_spx_version"],
-                    self.next_patch(baseline["current_runtime_version"]),
-                ),
-                ("v2.9.0", self.next_patch(baseline["current_runtime_version"])),
-                ("v3.99.0", self.next_patch(baseline["current_runtime_version"])),
-                ("v5.0.0", self.next_patch(baseline["current_runtime_version"])),
-                (
-                    self.next_patch(baseline["current_spx_version"])[1:],
-                    self.next_patch(baseline["current_runtime_version"]),
-                ),
-                (
-                    self.next_patch(baseline["current_spx_version"]),
-                    baseline["current_runtime_version"],
-                ),
+                (paths["current_spx_version"], next_runtime),
+                ("v2.9.0", next_runtime),
+                ("v3.99.0", next_runtime),
+                ("v5.0.0", next_runtime),
+                (next_spx[1:], next_runtime),
+                (next_spx, paths["current_runtime_version"]),
             )
-        for spx_version, runtime_version in cases:
-            with self.subTest(
-                spx_version=spx_version,
-                runtime_version=runtime_version,
-            ), tempfile.TemporaryDirectory() as directory:
-                paths = self.fixture(directory)
-                originals = {
-                    name: paths[name].read_bytes()
-                    for name in ("lock", "current", "meta", "current_snapshot")
-                }
-                with self.assertRaises(bump.ReleaseBumpError):
-                    self.bump(paths, spx_version, runtime_version)
-                for name, original in originals.items():
-                    self.assertEqual(paths[name].read_bytes(), original)
-                if runtime_version != paths["current_runtime_version"]:
-                    self.assertFalse(
-                        (paths["snapshots"] / f"{runtime_version}.json").exists()
-                    )
+            for spx_version, runtime_version in cases:
+                with self.subTest(spx_version=spx_version, runtime_version=runtime_version):
+                    with self.assertRaises(bump.ReleaseBumpError):
+                        self.bump(paths, spx_version, runtime_version)
+                    self.assertEqual(snapshot_files(directory), originals)
+
+    def test_bump_rejects_invalid_release_tag_defaults_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self.fixture(directory)
+            workflow_path = paths["workflow"]
+            workflow = workflow_path.read_text(encoding="utf-8")
+            current = paths["current_spx_version"]
+            default = next(
+                line for line in workflow.splitlines()
+                if line.lstrip().startswith("default:") and current in line
+            )
+            stale = default.replace(current, "v3.2.0")
+            cases = {
+                "stale": stale,
+                "commented": default.replace("default:", "# default:"),
+                "duplicate": f"{default}\n{stale}",
+            }
+            for case, replacement in cases.items():
+                with self.subTest(case=case):
+                    workflow_path.write_text(workflow.replace(default, replacement), encoding="utf-8")
+                    originals = snapshot_files(directory)
+                    with self.assertRaises(bump.ReleaseBumpError):
+                        self.bump(paths)
+                    self.assertEqual(snapshot_files(directory), originals)
 
     def test_bump_refuses_existing_target_snapshot_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -195,18 +195,12 @@ class ReleaseBumpTest(unittest.TestCase):
             target_runtime = self.next_patch(paths["current_runtime_version"])
             target = paths["snapshots"] / f"{target_runtime}.json"
             target.write_bytes(b"existing immutable bytes\n")
-            originals = {
-                "lock": paths["lock"].read_bytes(),
-                "current": paths["current"].read_bytes(),
-                "meta": paths["meta"].read_bytes(),
-            }
+            originals = snapshot_files(directory)
 
             with self.assertRaisesRegex(bump.ReleaseBumpError, "refusing to replace"):
                 self.bump(paths)
 
-            self.assertEqual(target.read_bytes(), b"existing immutable bytes\n")
-            for name, original in originals.items():
-                self.assertEqual(paths[name].read_bytes(), original)
+            self.assertEqual(snapshot_files(directory), originals)
 
     def test_bump_rolls_back_failed_or_interrupted_validation(self):
         for failure in (bump.ReleaseBumpError("catalog rejected"), KeyboardInterrupt()):
@@ -215,21 +209,9 @@ class ReleaseBumpTest(unittest.TestCase):
                 originals = snapshot_files(directory)
                 validator = mock.Mock(side_effect=failure)
                 with self.assertRaises(type(failure)):
-                    bump.bump_release(
-                        self.next_patch(paths["current_spx_version"]),
-                        self.next_patch(paths["current_runtime_version"]),
-                        lock_path=paths["lock"],
-                        snapshot_directory=paths["snapshots"],
-                        current_spx_version_path=paths["current"],
-                        release_meta_path=paths["meta"],
-                        release_guard=accept_release_boundary,
-                        post_write_validator=validator,
-                    )
+                    self.bump(paths, post_write_validator=validator)
                 validator.assert_called_once_with(paths["lock"], paths["snapshots"])
-                self.assertEqual(
-                    snapshot_files(directory),
-                    originals,
-                )
+                self.assertEqual(snapshot_files(directory), originals)
 
     def test_bump_rejects_non_increasing_abi_without_writing(self):
         for offset in (0, -1):
@@ -238,10 +220,7 @@ class ReleaseBumpTest(unittest.TestCase):
                 originals = snapshot_files(directory)
                 with self.assertRaisesRegex(bump.ReleaseBumpError, "must be greater"):
                     self.bump(paths, runtime_abi=paths["current_runtime_abi"] + offset)
-                self.assertEqual(
-                    snapshot_files(directory),
-                    originals,
-                )
+                self.assertEqual(snapshot_files(directory), originals)
 
     def test_semver_prerelease_order_is_canonical(self):
         bump.require_newer_version(

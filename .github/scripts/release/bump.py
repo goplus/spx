@@ -18,13 +18,17 @@ from runtime import lock_snapshot
 
 DEFAULT_CURRENT_SPX_VERSION_PATH = Path("internal/release/current_spx_version.go")
 DEFAULT_RELEASE_META_PATH = Path("internal/release/release_meta.go")
+DEFAULT_RELEASE_WORKFLOW_PATH = Path(".github/workflows/release.yml")
 SEMVER_PATTERN = re.compile(
     r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
     r"(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
     r"(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
 CURRENT_SPX_VERSION_PATTERN = re.compile(
-    r'(?m)^const currentSPXVersion = "(v[^"]+)"$'
+    r'(?m)^const currentSPXVersion = "(v[^"\n]+)"$'
+)
+RELEASE_TAG_DEFAULT_PATTERN = re.compile(
+    r"(?m)^        default: &default_release_tag '(v[^'\n]+)'$"
 )
 MAPPING_HEADER = "var historicalSPXRuntimeMappings = []spxRuntimeMapping{\n"
 MAPPING_ENTRY_PATTERN = re.compile(
@@ -204,22 +208,17 @@ def require_regular_file(path):
         raise ReleaseBumpError(f"managed release file must be a regular file: {path}")
 
 
-def read_current_spx_version(path):
-    source = Path(path).read_text(encoding="utf-8")
-    matches = CURRENT_SPX_VERSION_PATTERN.findall(source)
+def prepare_version_update(path, pattern, new_version):
+    """Return the declared version and the file with only that value replaced."""
+    source = path.read_text(encoding="utf-8")
+    matches = list(pattern.finditer(source))
     if len(matches) != 1:
         raise ReleaseBumpError(
-            f"expected exactly one currentSPXVersion declaration in {path}, found {len(matches)}"
+            f"expected one version declaration in {path}, found {len(matches)}"
         )
-    return matches[0], source
-
-
-def update_current_spx_version(source, current_version, new_version):
-    old = f'const currentSPXVersion = "{current_version}"'
-    new = f'const currentSPXVersion = "{new_version}"'
-    if source.count(old) != 1:
-        raise ReleaseBumpError("current SPX version declaration changed while preparing bump")
-    return source.replace(old, new, 1)
+    declaration = matches[0]
+    start, end = declaration.span(1)
+    return declaration.group(1), source[:start] + new_version + source[end:]
 
 
 def archive_current_mapping(source, current_spx_version, current_runtime_version, new_spx_version):
@@ -266,12 +265,14 @@ def bump_release(
     release_meta_path=DEFAULT_RELEASE_META_PATH,
     release_guard=verify_release_boundary,
     post_write_validator=validate_bumped_release,
+    release_workflow_path=DEFAULT_RELEASE_WORKFLOW_PATH,
 ):
     lock_path = Path(lock_path)
     snapshot_directory = Path(snapshot_directory)
     current_spx_version_path = Path(current_spx_version_path)
     release_meta_path = Path(release_meta_path)
-    for path in (lock_path, current_spx_version_path, release_meta_path):
+    release_workflow_path = Path(release_workflow_path)
+    for path in (lock_path, current_spx_version_path, release_meta_path, release_workflow_path):
         require_regular_file(path)
     if snapshot_directory.is_symlink() or not snapshot_directory.is_dir():
         raise ReleaseBumpError(
@@ -280,9 +281,16 @@ def bump_release(
 
     lock, _ = lock_snapshot.load_canonical_lock(lock_path)
     lock_snapshot.check_snapshot(lock_path, snapshot_directory)
-    current_spx_version, current_source = read_current_spx_version(
-        current_spx_version_path
+    current_spx_version, updated_current = prepare_version_update(
+        current_spx_version_path, CURRENT_SPX_VERSION_PATTERN, spx_version
     )
+    default_release_tag, updated_workflow = prepare_version_update(
+        release_workflow_path, RELEASE_TAG_DEFAULT_PATTERN, spx_version
+    )
+    if default_release_tag != current_spx_version:
+        raise ReleaseBumpError(
+            f"{release_workflow_path} defaults to {default_release_tag}, expected {current_spx_version}"
+        )
     require_newer_version(
         current_spx_version,
         spx_version,
@@ -295,11 +303,10 @@ def bump_release(
         runtime_version,
         "runtime version",
     )
-    if runtime_abi is not None:
-        if runtime_abi <= lock["runtime_abi"]:
-            raise ReleaseBumpError(
-                f"new runtime ABI {runtime_abi} must be greater than current {lock['runtime_abi']}"
-            )
+    if runtime_abi is not None and runtime_abi <= lock["runtime_abi"]:
+        raise ReleaseBumpError(
+            f"new runtime ABI {runtime_abi} must be greater than current {lock['runtime_abi']}"
+        )
 
     target_snapshot = snapshot_directory / f"{runtime_version}.json"
     if target_snapshot.exists() or target_snapshot.is_symlink():
@@ -319,12 +326,7 @@ def bump_release(
     updated_meta = archive_current_mapping(
         release_meta_source,
         current_spx_version,
-        lock["runtime_version"],
-        spx_version,
-    )
-    updated_current = update_current_spx_version(
-        current_source,
-        current_spx_version,
+        current_runtime_version,
         spx_version,
     )
     updated_lock = copy.deepcopy(lock)
@@ -336,6 +338,7 @@ def bump_release(
     updates = [
         (release_meta_path, updated_meta.encode("utf-8")),
         (current_spx_version_path, updated_current.encode("utf-8")),
+        (release_workflow_path, updated_workflow.encode("utf-8")),
         (lock_path, canonical_lock),
         (target_snapshot, canonical_lock),
     ]
@@ -347,7 +350,7 @@ def bump_release(
     return {
         "previous_spx_version": current_spx_version,
         "spx_version": spx_version,
-        "previous_runtime_version": lock["runtime_version"],
+        "previous_runtime_version": current_runtime_version,
         "runtime_version": runtime_version,
         "runtime_abi": updated_lock["runtime_abi"],
         "snapshot": target_snapshot,
@@ -383,6 +386,7 @@ def build_parser():
         default=DEFAULT_RELEASE_META_PATH,
         type=Path,
     )
+    parser.add_argument("--release-workflow", default=DEFAULT_RELEASE_WORKFLOW_PATH, type=Path)
     return parser
 
 
@@ -397,6 +401,7 @@ def main(argv=None):
             args.snapshot_directory,
             args.current_spx_version_file,
             args.release_meta,
+            release_workflow_path=args.release_workflow,
         )
     except (contract.ContractError, lock_snapshot.SnapshotError, ReleaseBumpError, OSError) as error:
         print(f"[error] Release bump failed: {error}", file=sys.stderr)
