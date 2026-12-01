@@ -31,14 +31,45 @@ type sayBubbleRect struct {
 }
 
 func (l SayBubbleLayout) candidate(isLeft bool) sayBubbleRect {
-	x := float64(l.position.X)
-	y := float64(l.position.Y)
-	width := float64(l.extent.X)
-	height := float64(l.extent.Y)
+	x := float64(l.anchorPosition.X)
+	extent := l.extent(isLeft)
+	width := float64(extent.X)
+	height := float64(extent.Y)
+	y := float64(l.anchorPosition.Y)
+	if l.clampPosition {
+		y = mathfClamp(
+			y,
+			l.viewport.bottom+sayBubbleViewportInset,
+			l.viewport.top-sayBubbleViewportInset-height,
+		)
+	}
 	if isLeft {
 		return sayBubbleRect{left: x, right: x + width, bottom: y, top: y + height}
 	}
 	return sayBubbleRect{left: x - width, right: x, bottom: y, top: y + height}
+}
+
+func (l SayBubbleLayout) extent(isLeft bool) mathf.Vec2 {
+	return l.variant(isLeft).extent
+}
+
+func (l SayBubbleLayout) variant(isLeft bool) sayBubbleVariantLayout {
+	return l.variants[sayDirectionIndex(isLeft)]
+}
+
+func (l SayBubbleLayout) availableViewWidth(isLeft bool) float64 {
+	x := float64(l.anchorPosition.X)
+	if isLeft {
+		return math.Max(1, l.viewport.right-sayBubbleViewportInset-x)
+	}
+	return math.Max(1, x-(l.viewport.left+sayBubbleViewportInset))
+}
+
+func sayDirectionIndex(isLeft bool) int {
+	if isLeft {
+		return 0
+	}
+	return 1
 }
 
 func (r sayBubbleRect) overlapArea(other sayBubbleRect) float64 {
@@ -88,33 +119,43 @@ func calculateSayRenderScale(
 	return cameraZoom.Divf(windowScale).Mulf(uniformScale)
 }
 
-func clampSayPositionToExtent(position mathf.Vec2, viewport sayBubbleRect, extent mathf.Vec2) mathf.Vec2 {
-	minY := viewport.bottom
-	maxY := viewport.top - float64(extent.Y)
-	clampedY := math.Max(minY, math.Min(float64(position.Y), maxY))
-	clampedX := math.Max(viewport.left, math.Min(float64(position.X), viewport.right))
-	return mathf.NewVec2(clampedX, clampedY)
+func mathfClamp(value, minimum, maximum float64) float64 {
+	if maximum < minimum {
+		return minimum
+	}
+	return math.Max(minimum, math.Min(value, maximum))
+}
+
+func fitSayMessageToOuterWidth(formatted string, style int, maxOuterWidth float64) string {
+	if float64(estimateSayBubbleExtent(formatted, style).X) <= maxOuterWidth {
+		return formatted
+	}
+	return splitTextLinesHard(formatted, maxSayMessageDisplayWidth(style, maxOuterWidth))
+}
+
+func maxSayMessageDisplayWidth(style int, maxOuterWidth float64) int {
+	padding, charWidth := sayBubbleHorizontalPadding, sayBubbleCharWidth
+	if style == StyleThink {
+		padding, charWidth = thinkBubbleHorizontalPad, thinkBubbleCharWidth
+	}
+	return max(1, int(math.Floor((maxOuterWidth-padding)/charWidth)))
 }
 
 func estimateSayBubbleExtent(msg string, style int) mathf.Vec2 {
 	maxLineWidth := 0
 	lines := strings.Split(msg, "\n")
 	for _, line := range lines {
-		width := displayWidth(line)
-		if width > maxLineWidth {
-			maxLineWidth = width
-		}
+		maxLineWidth = max(maxLineWidth, displayWidth(line))
 	}
-	lineCount := len(lines)
 
 	if style == StyleThink {
 		width := math.Max(thinkBubbleMinWidth, thinkBubbleHorizontalPad+float64(maxLineWidth)*thinkBubbleCharWidth)
-		height := thinkBubbleDefaultHeight + float64(lineCount-1)*sayMsgLineHeight
+		height := thinkBubbleDefaultHeight + float64(len(lines)-1)*sayMsgLineHeight
 		return mathf.NewVec2(width, height)
 	}
 
 	width := math.Max(sayBubbleMinWidth, sayBubbleHorizontalPadding+float64(maxLineWidth)*sayBubbleCharWidth)
-	height := sayMsgDefaultHeight + float64(lineCount-1)*sayMsgLineHeight
+	height := sayMsgDefaultHeight + float64(len(lines)-1)*sayMsgLineHeight
 	return mathf.NewVec2(width, height)
 }
 

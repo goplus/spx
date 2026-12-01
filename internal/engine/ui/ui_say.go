@@ -76,13 +76,7 @@ func (s *UiSay) OnStart() {
 
 // SetTextLayout applies a layout resolved together with the other active bubbles.
 func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
-	selected := 0
-	if !layout.isLeft {
-		selected++
-	}
-	if layout.content.style == StyleThink {
-		selected += 2
-	}
+	selected := sayVariantIndex(layout.content.style, layout.isLeft)
 	selectedNodes := s.variants[selected]
 	for i, nodes := range s.variants {
 		engine.Managers().UiMgr.SetVisible(nodes.vbox.GetId(), i == selected)
@@ -90,7 +84,11 @@ func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
 	label := selectedNodes.label.GetId()
 	engine.Managers().UiMgr.SetScale(s.GetId(), layout.renderScale)
 	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(layout.position))
-	engine.Managers().UiMgr.SetText(label, layout.content.formattedMessage)
+	message := layout.variant(layout.isLeft).formattedMessage
+	if message == "" {
+		message = layout.content.formattedMessage
+	}
+	engine.Managers().UiMgr.SetText(label, message)
 }
 
 func formatSayMessage(msg string) string {
@@ -98,4 +96,15 @@ func formatSayMessage(msg string) string {
 		return msg
 	}
 	return splitTextLines(msg, sayMsgSpliteWidth)
+}
+
+func sayVariantIndex(style int, isLeft bool) int {
+	index := 0
+	if !isLeft {
+		index++
+	}
+	if style == StyleThink {
+		index += 2
+	}
+	return index
 }

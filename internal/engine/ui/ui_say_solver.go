@@ -16,7 +16,11 @@
 
 package ui
 
-import "sort"
+import (
+	"sort"
+
+	"github.com/goplus/spbase/mathf"
+)
 
 type sayBubbleScore struct {
 	outsideArea  float64
@@ -70,6 +74,12 @@ func ResolveSayBubbleLayouts(layouts []SayBubbleLayout) {
 			resolveSayBubbleComponentFallback(layouts, component)
 		}
 	}
+	for i := range layouts {
+		layouts[i].position = mathf.NewVec2(
+			float64(layouts[i].anchorPosition.X),
+			layouts[i].candidate(layouts[i].isLeft).bottom,
+		)
+	}
 }
 
 func (s sayBubbleScore) less(other sayBubbleScore) bool {
@@ -116,17 +126,22 @@ func sayBubbleCanonicalLess(a, b SayBubbleLayout) bool {
 	if a.stableID != b.stableID {
 		return a.stableID < b.stableID
 	}
-	if a.position.X != b.position.X {
-		return a.position.X < b.position.X
+	if a.anchorPosition.X != b.anchorPosition.X {
+		return a.anchorPosition.X < b.anchorPosition.X
 	}
-	if a.position.Y != b.position.Y {
-		return a.position.Y < b.position.Y
+	if a.anchorPosition.Y != b.anchorPosition.Y {
+		return a.anchorPosition.Y < b.anchorPosition.Y
 	}
-	if a.extent.X != b.extent.X {
-		return a.extent.X < b.extent.X
-	}
-	if a.extent.Y != b.extent.Y {
-		return a.extent.Y < b.extent.Y
+	for i := range a.variants {
+		if a.variants[i].extent.X != b.variants[i].extent.X {
+			return a.variants[i].extent.X < b.variants[i].extent.X
+		}
+		if a.variants[i].extent.Y != b.variants[i].extent.Y {
+			return a.variants[i].extent.Y < b.variants[i].extent.Y
+		}
+		if a.variants[i].formattedMessage != b.variants[i].formattedMessage {
+			return a.variants[i].formattedMessage < b.variants[i].formattedMessage
+		}
 	}
 	if a.preferredIsLeft != b.preferredIsLeft {
 		return !a.preferredIsLeft
