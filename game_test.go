@@ -2288,6 +2288,11 @@ func (m *askTestUiMgr) SetText(id pkgengine.Object, text string) {
 	m.text[id] = text
 }
 
+func (m *askTestUiMgr) SetTextMaxWidth(id pkgengine.Object, text string, maxWidth float64) float64 {
+	m.SetText(id, text)
+	return maxWidth
+}
+
 func (m *askTestUiMgr) GetText(id pkgengine.Object) string {
 	return m.text[id]
 }
@@ -2971,7 +2976,7 @@ func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatalf("text bubble was not rendered: dirty=%v text=%v", bubble.isDirty, mgr.text)
 	}
-	layout := ui.NewSayBubbleLayoutContext(mathf.NewVec2(480, 360)).NewLayout(1, mathf.Vec2{}, mathf.NewVec2(20, 20), ui.NewSayBubbleContent("planned", ui.StyleThink))
+	layout := ui.NewSayBubbleLayoutContext(mathf.NewVec2(480, 360)).NewLayout(mathf.Vec2{}, mathf.NewVec2(20, 20), ui.NewSayBubbleContent("planned", ui.StyleThink))
 	bubble.setLayout(layout)
 	bubble.onUpdate()
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "planned") {
@@ -2998,117 +3003,36 @@ func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
 	}
 }
 
-// Bubble layout and identity.
+// Bubble layout.
 
-func TestLayoutTextBubblesPreservesEmptyActiveSlice(t *testing.T) {
-	for _, active := range [][]*textBubble{nil, {}} {
-		shapes := bubbleLayout{activeTextBubbles: active, textBubbles: active}
-		shapes.collectBubbles(nil)
-		shapes.layoutTextBubbles()
-		if len(shapes.activeTextBubbles) != 0 || (shapes.activeTextBubbles == nil) != (active == nil) {
-			t.Fatalf("empty topology changed active slice: before=%#v after=%#v", active, shapes.activeTextBubbles)
-		}
-		if len(shapes.textBubbles) != 0 || (shapes.textBubbles == nil) != (active == nil) {
-			t.Fatalf("empty topology changed collected slice: before=%#v after=%#v", active, shapes.textBubbles)
-		}
-	}
-}
-
-func TestLayoutTextBubblesTracksPointerIdentity(t *testing.T) {
+func TestLayoutTextBubblesFiltersInactiveBubbles(t *testing.T) {
 	setupImmediateEngineCalls(t)
 	original := pkgengine.CameraMgr
 	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
 	t.Cleanup(func() { pkgengine.CameraMgr = original })
-	newBubble := func(id uint64) *textBubble {
+	newBubble := func() *textBubble {
 		sprite := newRenderOffsetTestSprite()
 		sprite.spriteState.isVisible = true
 		sprite.g.displayState.WindowWidth = 480
 		sprite.g.displayState.WindowHeight = 360
 		return &textBubble{
 			bubbleBase: bubbleBase{sprite: sprite},
-			layoutID:   id,
 			panel:      &ui.UiSay{},
 			content:    ui.NewSayBubbleContent("same message", ui.StyleSay),
 		}
 	}
-	first, second := newBubble(1), newBubble(2)
-	shapes := sceneObjects{}
-	layout := func(items []Shape) {
-		shapes.bubbles.collectBubbles(items)
-		shapes.bubbles.layoutTextBubbles()
-	}
-	layout([]Shape{second, first})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{first, second}) || !first.hasLayout || !second.hasLayout {
-		t.Fatal("new bubbles were not laid out in stable ID order")
-	}
-	storage := &shapes.bubbles.activeTextBubbles[0]
-	firstLayout, secondLayout := first.layout, second.layout
-	layout([]Shape{first, second})
-	if &shapes.bubbles.activeTextBubbles[0] != storage || first.layout != firstLayout || second.layout != secondLayout {
-		t.Fatal("unchanged bubble identities replaced storage or resolved cached layouts")
-	}
-
-	replacement := *first
-	layout([]Shape{second, &replacement})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{&replacement, second}) {
-		t.Fatal("equal-valued replacement bubble was not detected by pointer identity")
-	}
+	first, second, third := newBubble(), newBubble(), newBubble()
 	second.sprite.spriteState.isVisible = false
-	layout([]Shape{&replacement, second})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{&replacement}) {
-		t.Fatal("hidden bubble remained active")
+	third.panel = nil
+	shapes := sceneObjects{}
+	shapes.bubbles.collectBubbles([]Shape{first, second, third})
+	storage := shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)]
+	shapes.bubbles.layoutTextBubbles()
+	if !slices.Equal(shapes.bubbles.textBubbles, []*textBubble{first}) || !first.hasLayout {
+		t.Fatal("visible bubble was not laid out or inactive bubbles were retained")
 	}
-	if shapes.bubbles.activeTextBubbles[:2][1] != nil || shapes.bubbles.textBubbles[:2][1] != nil {
-		t.Fatal("removed bubble reference was retained in reusable storage")
-	}
-	replacement.panel = nil
-	layout([]Shape{&replacement, second})
-	if len(shapes.bubbles.activeTextBubbles) != 0 || shapes.bubbles.activeTextBubbles[:1][0] != nil {
-		t.Fatal("panel removal did not clear the final active bubble")
-	}
-	for _, bubble := range shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)] {
-		if bubble != nil {
-			t.Fatal("filtered bubble remained in collected storage")
-		}
-	}
-
-	for _, reason := range []string{"hidden", "panel-less"} {
-		for removed, position := range []string{"first", "middle", "last"} {
-			t.Run(reason+"/"+position, func(t *testing.T) {
-				first, second, third := newBubble(1), newBubble(2), newBubble(3)
-				bubbles := []*textBubble{first, second, third}
-				if reason == "hidden" {
-					bubbles[removed].sprite.spriteState.isVisible = false
-				} else {
-					bubbles[removed].panel = nil
-				}
-				var shapes sceneObjects
-				shapes.bubbles.collectBubbles([]Shape{first, second, third})
-				storage := shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)]
-				shapes.bubbles.layoutTextBubbles()
-				want := slices.Delete(slices.Clone(bubbles), removed, removed+1)
-				if !slices.Equal(shapes.bubbles.textBubbles, want) || &shapes.bubbles.textBubbles[0] != &storage[0] || storage[2] != nil {
-					t.Fatal("filtering lost order, replaced storage, or retained removed bubble")
-				}
-				shapes.bubbles.collectBubbles(nil)
-				shapes.bubbles.layoutTextBubbles()
-				shapes.init()
-				for _, bubble := range storage {
-					if bubble != nil {
-						t.Fatal("empty frame and reset retained bubble")
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestBubbleLayoutIDWrapsWithoutUsingZero(t *testing.T) {
-	manager := sceneObjects{bubbles: bubbleLayout{nextTextBubbleLayoutID: ^uint64(0)}}
-	bubble := &textBubble{}
-	manager.add(bubble)
-	if bubble.layoutID != 1 {
-		t.Fatalf("wrapped layout ID = %d, want 1", bubble.layoutID)
+	if second.hasLayout || third.hasLayout || storage[1] != nil || storage[2] != nil {
+		t.Fatal("inactive bubble was laid out or retained in reusable storage")
 	}
 }
 
@@ -3121,13 +3045,13 @@ func TestSceneObjectsRelayoutsChangedBubbleInput(t *testing.T) {
 	sprite := newRenderOffsetTestSprite()
 	sprite.spriteState.isVisible = true
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
-	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite}, layoutID: 1, panel: &ui.UiSay{}, content: ui.NewSayBubbleContent("hello", ui.StyleSay)}
+	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite}, panel: &ui.UiSay{}, content: ui.NewSayBubbleContent("hello", ui.StyleSay)}
 	manager := bubbleLayout{textBubbles: []*textBubble{bubble}}
 	manager.layoutTextBubbles()
 	previous := bubble.layout
 	sprite.SetXYpos(80, 60)
 	manager.layoutTextBubbles()
-	if bubble.layout.SameInput(previous) {
+	if bubble.layout.Equal(previous) {
 		t.Fatal("moving bubble owner did not refresh cached layout input")
 	}
 }

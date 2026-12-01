@@ -54,68 +54,6 @@ func splitTextLines(input string, maxWidth int) string {
 	return w.buf.String()
 }
 
-// wrapTextBreakingLongWords preserves existing line boundaries and further
-// wraps only lines that do not fit. Unlike splitTextLines, it splits an
-// overlong token so URL-like and punctuation-heavy text cannot exceed the
-// requested display width.
-func wrapTextBreakingLongWords(input string, maxDisplayUnits int) string {
-	maxDisplayUnits = max(1, maxDisplayUnits)
-	lines := strings.Split(input, "\n")
-	var out strings.Builder
-	for i, line := range lines {
-		if i > 0 {
-			out.WriteByte('\n')
-		}
-		writeWrappedLineBreakingLongWords(&out, line, maxDisplayUnits)
-	}
-	return out.String()
-}
-
-// writeWrappedLineBreakingLongWords wraps one logical line at word boundaries
-// and splits a word by rune only when the word cannot fit on a line by itself.
-func writeWrappedLineBreakingLongWords(out *strings.Builder, input string, maxDisplayUnits int) {
-	words := strings.Fields(input)
-	lineWidth := 0
-	newLine := func() {
-		out.WriteByte('\n')
-		lineWidth = 0
-	}
-	for i, word := range words {
-		wordWidth := calculateWordWidth(word)
-		if wordWidth <= maxDisplayUnits {
-			separatorWidth := 0
-			if lineWidth > 0 {
-				separatorWidth = singleCharWidth
-			}
-			if lineWidth > 0 && lineWidth+separatorWidth+wordWidth > maxDisplayUnits {
-				newLine()
-			}
-			if lineWidth > 0 {
-				out.WriteByte(' ')
-				lineWidth += singleCharWidth
-			}
-			out.WriteString(word)
-			lineWidth += wordWidth
-			continue
-		}
-
-		if lineWidth > 0 {
-			newLine()
-		}
-		for _, r := range word {
-			charWidth := getCharWidth(r)
-			if lineWidth > 0 && lineWidth+charWidth > maxDisplayUnits {
-				newLine()
-			}
-			out.WriteRune(r)
-			lineWidth += charWidth
-		}
-		if i < len(words)-1 && lineWidth > 0 {
-			newLine()
-		}
-	}
-}
-
 func (w *lineWriter) newLine() {
 	w.buf.WriteString("\n")
 	w.lineWidth = 0

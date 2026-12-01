@@ -333,6 +333,11 @@ func (m *uiLifecycleMgr) SetText(id gdx.Object, text string) {
 	m.uiRenderSpy.SetText(id, text)
 }
 
+func (m *uiLifecycleMgr) SetTextMaxWidth(id gdx.Object, text string, maxWidth float64) float64 {
+	m.calls = append(m.calls, "text:"+m.bindings[id].path)
+	return m.uiRenderSpy.SetTextMaxWidth(id, text, maxWidth)
+}
+
 func (uiLifecyclePlatform) IsMainThread() bool { return true }
 
 func setupUILifecycle(t *testing.T) *uiLifecycleMgr {
