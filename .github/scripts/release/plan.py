@@ -112,8 +112,9 @@ def validate_dev_target(env):
         raise ValueError(f"Development npm publishing is locked to {expected}, not {env['CURRENT_REPOSITORY']}")
     if env["CURRENT_REF"] != "refs/heads/dev":
         raise ValueError(f"Development npm publishing requires refs/heads/dev, not {env['CURRENT_REF']}")
-    if env["RELEASE_TAG_INPUT"]:
-        raise ValueError("release_tag must be empty for publish-dev-npm")
+    release_tag = env["RELEASE_TAG_INPUT"]
+    if release_tag and release_tag != env["DEFAULT_RELEASE_TAG"]:
+        raise ValueError(f"For publish-dev-npm, keep release_tag at {env['DEFAULT_RELEASE_TAG']} or leave it blank")
 
 
 def main():

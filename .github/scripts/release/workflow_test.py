@@ -27,7 +27,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_release_identity_permissions_and_input_contract(self):
         inputs = self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["release_tag"]["required"], "false")
-        self.assertEqual(inputs["release_tag"]["default"], "")
+        dev_target = named_step(self.jobs["validate-dev-npm"], "Validate development npm inputs")
+        self.assertEqual(dev_target["env"]["DEFAULT_RELEASE_TAG"], inputs["release_tag"]["default"])
         self.assertEqual(inputs["operation"]["options"],
                          ["dry-run", "publish-runtime", "publish-release", "publish-dev-npm"])
         self.assertEqual(self.workflow["concurrency"], {"group": "spx-release", "cancel-in-progress": "false"})
@@ -84,7 +85,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
                 "Validate immutable publish targets": "release/publish.py validate-targets",
             },
             "validate-dev-npm": {
-                "Require the canonical dev branch": "release/plan.py dev-target",
+                "Validate development npm inputs": "release/plan.py dev-target",
                 "Require reusable development runtime": "release/plan.py dev-runtime-policy",
             },
             "prepare-spx-release": {"Prepare SPX release draft": "release/publish.py spx"},

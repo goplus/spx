@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'SPX release tag declared by this commit; required except for publish-dev-npm'
+        description: 'Keep the prefilled SPX tag. You can leave it blank for publish-dev-npm.'
         required: false
-        default: ''
+        default: &default_release_tag 'v4.0.4'
         type: string
       reuse_engine_version:
         description: 'Optional published runtime version whose verified engine assets should be reused'
@@ -159,12 +159,13 @@ jobs:
       - name: Check out publication target
         uses: actions/checkout@v7
 
-      - name: Require the canonical dev branch
+      - name: Validate development npm inputs
         shell: bash
         env:
           CURRENT_REF: ${{ github.ref }}
           CURRENT_REPOSITORY: ${{ github.repository }}
           RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          DEFAULT_RELEASE_TAG: *default_release_tag
         run: python3 .github/scripts/release/plan.py dev-target
 
       - name: Set up locked Go
