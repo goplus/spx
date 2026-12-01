@@ -54,23 +54,26 @@ func splitTextLines(input string, maxWidth int) string {
 	return w.buf.String()
 }
 
-// splitTextLinesHard preserves existing line boundaries and further wraps only
-// lines that do not fit. Unlike splitTextLines, it splits an overlong token so
-// URL-like and punctuation-heavy text cannot exceed the requested width.
-func splitTextLinesHard(input string, maxWidth int) string {
-	maxWidth = max(1, maxWidth)
+// wrapTextBreakingLongWords preserves existing line boundaries and further
+// wraps only lines that do not fit. Unlike splitTextLines, it splits an
+// overlong token so URL-like and punctuation-heavy text cannot exceed the
+// requested display width.
+func wrapTextBreakingLongWords(input string, maxDisplayUnits int) string {
+	maxDisplayUnits = max(1, maxDisplayUnits)
 	lines := strings.Split(input, "\n")
 	var out strings.Builder
 	for i, line := range lines {
 		if i > 0 {
 			out.WriteByte('\n')
 		}
-		writeHardWrappedLine(&out, line, maxWidth)
+		writeWrappedLineBreakingLongWords(&out, line, maxDisplayUnits)
 	}
 	return out.String()
 }
 
-func writeHardWrappedLine(out *strings.Builder, input string, maxWidth int) {
+// writeWrappedLineBreakingLongWords wraps one logical line at word boundaries
+// and splits a word by rune only when the word cannot fit on a line by itself.
+func writeWrappedLineBreakingLongWords(out *strings.Builder, input string, maxDisplayUnits int) {
 	words := strings.Fields(input)
 	lineWidth := 0
 	newLine := func() {
@@ -79,12 +82,12 @@ func writeHardWrappedLine(out *strings.Builder, input string, maxWidth int) {
 	}
 	for i, word := range words {
 		wordWidth := calculateWordWidth(word)
-		if wordWidth <= maxWidth {
+		if wordWidth <= maxDisplayUnits {
 			separatorWidth := 0
 			if lineWidth > 0 {
 				separatorWidth = singleCharWidth
 			}
-			if lineWidth > 0 && lineWidth+separatorWidth+wordWidth > maxWidth {
+			if lineWidth > 0 && lineWidth+separatorWidth+wordWidth > maxDisplayUnits {
 				newLine()
 			}
 			if lineWidth > 0 {
@@ -101,7 +104,7 @@ func writeHardWrappedLine(out *strings.Builder, input string, maxWidth int) {
 		}
 		for _, r := range word {
 			charWidth := getCharWidth(r)
-			if lineWidth > 0 && lineWidth+charWidth > maxWidth {
+			if lineWidth > 0 && lineWidth+charWidth > maxDisplayUnits {
 				newLine()
 			}
 			out.WriteRune(r)

@@ -74,9 +74,11 @@ func ResolveSayBubbleLayouts(layouts []SayBubbleLayout) {
 			resolveSayBubbleComponentFallback(layouts, component)
 		}
 	}
+	// Apply the candidate position only after the solver chooses a direction.
+	// Keep X at the tail anchor so wrapping cannot detach it from the sprite.
 	for i := range layouts {
 		layouts[i].position = mathf.NewVec2(
-			float64(layouts[i].anchorPosition.X),
+			float64(layouts[i].tailAnchorPosition.X),
 			layouts[i].candidate(layouts[i].isLeft).bottom,
 		)
 	}
@@ -126,21 +128,22 @@ func sayBubbleCanonicalLess(a, b SayBubbleLayout) bool {
 	if a.stableID != b.stableID {
 		return a.stableID < b.stableID
 	}
-	if a.anchorPosition.X != b.anchorPosition.X {
-		return a.anchorPosition.X < b.anchorPosition.X
+	if a.tailAnchorPosition.X != b.tailAnchorPosition.X {
+		return a.tailAnchorPosition.X < b.tailAnchorPosition.X
 	}
-	if a.anchorPosition.Y != b.anchorPosition.Y {
-		return a.anchorPosition.Y < b.anchorPosition.Y
+	if a.tailAnchorPosition.Y != b.tailAnchorPosition.Y {
+		return a.tailAnchorPosition.Y < b.tailAnchorPosition.Y
 	}
-	for i := range a.variants {
-		if a.variants[i].extent.X != b.variants[i].extent.X {
-			return a.variants[i].extent.X < b.variants[i].extent.X
+	// Both directions participate because they can have different text and size.
+	for i := range a.directionLayouts {
+		if a.directionLayouts[i].extent.X != b.directionLayouts[i].extent.X {
+			return a.directionLayouts[i].extent.X < b.directionLayouts[i].extent.X
 		}
-		if a.variants[i].extent.Y != b.variants[i].extent.Y {
-			return a.variants[i].extent.Y < b.variants[i].extent.Y
+		if a.directionLayouts[i].extent.Y != b.directionLayouts[i].extent.Y {
+			return a.directionLayouts[i].extent.Y < b.directionLayouts[i].extent.Y
 		}
-		if a.variants[i].formattedMessage != b.variants[i].formattedMessage {
-			return a.variants[i].formattedMessage < b.variants[i].formattedMessage
+		if a.directionLayouts[i].wrappedMessage != b.directionLayouts[i].wrappedMessage {
+			return a.directionLayouts[i].wrappedMessage < b.directionLayouts[i].wrappedMessage
 		}
 	}
 	if a.preferredIsLeft != b.preferredIsLeft {

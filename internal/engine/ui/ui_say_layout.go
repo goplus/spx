@@ -44,9 +44,10 @@ type SayBubbleContent struct {
 	style            int
 }
 
-type sayBubbleVariantLayout struct {
-	formattedMessage string
-	extent           mathf.Vec2
+// sayBubbleDirectionLayout stores the text and extent for one tail direction.
+type sayBubbleDirectionLayout struct {
+	wrappedMessage string
+	extent         mathf.Vec2
 }
 
 // SayBubbleLayoutContext snapshots the camera and display state shared by all
@@ -62,24 +63,25 @@ type SayBubbleLayoutContext struct {
 }
 
 // SayBubbleLayout is the resolved render state of a Say/Think bubble. Fields
-// remain private so the UI cannot apply a layout that disagrees with the
-// collision bounds used by ResolveSayBubbleLayouts.
+// remain private so rendering cannot disagree with the bounds used by the
+// layout solver. isLeft means that the tail is on the left and the bubble body
+// extends to the right.
 type SayBubbleLayout struct {
-	stableID        uint64
-	anchorPosition  mathf.Vec2
-	position        mathf.Vec2
-	isLeft          bool
-	preferredIsLeft bool
-	previousIsLeft  bool
-	hasPrevious     bool
-	content         SayBubbleContent
-	variants        [2]sayBubbleVariantLayout
-	renderScale     mathf.Vec2
-	viewport        sayBubbleRect
-	clampPosition   bool
+	stableID           uint64
+	tailAnchorPosition mathf.Vec2
+	position           mathf.Vec2
+	isLeft             bool
+	preferredIsLeft    bool
+	previousIsLeft     bool
+	hasPrevious        bool
+	content            SayBubbleContent
+	directionLayouts   [2]sayBubbleDirectionLayout
+	renderScale        mathf.Vec2
+	viewport           sayBubbleRect
+	clampPosition      bool
 }
 
-// NewSayBubbleContent prepares the immutable text/style portion of a bubble.
+// NewSayBubbleContent prepares the position-independent text and style.
 func NewSayBubbleContent(msg string, style int) SayBubbleContent {
 	return SayBubbleContent{formattedMessage: formatSayMessage(msg), style: style}
 }
@@ -116,7 +118,9 @@ func (c SayBubbleLayoutContext) NewLayout(
 		renderScale = renderScale.Mulf(thinkScale)
 	}
 	if c.clampPosition {
-		position = mathf.NewVec2(mathfClamp(
+		// Clamp the tail anchor here. Candidate Y positions are clamped later,
+		// after wrapping determines the extent for each direction.
+		position = mathf.NewVec2(clampFloat64(
 			float64(position.X),
 			c.viewport.left+sayBubbleViewportInset,
 			c.viewport.right-sayBubbleViewportInset,
@@ -125,24 +129,27 @@ func (c SayBubbleLayoutContext) NewLayout(
 
 	preferredIsLeft := position.X <= 0
 	layout := SayBubbleLayout{
-		stableID:        stableID,
-		anchorPosition:  position,
-		position:        position,
-		isLeft:          preferredIsLeft,
-		preferredIsLeft: preferredIsLeft,
-		content:         content,
-		renderScale:     renderScale,
-		viewport:        c.viewport,
-		clampPosition:   c.clampPosition,
+		stableID:           stableID,
+		tailAnchorPosition: position,
+		position:           position,
+		isLeft:             preferredIsLeft,
+		preferredIsLeft:    preferredIsLeft,
+		content:            content,
+		renderScale:        renderScale,
+		viewport:           c.viewport,
+		clampPosition:      c.clampPosition,
 	}
-	for _, isLeft := range [...]bool{true, false} {
-		available := layout.availableViewWidth(isLeft)
-		maxLocalWidth := available * c.windowScale / math.Max(math.Abs(float64(layout.renderScale.X)), 1e-9)
-		formatted := fitSayMessageToOuterWidth(content.formattedMessage, content.style, maxLocalWidth)
-		localExtent := estimateSayBubbleExtent(formatted, content.style)
-		layout.variants[sayDirectionIndex(isLeft)] = sayBubbleVariantLayout{
-			formattedMessage: formatted,
-			extent:           localExtent.Mul(renderScale).Divf(c.windowScale),
+	// The solver can choose either direction, whose available widths may differ.
+	for _, tailOnLeft := range [...]bool{true, false} {
+		availableViewWidth := layout.availableViewWidth(tailOnLeft)
+		// Bubble extents use Control-local pixels, while availableViewWidth uses
+		// view coordinates. Convert the latter before comparing them.
+		maxLocalOuterWidth := availableViewWidth * c.windowScale / math.Max(math.Abs(float64(layout.renderScale.X)), 1e-9)
+		wrappedMessage := wrapSayMessageToOuterWidth(content.formattedMessage, content.style, maxLocalOuterWidth)
+		localBubbleExtent := estimateSayBubbleExtent(wrappedMessage, content.style)
+		layout.directionLayouts[sayBubbleDirectionIndex(tailOnLeft)] = sayBubbleDirectionLayout{
+			wrappedMessage: wrappedMessage,
+			extent:         localBubbleExtent.Mul(renderScale).Divf(c.windowScale),
 		}
 	}
 	return layout
@@ -159,10 +166,10 @@ func (l SayBubbleLayout) WithPreviousDirection(previous SayBubbleLayout) SayBubb
 // SameInput reports whether resolving another layout can change the result.
 func (l SayBubbleLayout) SameInput(other SayBubbleLayout) bool {
 	return l.stableID == other.stableID &&
-		l.anchorPosition == other.anchorPosition &&
+		l.tailAnchorPosition == other.tailAnchorPosition &&
 		l.preferredIsLeft == other.preferredIsLeft &&
 		l.content == other.content &&
-		l.variants == other.variants &&
+		l.directionLayouts == other.directionLayouts &&
 		l.renderScale == other.renderScale &&
 		l.viewport == other.viewport &&
 		l.clampPosition == other.clampPosition
@@ -172,7 +179,7 @@ func (l SayBubbleLayout) SameInput(other SayBubbleLayout) bool {
 func (l SayBubbleLayout) Equal(other SayBubbleLayout) bool {
 	return l.position == other.position &&
 		l.isLeft == other.isLeft &&
-		l.variant(l.isLeft) == other.variant(other.isLeft) &&
+		l.directionLayout(l.isLeft) == other.directionLayout(other.isLeft) &&
 		l.content.style == other.content.style &&
 		l.renderScale == other.renderScale
 }

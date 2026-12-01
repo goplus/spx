@@ -194,7 +194,7 @@ func TestSplitTextLines(t *testing.T) {
 	}
 }
 
-func TestSplitTextLinesHardSplitsOnlyWhenNeeded(t *testing.T) {
+func TestWrapTextBreakingLongWordsOnlyWhenNeeded(t *testing.T) {
 	for _, tt := range []struct {
 		name, input, want string
 		maxWidth          int
@@ -206,8 +206,8 @@ func TestSplitTextLinesHardSplitsOnlyWhenNeeded(t *testing.T) {
 		{"splits CJK by display width", "你好世界", "你好\n世界", 4},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := splitTextLinesHard(tt.input, tt.maxWidth); got != tt.want {
-				t.Fatalf("splitTextLinesHard(%q, %d) = %q, want %q", tt.input, tt.maxWidth, got, tt.want)
+			if got := wrapTextBreakingLongWords(tt.input, tt.maxWidth); got != tt.want {
+				t.Fatalf("wrapTextBreakingLongWords(%q, %d) = %q, want %q", tt.input, tt.maxWidth, got, tt.want)
 			}
 		})
 	}
