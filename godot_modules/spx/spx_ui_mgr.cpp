@@ -33,10 +33,12 @@
 
 #include "scene/main/canvas_layer.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/theme.h"
 
 #include "spx.h"
 #include "spx_list_monitor.h"
 #include "spx_object_access.h"
+#include "spx_res_mgr.h"
 
 #define SPX_CALLBACK SpxEngine::get_singleton()->get_callbacks()
 
@@ -390,6 +392,26 @@ GdColor SpxUiMgr::get_color(GdObj obj) {
 void SpxUiMgr::set_font_size(GdObj obj, GdInt size) {
 	SPX_REQUIRE_UI_VOID()
 	node->set_font_size(size);
+}
+
+void SpxUiMgr::set_font_preferences(GdObj obj, GdArray preferences) {
+	SPX_REQUIRE_UI_VOID()
+	Control *control = node->get_control();
+	ERR_FAIL_NULL(control);
+	const Ref<Font> font = SpxEngine::get_singleton()->get_res()->get_monitor_font(preferences);
+	if (font.is_null()) {
+		return;
+	}
+
+	// Theme resources in the monitor prefab may be shared between instances.
+	Ref<Theme> theme = control->get_theme();
+	if (theme.is_valid()) {
+		theme = theme->duplicate();
+	} else {
+		theme.instantiate();
+	}
+	theme->set_default_font(font);
+	control->set_theme(theme);
 }
 
 GdInt SpxUiMgr::get_font_size(GdObj obj) {

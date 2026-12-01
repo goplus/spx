@@ -430,4 +430,5 @@ type IUiMgr interface {
 	SetRotation(obj Object, value float64)
 	GetFlip(obj Object, horizontal bool) bool
 	SetFlip(obj Object, horizontal bool, is_flip bool)
+	SetFontPreferences(obj Object, preferences Array)
 }

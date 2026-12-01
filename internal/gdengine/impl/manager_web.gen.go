@@ -1779,3 +1779,8 @@ func (u *uiMgr) SetFlip(obj Object, horizontal bool, is_flip bool) {
 	arg0Low, arg0High := JSSplitGdObj(obj)
 	API.SpxUiSetFlip.Invoke(arg0Low, arg0High, horizontal, is_flip)
 }
+func (u *uiMgr) SetFontPreferences(obj Object, preferences Array) {
+	arg0Low, arg0High := JSSplitGdObj(obj)
+	arg1 := JSFromGdArray(preferences)
+	API.SpxUiSetFontPreferences.Invoke(arg0Low, arg0High, arg1)
+}

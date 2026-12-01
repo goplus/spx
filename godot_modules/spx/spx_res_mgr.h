@@ -91,6 +91,7 @@ public:
 	Ref<Texture2D> load_texture_checked(const String &p_path,
 			GdBool p_direct = false);
 	Ref<AudioStream> load_audio(String path, GdBool direct = false);
+	Ref<Font> get_monitor_font(GdArray p_preferences) const;
 	Ref<Texture2D> _reload_texture(String path);
 	void set_game_datas(String path, Vector<String> files);
 	void update_caches(const Vector<String> &files);

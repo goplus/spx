@@ -53,11 +53,12 @@ const (
 
 // MonitorStyle describes the fixed presentation of a stage monitor.
 type MonitorStyle struct {
-	Appearance MonitorAppearance
-	Label      string
-	Color      Color
-	Dimensions Vec2
-	Slider     MonitorSlider
+	Appearance      MonitorAppearance
+	Label           string
+	FontPreferences []string
+	Color           Color
+	Dimensions      Vec2
+	Slider          MonitorSlider
 }
 
 // MonitorValue keeps list items separate from scalar text. The appearance,
@@ -128,6 +129,7 @@ var monitorViewSpecs = [monitorAppearanceCount]monitorViewSpec{
 
 type monitorRenderSink interface {
 	SetVisible(engine.Object, bool)
+	SetFontPreferences(engine.Object, engine.Array)
 	SetText(engine.Object, string)
 	SetTextMaxWidth(engine.Object, string, float64) float64
 	SetColor(engine.Object, Color)
@@ -202,6 +204,9 @@ func (p *UiMonitor) initialize(sink monitorRenderSink, style MonitorStyle, bind 
 		sink.SetVisible(bind(monitorViewSpecs[MonitorAppearanceDefault].root).GetId(), false)
 	}
 	sink.SetVisible(p.view.root.GetId(), true)
+	if style.FontPreferences != nil {
+		sink.SetFontPreferences(p.view.root.GetId(), style.FontPreferences)
+	}
 	if spec.label != "" {
 		sink.SetText(bind(spec.label).GetId(), style.Label)
 	}

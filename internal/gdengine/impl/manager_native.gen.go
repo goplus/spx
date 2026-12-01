@@ -2110,3 +2110,15 @@ func (u *uiMgr) SetFlip(obj Object, horizontal bool, is_flip bool) {
 	arg2 := ToGdBool(is_flip)
 	CallUiSetFlip(arg0, arg1, arg2)
 }
+func (u *uiMgr) SetFontPreferences(obj Object, preferences Array) {
+	arg0 := ToGdObj(obj)
+	arg1Info := ToGdArrayInfo(preferences)
+	if arg1Info != nil {
+		defer arg1Info.Free()
+	}
+	arg1 := GdArray(nil)
+	if arg1Info != nil {
+		arg1 = arg1Info.Raw()
+	}
+	CallUiSetFontPreferences(arg0, arg1)
+}

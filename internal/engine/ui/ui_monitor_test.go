@@ -21,6 +21,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"slices"
@@ -36,6 +37,7 @@ import (
 type monitorRenderSpy struct {
 	visible      map[engine.Object]bool
 	text         map[engine.Object]string
+	fontCalls    []monitorFontCall
 	color        map[engine.Object]mathf.Color
 	items        map[engine.Object][]string
 	size         map[engine.Object]mathf.Vec2
@@ -45,6 +47,11 @@ type monitorRenderSpy struct {
 	layouts      map[engine.Object]monitorRenderSpyLayout
 	listCalls    int
 	ranges       map[engine.Object]float64
+}
+
+type monitorFontCall struct {
+	id          engine.Object
+	preferences []string
 }
 
 type monitorRenderSpyLayout struct {
@@ -116,6 +123,33 @@ func TestUiMonitorInvalidAppearanceFallsBackToDefault(t *testing.T) {
 	panel.render(spy, MonitorValue{Text: "0"})
 	if panel.style.Appearance != MonitorAppearanceDefault {
 		t.Fatalf("appearance = %d, want default", panel.style.Appearance)
+	}
+}
+
+func TestUiMonitorFontPreferences(t *testing.T) {
+	for appearance, spec := range monitorViewSpecs {
+		t.Run(spec.root, func(t *testing.T) {
+			for _, preferences := range [][]string{
+				nil,
+				{},
+				{"Sans Serif", "default"},
+			} {
+				spy := newMonitorRenderSpy()
+				panel, bound := newBoundMonitor(t, spy, MonitorStyle{Appearance: MonitorAppearance(appearance), FontPreferences: preferences})
+				var want []monitorFontCall
+				if preferences != nil {
+					want = []monitorFontCall{{id: bound[spec.root], preferences: preferences}}
+				}
+				if !reflect.DeepEqual(spy.fontCalls, want) {
+					t.Errorf("font calls = %#v, want %#v", spy.fontCalls, want)
+				}
+				spy.fontCalls = nil
+				panel.render(spy, MonitorValue{Text: "42", Items: []string{"42"}})
+				if len(spy.fontCalls) != 0 {
+					t.Errorf("refresh reapplied font: %#v", spy.fontCalls)
+				}
+			}
+		})
 	}
 }
 
@@ -528,6 +562,10 @@ func TestDisplayMonitorsStopMouse(t *testing.T) {
 func (p *monitorRenderSpy) SetVisible(id engine.Object, visible bool) { p.visible[id] = visible }
 
 func (p *monitorRenderSpy) SetText(id engine.Object, text string) { p.text[id] = text }
+
+func (p *monitorRenderSpy) SetFontPreferences(id engine.Object, preferences engine.Array) {
+	p.fontCalls = append(p.fontCalls, monitorFontCall{id: id, preferences: preferences.([]string)})
+}
 
 func (p *monitorRenderSpy) SetTextMaxWidth(id engine.Object, text string, maxWidth float64) float64 {
 	p.text[id] = text

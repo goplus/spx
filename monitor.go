@@ -289,7 +289,7 @@ func prepareMonitor(shape coreproject.StageShape) (preparedMonitor, error) {
 	}
 	appearance := monitorAppearance(config)
 	return preparedMonitor{config: config, style: ui.MonitorStyle{
-		Appearance: appearance, Label: config.Label, Color: parseMonitorColor(shape, appearance),
+		Appearance: appearance, Label: config.Label, FontPreferences: config.FontPreferences, Color: parseMonitorColor(shape, appearance),
 		Dimensions: parseListMonitorDimensions(shape), Slider: parseMonitorSlider(shape),
 	}}, nil
 }

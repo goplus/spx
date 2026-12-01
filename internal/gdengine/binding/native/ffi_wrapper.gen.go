@@ -391,6 +391,7 @@ type GDExtensionSpxUiGetRotation C.GDExtensionSpxUiGetRotation
 type GDExtensionSpxUiSetRotation C.GDExtensionSpxUiSetRotation
 type GDExtensionSpxUiGetFlip C.GDExtensionSpxUiGetFlip
 type GDExtensionSpxUiSetFlip C.GDExtensionSpxUiSetFlip
+type GDExtensionSpxUiSetFontPreferences C.GDExtensionSpxUiSetFontPreferences
 
 // call gdextension interface functions
 func CallAudioStopAll() {
@@ -3952,5 +3953,16 @@ func CallUiSetFlip(
 	arg3 := (C.GdBool)(is_flip)
 
 	C.cgo_callfn_GDExtensionSpxUiSetFlip(arg0, arg1, arg2, arg3)
+
+}
+func CallUiSetFontPreferences(
+	obj GdObj,
+	preferences GdArray,
+) {
+	arg0 := (C.GDExtensionSpxUiSetFontPreferences)(api.SpxUiSetFontPreferences)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdArray)(preferences)
+
+	C.cgo_callfn_GDExtensionSpxUiSetFontPreferences(arg0, arg1, arg2)
 
 }
