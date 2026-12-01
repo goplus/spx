@@ -17,12 +17,8 @@
 package scratch
 
 import (
-	"errors"
 	"math"
-	"math/big"
-	"strconv"
 	"strings"
-	"unicode"
 )
 
 // Random implements Scratch's random operator for scalar inputs. Unit must
@@ -57,7 +53,8 @@ func randomNumber(value any) (float64, bool) {
 	case nil:
 		return 0, false
 	case string:
-		return randomStringNumber(value), !strings.ContainsRune(value, '.')
+		number, _ := parseNumber(value)
+		return number, !strings.ContainsRune(value, '.')
 	}
 	number, ok := toFloat64(value)
 	if !ok {
@@ -68,53 +65,4 @@ func randomNumber(value any) (float64, bool) {
 	}
 	// JS parseInt first stringifies numbers; magnitudes >= 1e21 use exponents.
 	return number, math.Trunc(number) == number && math.Abs(number) < 1e21
-}
-
-func randomStringNumber(value string) float64 {
-	value = strings.TrimFunc(value, func(r rune) bool {
-		return unicode.Is(unicode.Zs, r) || r >= '\t' && r <= '\r' ||
-			r == '\u2028' || r == '\u2029' || r == '\ufeff'
-	})
-	switch value {
-	case "":
-		return 0
-	case "Infinity", "+Infinity":
-		return math.Inf(1)
-	case "-Infinity":
-		return math.Inf(-1)
-	}
-	if len(value) > 2 && value[0] == '0' {
-		base := 0
-		switch value[1] {
-		case 'x', 'X':
-			base = 16
-		case 'b', 'B':
-			base = 2
-		case 'o', 'O':
-			base = 8
-		}
-		if base != 0 {
-			if value[2] == '+' || value[2] == '-' {
-				return 0
-			}
-			integer, ok := new(big.Int).SetString(value[2:], base)
-			if !ok {
-				return 0
-			}
-			number, _ := integer.Float64()
-			return number
-		}
-	}
-	// ParseFloat supplies decimal rounding, but also accepts Go-only syntax.
-	// Restrict its alphabet to JS decimal syntax before checking the grammar.
-	for _, c := range value {
-		if !(c >= '0' && c <= '9' || c == '+' || c == '-' || c == '.' || c == 'e' || c == 'E') {
-			return 0
-		}
-	}
-	number, err := strconv.ParseFloat(value, 64)
-	if err != nil && !errors.Is(err, strconv.ErrRange) {
-		return 0
-	}
-	return number
 }

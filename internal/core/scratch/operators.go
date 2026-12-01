@@ -135,10 +135,20 @@ func comparisonNumbers(v1, v2 any) (float64, float64, bool) {
 	if v1 == nil || v2 == nil {
 		return 0, 0, false
 	}
-	n1, ok := toFloat64(v1)
+	n1, ok := comparisonNumber(v1)
 	if !ok {
 		return 0, 0, false
 	}
-	n2, ok := toFloat64(v2)
+	n2, ok := comparisonNumber(v2)
 	return n1, n2, ok
+}
+
+func comparisonNumber(value any) (float64, bool) {
+	if text, ok := value.(string); ok {
+		if trimNumberSpace(text) == "" {
+			return 0, false
+		}
+		return parseNumber(text)
+	}
+	return toFloat64(value)
 }

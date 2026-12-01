@@ -67,6 +67,7 @@ func init() {
 			"FloorMod":                reflect.ValueOf(q.FloorMod),
 			"KeyFromString":           reflect.ValueOf(q.KeyFromString),
 			"LimitPrecision":          reflect.ValueOf(q.LimitPrecision),
+			"ListIndex":               reflect.ValueOf(q.ListIndex),
 			"NewList":                 reflect.ValueOf(q.NewList),
 			"PenColorParamFromString": reflect.ValueOf(q.PenColorParamFromString),
 			"Rand":                    reflect.ValueOf(q.Rand),
@@ -96,6 +97,7 @@ func init() {
 		"FloorMod":                func_FloorMod,
 		"KeyFromString":           func_KeyFromString,
 		"LimitPrecision":          func_LimitPrecision,
+		"ListIndex":               func_ListIndex,
 		"NewList":                 func_NewList,
 		"PenColorParamFromString": func_PenColorParamFromString,
 		"Rand":                    func_Rand,
@@ -144,6 +146,10 @@ func func_KeyFromString(ctx ixgo.DirectCallContext) {
 
 func func_LimitPrecision(ctx ixgo.DirectCallContext) {
 	ctx.SetResult(q.LimitPrecision(ixgo.DirectCallArg[float64](ctx, 0)))
+}
+
+func func_ListIndex(ctx ixgo.DirectCallContext) {
+	ctx.SetResult(q.ListIndex(ixgo.DirectCallArg[any](ctx, 0)))
 }
 
 func func_NewList(ctx ixgo.DirectCallContext) {

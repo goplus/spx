@@ -18,6 +18,7 @@ package scratch
 
 import (
 	"math/rand"
+	"slices"
 	"strings"
 )
 
@@ -98,46 +99,37 @@ func (p *List) Append(value any) {
 
 // Set sets the element at index to value.
 func (p *List) Set(index int, value any) {
-	n := len(p.data)
-	index = getListPos(index, n)
-	if index >= 0 && index < n {
+	index = getListPos(index, len(p.data))
+	if index != ListInvalid {
 		p.data[index] = UnwrapValue(value)
 	}
 }
 
 // Insert inserts value at index.
 func (p *List) Insert(index int, value any) {
-	n := len(p.data)
+	index = getListPos(index, len(p.data)+1)
 	if index == ListInvalid {
 		return
 	}
-	index = getListPos(index, n+1)
-	val := UnwrapValue(value)
-	p.data = append(p.data, val)
-	if index < n {
-		copy(p.data[index+1:], p.data[index:])
-		p.data[index] = val
-	}
+	p.data = slices.Insert(p.data, index, UnwrapValue(value))
 }
 
 // Delete removes the element at the specified index.
 func (p *List) Delete(index int) {
-	n := len(p.data)
 	if index == ListAll {
 		p.Clear()
 		return
 	}
-	index = getListPos(index, n)
-	if index >= 0 && index < n {
+	index = getListPos(index, len(p.data))
+	if index != ListInvalid {
 		p.data = append(p.data[:index], p.data[index+1:]...)
 	}
 }
 
 // At returns the Value at the specified index.
 func (p *List) At(index int) Value {
-	n := len(p.data)
-	index = getListPos(index, n)
-	if index < 0 || index >= n {
+	index = getListPos(index, len(p.data))
+	if index == ListInvalid {
 		return Value{}
 	}
 	return WrapValue(p.data[index])
@@ -159,15 +151,19 @@ func (p *List) Clear() {
 	p.data = p.data[:0]
 }
 
+// getListPos resolves special positions and validates the operation's range.
+// Insert includes the position after the last element in that range.
 func getListPos(i int, n int) int {
-	if i == ListLast {
-		return n - 1
-	}
-	if i == ListRandom {
-		if n == 0 {
-			return 0
+	switch i {
+	case ListLast:
+		i = n - 1
+	case ListRandom:
+		if n > 0 {
+			i = int(listRandomInt31n(int32(n)))
 		}
-		return int(listRandomInt31n(int32(n)))
+	}
+	if i < 0 || i >= n {
+		return ListInvalid
 	}
 	return i
 }
