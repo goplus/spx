@@ -22,12 +22,13 @@ VERSION = "0.0.1-rc.1.1"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 CANDIDATE_ENV = {
     "SPXBENCH_URL": "http://127.0.0.1", "SPXBENCH_API_TOKEN": "t",
+    "SPXBENCH_SUITE_NAME": "spx-release-regression",
     "WEB_ARCHIVE_PATH": "dist/spx_web.zip", "CANDIDATE_VERSION": VERSION,
     "SPXBENCH_ARTIFACT_ID": "123", "SPXBENCH_ARTIFACT_RUN_ID": "42",
     "GITHUB_REPOSITORY": "goplus/spx", "GITHUB_SHA": COMMIT,
 }
 ARTIFACT_URL = "https://api.github.com/repos/goplus/spx/actions/artifacts/123/zip"
-SUITE_LIST = (200, {"suites": [{"id": 7, "name": "spx"}]})
+SUITES = [{"id": 9, "name": "spx-pr-smoke"}, {"id": 7, "name": "spx-release-regression"}]
 OPERATION_ID = f"spx:{VERSION}"
 INSTALL_ACCEPTED = (202, {"operationId": OPERATION_ID, "status": "running"})
 INSTALL_SUCCEEDED = (200, {"operationId": OPERATION_ID, "status": "success"})
@@ -35,13 +36,16 @@ ARCHIVE = b"candidate Web archive"
 DIGEST = "sha256:" + hashlib.sha256(ARCHIVE).hexdigest()
 CANDIDATE = {"kind": "spx", "version": VERSION, "sourceUrl": ARTIFACT_URL, "sourceCommit": COMMIT, "digest": DIGEST}
 CANDIDATE_REGISTERED = (200, {"versions": [CANDIDATE]})
-RUN_PATH = f"/__e2e/api/run?suite=7&spxVersion={VERSION}&trigger=spx-dry-run&repository=goplus%2Fspx"
 INSTALL_PATH = "/api/runtime-versions/install?" + urllib.parse.urlencode({
     "kind": "spx", "version": VERSION, "sourceUrl": ARTIFACT_URL, "sourceCommit": COMMIT, "sourceDigest": DIGEST})
 INSTALL_REQUEST = mock.call(INSTALL_PATH, method="POST", archive=mock.ANY)
 OPERATION_PATH = f"/api/runtime-versions/operations/spx%3A{VERSION}"
 OPERATION_REQUEST = mock.call(OPERATION_PATH, timeout=30)
 VERSIONS_REQUEST = mock.call("/api/runtime-versions", timeout=30)
+
+
+def run_path(suite_id):
+    return f"/__e2e/api/run?suite={suite_id}&spxVersion={VERSION}&trigger=spx-dry-run&repository=goplus%2Fspx"
 
 
 def patch_candidate_env(**updates):
@@ -70,17 +74,21 @@ def job_response(state, *, status=None, job_id=11):
 
 class FindSuiteIdTest(unittest.TestCase):
     def test_matches_by_exact_name(self):
-        suites = [{"id": 7, "name": "spx"}, {"id": 9, "name": "smoke"}]
-        self.assertEqual(find_suite_id(suites, "spx"), 7)
-        self.assertEqual(find_suite_id(suites, "smoke"), 9)
+        self.assertEqual(find_suite_id(SUITES, "spx-pr-smoke"), 9)
+        self.assertEqual(find_suite_id(SUITES, "spx-release-regression"), 7)
 
     def test_missing_name_returns_none(self):
-        self.assertIsNone(find_suite_id([{"id": 1, "name": "spx"}], "ghost"))
-        self.assertIsNone(find_suite_id(None, "spx"))
-        self.assertIsNone(find_suite_id([], "spx"))
+        self.assertIsNone(find_suite_id(SUITES, "spx"))
+        self.assertIsNone(find_suite_id(None, "spx-pr-smoke"))
+        self.assertIsNone(find_suite_id([], "spx-release-regression"))
 
 
 class RequireEnvTest(unittest.TestCase):
+    def test_gate_requires_a_suite_name(self):
+        with patch_candidate_env(SPXBENCH_SUITE_NAME=""):
+            with self.assertRaisesRegex(SpxbenchSuiteError, "SPXBENCH_SUITE_NAME"):
+                SpxbenchSuiteGate()
+
     def test_missing_variable_raises(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(SpxbenchSuiteError):
@@ -114,7 +122,7 @@ class SuiteRunConflictTest(unittest.TestCase):
         with mock.patch.object(SpxbenchSuiteGate, "request", side_effect=responses) as requested, \
              mock.patch.object(run_spxbench_suite.time, "sleep") as sleep:
             self.assertEqual(SpxbenchSuiteGate().start_suite_run(7), 11)
-            self.assertEqual(requested.call_args_list, [mock.call(RUN_PATH, method="PUT")] * 4)
+            self.assertEqual(requested.call_args_list, [mock.call(run_path(7), method="PUT")] * 4)
             self.assertEqual(sleep.call_args_list, [mock.call(2), mock.call(2), mock.call(120)])
 
     def test_permanent_rejection_or_invalid_id_does_not_retry(self):
@@ -123,7 +131,7 @@ class SuiteRunConflictTest(unittest.TestCase):
                  mock.patch.object(SpxbenchSuiteGate, "request", return_value=response) as requested:
                 with self.assertRaises(SpxbenchSuiteError):
                     SpxbenchSuiteGate().start_suite_run(7)
-                requested.assert_called_once_with(RUN_PATH, method="PUT")
+                requested.assert_called_once_with(run_path(7), method="PUT")
 
 
 class CandidateInstallTest(unittest.TestCase):
@@ -546,7 +554,7 @@ class CandidateLifecycleTest(unittest.TestCase):
             "summary": "passed" if passed else "failed",
             "cases": [{"name": "smoke", "status": "pass" if passed else "fail"}],
         }, status="success" if passed else "failed")
-        self.request.side_effect = [SUITE_LIST, INSTALL_ACCEPTED, INSTALL_SUCCEEDED, CANDIDATE_REGISTERED,
+        self.request.side_effect = [(200, {"suites": SUITES}), INSTALL_ACCEPTED, INSTALL_SUCCEEDED, CANDIDATE_REGISTERED,
                                     (200, {"jobId": 11}), (200, job)]
         run_spxbench_suite.main()
 
@@ -565,15 +573,17 @@ class CandidateLifecycleTest(unittest.TestCase):
                                             timeout=mock.ANY)
         self.assertEqual(self.request.call_args_list[1], INSTALL_REQUEST)
         self.assertEqual(self.request.call_args_list[4],
-                         mock.call(RUN_PATH, method="PUT"))
+                         mock.call(run_path(7), method="PUT"))
 
     def test_pr_candidate_uses_tested_merge_instead_of_workflow_commit(self):
-        with mock.patch.dict(os.environ, {"CANDIDATE_SHA": COMMIT, "GITHUB_SHA": "f" * 40}):
+        with mock.patch.dict(os.environ, {"CANDIDATE_SHA": COMMIT, "GITHUB_SHA": "f" * 40,
+                                          "SPXBENCH_SUITE_NAME": "spx-pr-smoke"}):
             self.run_suite()
         self.assertEqual(self.request.call_args_list[1], INSTALL_REQUEST)
+        self.assertEqual(self.request.call_args_list[4], mock.call(run_path(9), method="PUT"))
 
     def test_install_failure_skips_candidate_removal(self):
-        self.request.side_effect = [SUITE_LIST, (403, "forbidden")]
+        self.request.side_effect = [(200, {"suites": SUITES}), (403, "forbidden")]
         with self.assertRaisesRegex(SpxbenchSuiteError, "install request failed: HTTP 403"):
             run_spxbench_suite.main()
         self.assertEqual(self.request.call_args_list, [mock.call("/api/suites"), INSTALL_REQUEST])

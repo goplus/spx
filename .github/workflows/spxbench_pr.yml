@@ -48,6 +48,7 @@ jobs:
     uses: ./.github/workflows/run_spxbench_suite.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
+      suite_name: spx-pr-smoke
       artifact_id: ${{ needs.prepare.outputs.artifact_id }}
       artifact_run_id: ${{ github.event.workflow_run.id }}
       target_sha: ${{ needs.prepare.outputs.target_sha }}

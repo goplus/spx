@@ -4,12 +4,12 @@
 Required environment:
   SPXBENCH_API_TOKEN  spxbench admin bearer token
   SPXBENCH_ARTIFACT_ID  GitHub Actions artifact containing spx_web.zip
+  SPXBENCH_SUITE_NAME name of the suite selected by the calling workflow
   WEB_ARCHIVE_PATH    path to the built spx_web.zip
   CANDIDATE_VERSION   candidate version, e.g. 4.0.2-rc.43192600496.1
 Optional:
   SPXBENCH_ARTIFACT_RUN_ID  source workflow run for the Actions summary link
   SPXBENCH_URL        spxbench base URL (default: https://spxbench.qiniu.io)
-  SPXBENCH_SUITE_NAME gate suite name (default: spx; cross-repo contract)
   SPXBENCH_TIMEOUT_MINUTES overall budget (default: 30)
   CANDIDATE_SHA       tested PR merge commit (defaults to GITHUB_SHA)
   GITHUB_REPOSITORY / GITHUB_SHA  provided by Actions; fall back to gh/git
@@ -162,7 +162,7 @@ class SpxbenchSuiteGate:
         self.repository = github_context("GITHUB_REPOSITORY", "gh", "repo", "view",
                                          "--json", "nameWithOwner", "-q", ".nameWithOwner")
         self.candidate_version = require_env("CANDIDATE_VERSION")
-        self.suite_name = os.environ.get("SPXBENCH_SUITE_NAME", "").strip() or "spx"
+        self.suite_name = require_env("SPXBENCH_SUITE_NAME")
         try:
             self.timeout_minutes = int(os.environ.get("SPXBENCH_TIMEOUT_MINUTES", "").strip()
                                        or DEFAULT_SPXBENCH_TIMEOUT_MINUTES)

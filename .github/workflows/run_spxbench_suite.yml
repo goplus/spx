@@ -7,6 +7,10 @@ on:
         description: SPX package version without the leading v
         required: true
         type: string
+      suite_name:
+        description: Name of the spxbench suite to run
+        required: true
+        type: string
       artifact_id:
         description: Validated PR artifact ID; empty selects the release Web artifact
         type: string
@@ -61,6 +65,7 @@ jobs:
 
       - name: Run spxbench regression suite
         env:
+          SPXBENCH_SUITE_NAME: ${{ inputs.suite_name }}
           SPXBENCH_API_TOKEN: ${{ secrets.SPXBENCH_API_TOKEN }}
           SPXBENCH_ARTIFACT_RUN_ID: *artifact-run-id
           SPXBENCH_ARTIFACT_ID: *artifact-id
