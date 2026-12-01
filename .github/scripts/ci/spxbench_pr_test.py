@@ -139,6 +139,9 @@ class PRCandidateTest(unittest.TestCase):
                 if newer_run:
                     self.runs.append({**self.current_run, "id": 101})
                 self.assert_prepare_ignored(status=event_status)
+                if event_status == "completed":
+                    self.finish()
+                    self.assertEqual(self.statuses, [])
 
     def test_untrusted_or_incomplete_run_cannot_reach_github_api(self):
         for field, value in (
@@ -158,7 +161,7 @@ class PRCandidateTest(unittest.TestCase):
             self.prepare()
         self.api.assert_not_called()
 
-    def test_pr_must_match_open_dev_branch_head_and_fork_repository(self):
+    def test_prepare_and_finish_require_a_matching_open_dev_pr(self):
         variants = [
             {"state": "closed"},
             {"base": {"ref": "main", "repo": {"full_name": REPOSITORY}}},
@@ -172,6 +175,8 @@ class PRCandidateTest(unittest.TestCase):
             with self.fresh_subtest(update=update):
                 self.pr.update(update)
                 self.assert_prepare_ignored()
+                self.finish()
+                self.assertEqual(self.statuses, [])
 
     def test_candidate_must_match_pr_identified_by_run_title(self):
         with self.assertRaisesRegex(ValueError, "identify this PR"):
@@ -264,17 +269,10 @@ class PRCandidateTest(unittest.TestCase):
                 self.assertEqual(self.statuses[0]["state"], state)
                 self.assertIn(description, self.statuses[0]["description"])
 
-    def test_finish_does_not_overwrite_obsolete_or_closed_pr_result(self):
-        for obsolete in ("new_run", "closed", "new_head"):
-            with self.fresh_subtest(obsolete=obsolete):
-                if obsolete == "new_run":
-                    self.runs.append({**deepcopy(self.run), "id": 101})
-                elif obsolete == "closed":
-                    self.pr["state"] = "closed"
-                else:
-                    self.pr["head"]["sha"] = BASE_SHA
-                self.finish()
-                self.assertEqual(self.statuses, [])
+    def test_deleted_fork_is_ignored_before_contacting_github(self):
+        self.assert_prepare_ignored(head_repository=None)
+        self.finish()
+        self.api.assert_not_called()
 
     def test_finish_rejects_a_different_status_target(self):
         with mock.patch.dict(os.environ, {"PR_HEAD_SHA": BASE_SHA}):
