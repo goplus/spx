@@ -61,7 +61,9 @@ def is_current_run(run):
                    for item in runs)
 
 
-def resolve_pr(run):
+def current_pr(run):
+    if not run.get("head_repository") or not is_current_run(run):
+        return None
     # Fork runs can have no pull_requests. CI's run-name identifies the PR even
     # when one head branch is proposed against several base branches.
     match = PR_RUN_NAME.fullmatch(run.get("display_title", ""))
@@ -109,10 +111,7 @@ def write_candidate_outputs(run, pr):
 
 def prepare():
     run = workflow_run("in_progress", "completed")
-    if not run.get("head_repository") or not is_current_run(run):
-        print("Ignoring superseded CI run")
-        return
-    pr = resolve_pr(run)
+    pr = current_pr(run)
     if pr is None:
         print("No current open dev PR matches this CI run")
         return
@@ -133,7 +132,7 @@ def finish():
     head_sha = os.environ["PR_HEAD_SHA"]
     if head_sha != run["head_sha"]:
         raise ValueError("Status target does not match the CI head")
-    if not is_current_run(run) or resolve_pr(run) is None:
+    if current_pr(run) is None:
         print("Ignoring result for a superseded or closed PR")
         return
     if os.environ["PREPARE_RESULT"] != "success":
