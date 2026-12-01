@@ -153,13 +153,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_release_calls_the_shared_candidate_validation(self):
         call = self.jobs["run-spxbench-suite"]
         self.assertEqual(call["uses"], "./.github/workflows/run_spxbench_suite.yml")
-        self.assertEqual(call["with"], {"version": "${{ needs.build-release.outputs.version }}"})
+        self.assertEqual(call["with"], {"version": "${{ needs.build-release.outputs.version }}",
+                                       "suite_name": "spx-release-regression"})
         self.assertEqual(call["secrets"], {"SPXBENCH_API_TOKEN": "${{ secrets.SPXBENCH_API_TOKEN }}"})
         self.assertEqual(set(self.suite_workflow["on"]), {"workflow_call"})
         interface = self.suite_workflow["on"]["workflow_call"]
-        self.assertEqual(set(interface["inputs"]), {"version", "artifact_id", "artifact_run_id", "target_sha"})
-        self.assertEqual(interface["inputs"]["version"]["type"], "string")
-        self.assertEqual(interface["inputs"]["version"]["required"], "true")
+        self.assertEqual(set(interface["inputs"]), {"version", "suite_name", "artifact_id", "artifact_run_id", "target_sha"})
+        for name in ("version", "suite_name"):
+            self.assertEqual(interface["inputs"][name]["type"], "string")
+            self.assertEqual(interface["inputs"][name]["required"], "true")
         for name, kind, default in (("artifact_id", "string", ""), ("artifact_run_id", "number", "0"),
                                     ("target_sha", "string", "")):
             self.assertEqual(interface["inputs"][name]["type"], kind)
@@ -197,6 +199,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(job["env"]["CANDIDATE_VERSION"],
                          "${{ inputs.version }}-rc.${{ github.run_id }}.${{ github.run_attempt }}")
         self.assertEqual(validation["env"], {
+            "SPXBENCH_SUITE_NAME": "${{ inputs.suite_name }}",
             "WEB_ARCHIVE_PATH": "${{ runner.temp }}/spxbench-candidate/spx_web.zip",
             "SPXBENCH_ARTIFACT_ID": download["with"]["artifact-ids"],
             "SPXBENCH_ARTIFACT_RUN_ID": download["with"]["run-id"],
