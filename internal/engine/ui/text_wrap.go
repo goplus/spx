@@ -54,6 +54,65 @@ func splitTextLines(input string, maxWidth int) string {
 	return w.buf.String()
 }
 
+// splitTextLinesHard preserves existing line boundaries and further wraps only
+// lines that do not fit. Unlike splitTextLines, it splits an overlong token so
+// URL-like and punctuation-heavy text cannot exceed the requested width.
+func splitTextLinesHard(input string, maxWidth int) string {
+	maxWidth = max(1, maxWidth)
+	lines := strings.Split(input, "\n")
+	var out strings.Builder
+	for i, line := range lines {
+		if i > 0 {
+			out.WriteByte('\n')
+		}
+		writeHardWrappedLine(&out, line, maxWidth)
+	}
+	return out.String()
+}
+
+func writeHardWrappedLine(out *strings.Builder, input string, maxWidth int) {
+	words := strings.Fields(input)
+	lineWidth := 0
+	newLine := func() {
+		out.WriteByte('\n')
+		lineWidth = 0
+	}
+	for i, word := range words {
+		wordWidth := calculateWordWidth(word)
+		if wordWidth <= maxWidth {
+			separatorWidth := 0
+			if lineWidth > 0 {
+				separatorWidth = singleCharWidth
+			}
+			if lineWidth > 0 && lineWidth+separatorWidth+wordWidth > maxWidth {
+				newLine()
+			}
+			if lineWidth > 0 {
+				out.WriteByte(' ')
+				lineWidth += singleCharWidth
+			}
+			out.WriteString(word)
+			lineWidth += wordWidth
+			continue
+		}
+
+		if lineWidth > 0 {
+			newLine()
+		}
+		for _, r := range word {
+			charWidth := getCharWidth(r)
+			if lineWidth > 0 && lineWidth+charWidth > maxWidth {
+				newLine()
+			}
+			out.WriteRune(r)
+			lineWidth += charWidth
+		}
+		if i < len(words)-1 && lineWidth > 0 {
+			newLine()
+		}
+	}
+}
+
 func (w *lineWriter) newLine() {
 	w.buf.WriteString("\n")
 	w.lineWidth = 0

@@ -17,12 +17,15 @@
 package ui
 
 import (
+	"math"
+
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
 const (
 	sayBubbleGap               = 8.0
+	sayBubbleViewportInset     = sayBubbleGap / 2
 	sayBubbleMinWidth          = 57.0
 	sayBubbleHorizontalPadding = 56.0
 	sayBubbleCharWidth         = 8.0
@@ -34,17 +37,21 @@ const (
 	sayBubbleFallbackSeeds     = 5
 )
 
-// SayBubbleContent caches formatting and geometry that only change when the
-// bubble's message or style changes.
+// SayBubbleContent caches the upstream formatting that is independent of the
+// bubble's position. NewLayout may wrap it further for each direction.
 type SayBubbleContent struct {
 	formattedMessage string
 	style            int
-	baseExtent       mathf.Vec2
+}
+
+type sayBubbleVariantLayout struct {
+	formattedMessage string
+	extent           mathf.Vec2
 }
 
 // SayBubbleLayoutContext snapshots the camera and display state shared by all
 // bubbles in one pass. Candidate rectangles therefore use exactly the same
-// scale as UiSay.SetTextLayout without querying the engine for every bubble.
+// scale and viewport as UiSay.SetTextLayout without querying Godot.
 type SayBubbleLayoutContext struct {
 	clampPosition  bool
 	windowScale    float64
@@ -59,25 +66,22 @@ type SayBubbleLayoutContext struct {
 // collision bounds used by ResolveSayBubbleLayouts.
 type SayBubbleLayout struct {
 	stableID        uint64
+	anchorPosition  mathf.Vec2
 	position        mathf.Vec2
 	isLeft          bool
 	preferredIsLeft bool
 	previousIsLeft  bool
 	hasPrevious     bool
 	content         SayBubbleContent
-	extent          mathf.Vec2
+	variants        [2]sayBubbleVariantLayout
 	renderScale     mathf.Vec2
 	viewport        sayBubbleRect
+	clampPosition   bool
 }
 
 // NewSayBubbleContent prepares the immutable text/style portion of a bubble.
 func NewSayBubbleContent(msg string, style int) SayBubbleContent {
-	formattedMessage := formatSayMessage(msg)
-	return SayBubbleContent{
-		formattedMessage: formattedMessage,
-		style:            style,
-		baseExtent:       estimateSayBubbleExtent(formattedMessage, style),
-	}
+	return SayBubbleContent{formattedMessage: formatSayMessage(msg), style: style}
 }
 
 // NewSayBubbleLayoutContext captures the current display state.
@@ -111,24 +115,37 @@ func (c SayBubbleLayoutContext) NewLayout(
 	if content.style == StyleThink {
 		renderScale = renderScale.Mulf(thinkScale)
 	}
-	// ViewToUI multiplies positions by WindowScale, whereas Control sizes are
-	// already UI pixels. Divide by WindowScale to compare both in view units.
-	extent := content.baseExtent.Mul(renderScale).Divf(c.windowScale)
 	if c.clampPosition {
-		position = clampSayPositionToExtent(position, c.viewport, extent)
+		position = mathf.NewVec2(mathfClamp(
+			float64(position.X),
+			c.viewport.left+sayBubbleViewportInset,
+			c.viewport.right-sayBubbleViewportInset,
+		), float64(position.Y))
 	}
 
 	preferredIsLeft := position.X <= 0
-	return SayBubbleLayout{
+	layout := SayBubbleLayout{
 		stableID:        stableID,
+		anchorPosition:  position,
 		position:        position,
 		isLeft:          preferredIsLeft,
 		preferredIsLeft: preferredIsLeft,
 		content:         content,
-		extent:          extent,
 		renderScale:     renderScale,
 		viewport:        c.viewport,
+		clampPosition:   c.clampPosition,
 	}
+	for _, isLeft := range [...]bool{true, false} {
+		available := layout.availableViewWidth(isLeft)
+		maxLocalWidth := available * c.windowScale / math.Max(math.Abs(float64(layout.renderScale.X)), 1e-9)
+		formatted := fitSayMessageToOuterWidth(content.formattedMessage, content.style, maxLocalWidth)
+		localExtent := estimateSayBubbleExtent(formatted, content.style)
+		layout.variants[sayDirectionIndex(isLeft)] = sayBubbleVariantLayout{
+			formattedMessage: formatted,
+			extent:           localExtent.Mul(renderScale).Divf(c.windowScale),
+		}
+	}
+	return layout
 }
 
 // WithPreviousDirection records the last rendered direction as a late
@@ -142,19 +159,20 @@ func (l SayBubbleLayout) WithPreviousDirection(previous SayBubbleLayout) SayBubb
 // SameInput reports whether resolving another layout can change the result.
 func (l SayBubbleLayout) SameInput(other SayBubbleLayout) bool {
 	return l.stableID == other.stableID &&
-		l.position == other.position &&
+		l.anchorPosition == other.anchorPosition &&
 		l.preferredIsLeft == other.preferredIsLeft &&
 		l.content == other.content &&
-		l.extent == other.extent &&
+		l.variants == other.variants &&
 		l.renderScale == other.renderScale &&
-		l.viewport == other.viewport
+		l.viewport == other.viewport &&
+		l.clampPosition == other.clampPosition
 }
 
 // Equal reports whether applying another layout would change the rendered UI.
 func (l SayBubbleLayout) Equal(other SayBubbleLayout) bool {
 	return l.position == other.position &&
 		l.isLeft == other.isLeft &&
-		l.content.formattedMessage == other.content.formattedMessage &&
+		l.variant(l.isLeft) == other.variant(other.isLeft) &&
 		l.content.style == other.content.style &&
 		l.renderScale == other.renderScale
 }

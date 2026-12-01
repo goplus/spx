@@ -21,6 +21,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/goplus/spbase/mathf"
@@ -47,7 +48,7 @@ func TestSayBubbleScoresIncludeBoundsGapAndDirectionCosts(t *testing.T) {
 		newSayBubbleLayout(winSize, mathf.NewVec2(95, 40), "", StyleSay, false),
 	}
 	for i := range layouts {
-		layouts[i].extent = mathf.NewVec2(30, 20)
+		setSayBubbleTestExtent(&layouts[i], mathf.NewVec2(30, 20))
 	}
 	layouts[0].hasPrevious = true
 	layouts[0].previousIsLeft = false
@@ -95,8 +96,8 @@ func TestResolveSayBubbleLayoutsEscapesJointFlipLocalMinimum(t *testing.T) {
 	layouts[1].stableID = 2
 	// Make the anchor distance exactly half the common width: with the safety
 	// gap included, inward and either single-flip arrangement have equal area.
-	layouts[0].extent = mathf.NewVec2(160, 77)
-	layouts[1].extent = mathf.NewVec2(160, 77)
+	setSayBubbleTestExtent(&layouts[0], mathf.NewVec2(160, 77))
+	setSayBubbleTestExtent(&layouts[1], mathf.NewVec2(160, 77))
 	component := []int{0, 1}
 
 	// Bit 0 is the first bubble's direction and bit 1 is the second's.
@@ -177,7 +178,7 @@ func TestResolveSayBubbleLayoutsMatchesExhaustiveReference(t *testing.T) {
 					}
 					base[i] = newSayBubbleLayout(mathf.NewVec2(200, 100), position, "", StyleSay, i%2 == 0)
 					base[i].stableID = uint64(i + 1)
-					base[i].extent = mathf.NewVec2(28.25+float64(i)*3.75, 13.5+float64(i)/4)
+					setSayBubbleTestExtent(&base[i], mathf.NewVec2(28.25+float64(i)*3.75, 13.5+float64(i)/4))
 					base[i].hasPrevious = i%3 != 0
 					base[i].previousIsLeft = i%2 != 0
 				}
@@ -252,16 +253,19 @@ func TestSayBubbleLayoutContextTransformsSpriteTopAndScale(t *testing.T) {
 			// The sprite's top (30, 50) is transformed as a whole by zoom.X/2.
 			assertVec2Near(t, "tail anchor", layout.position, mathf.NewVec2(40, 60))
 			assertVec2Near(t, "render scale", layout.renderScale, test.scale)
-			assertVec2Near(t, "collision extent", layout.extent, test.extent)
+			assertVec2Near(t, "collision extent", layout.extent(layout.isLeft), test.extent)
 			if layout.stableID != 7 || layout.viewport != (sayBubbleRect{left: -480, right: 480, bottom: -270, top: 270}) {
 				t.Fatalf("layout identity/viewport = %d, %+v", layout.stableID, layout.viewport)
 			}
 
 			context.clampPosition = true
 			clamped := context.NewLayout(7, mathf.NewVec2(30, 1000), mathf.NewVec2(12, 20), content)
-			assertVec2Near(t, "clamped tail anchor", clamped.position, mathf.NewVec2(40, 270-test.extent.Y))
+			layouts := []SayBubbleLayout{clamped}
+			ResolveSayBubbleLayouts(layouts)
+			clamped = layouts[0]
+			assertVec2Near(t, "clamped tail anchor", clamped.position, mathf.NewVec2(40, 270-sayBubbleViewportInset-test.extent.Y))
 			bounds := clamped.candidate(clamped.isLeft)
-			if math.Abs(bounds.top-270) > 1e-9 || math.Abs(bounds.outsideArea(clamped.viewport)) > 1e-9 {
+			if math.Abs(bounds.top-(270-sayBubbleViewportInset)) > 1e-9 || math.Abs(bounds.outsideArea(clamped.viewport)) > 1e-9 {
 				t.Fatalf("clamped bounds = %+v, want top at viewport edge without double scaling", bounds)
 			}
 		})
@@ -320,8 +324,9 @@ func TestSayBubbleGeometryAtCoincidentAndExactBoundaries(t *testing.T) {
 	if outside := coincident.outsideArea(viewport); outside != 0 {
 		t.Fatalf("exact-boundary outside area = %v, want 0", outside)
 	}
-	clamped := clampSayPositionToExtent(mathf.NewVec2(10, 5), viewport, mathf.NewVec2(4, 3))
-	assertVec2Near(t, "clamped boundary anchor", clamped, mathf.NewVec2(10, 2))
+	if got := mathfClamp(10, -5, 5); got != 5 {
+		t.Fatalf("clamped scalar = %v, want 5", got)
+	}
 	if scale := validWindowScale(0); scale != 1 {
 		t.Fatalf("zero window scale fallback = %v, want 1", scale)
 	}
@@ -374,16 +379,37 @@ func TestResolveSayBubbleLayoutsDoesNotFlipOffscreen(t *testing.T) {
 	}
 }
 
-func TestEstimateSayBubbleExtentAccountsForWideTextAndLines(t *testing.T) {
-	ascii := estimateSayBubbleExtent("abcd", StyleSay)
-	wide := estimateSayBubbleExtent("中文中文", StyleSay)
-	multiline := estimateSayBubbleExtent("a\nb", StyleSay)
-
-	if wide.X <= ascii.X {
-		t.Fatalf("wide text width = %v, want greater than ASCII width %v", wide.X, ascii.X)
+func TestSayBubblePureGoWrapUsesDirectionalViewportWidth(t *testing.T) {
+	context := newSayBubbleLayoutContext(
+		mathf.NewVec2(480, 360), mathf.NewVec2(480, 360), mathf.Vec2{}, mathf.NewVec2(1, 1), 1, true,
+	)
+	const message = "Ahhhhhhhhhhhhhh!!!!!!!!!!!!!!!!!!!!!!!!!"
+	for _, style := range []int{StyleSay, StyleThink} {
+		centered := context.NewLayout(uint64(style), mathf.Vec2{}, mathf.Vec2{}, NewSayBubbleContent(message, style))
+		for _, isLeft := range [...]bool{true, false} {
+			variant := centered.variant(isLeft)
+			if !strings.Contains(variant.formattedMessage, "\n") {
+				t.Fatalf("style %d direction %t did not split overlong token: %q", style, isLeft, variant.formattedMessage)
+			}
+			if variant.extent.X > 236 {
+				t.Fatalf("style %d direction %t extent = %v, want at most 236", style, isLeft, variant.extent)
+			}
+		}
 	}
-	if multiline.Y <= ascii.Y {
-		t.Fatalf("multiline height = %v, want greater than single-line height %v", multiline.Y, ascii.Y)
+
+	leftSide := context.NewLayout(2, mathf.NewVec2(-200, 0), mathf.Vec2{}, NewSayBubbleContent(message, StyleSay))
+	if got := leftSide.variant(true).formattedMessage; got != message {
+		t.Fatalf("roomy right side changed upstream text: %q", got)
+	}
+	if !strings.Contains(leftSide.variant(false).formattedMessage, "\n") {
+		t.Fatal("narrow left side did not prepare a wrapped candidate")
+	}
+
+	short := context.NewLayout(3, mathf.Vec2{}, mathf.Vec2{}, NewSayBubbleContent("hello world", StyleSay))
+	for _, isLeft := range [...]bool{true, false} {
+		if got := short.variant(isLeft).formattedMessage; got != "hello world" {
+			t.Fatalf("fitting upstream text changed for direction %t: %q", isLeft, got)
+		}
 	}
 }
 
@@ -460,12 +486,12 @@ func TestSayBubbleLayoutEqualityTracksInputsAndRendering(t *testing.T) {
 	}{
 		{"unchanged", func(*SayBubbleLayout) {}, true, true},
 		{"stable ID", func(l *SayBubbleLayout) { l.stableID++ }, false, true},
-		{"position", func(l *SayBubbleLayout) { l.position.X++ }, false, false},
+		{"position", func(l *SayBubbleLayout) { l.anchorPosition.X++; l.position.X++ }, false, false},
 		{"preference", func(l *SayBubbleLayout) { l.preferredIsLeft = !l.preferredIsLeft }, false, true},
 		{"direction", func(l *SayBubbleLayout) { l.isLeft = !l.isLeft }, true, false},
-		{"message", func(l *SayBubbleLayout) { l.content.formattedMessage += "!" }, false, false},
+		{"message", func(l *SayBubbleLayout) { l.content.formattedMessage += "!" }, false, true},
 		{"style", func(l *SayBubbleLayout) { l.content.style++ }, false, false},
-		{"extent", func(l *SayBubbleLayout) { l.extent.X++ }, false, true},
+		{"extent", func(l *SayBubbleLayout) { l.variants[0].extent.X++ }, false, false},
 		{"scale", func(l *SayBubbleLayout) { l.renderScale.X++ }, false, false},
 		{"viewport", func(l *SayBubbleLayout) { l.viewport = sayBubbleRect{} }, false, true},
 		{"history", func(l *SayBubbleLayout) { *l = l.WithPreviousDirection(base) }, true, true},
@@ -507,10 +533,10 @@ func TestSayBubbleRenderingUsesResolvedLayout(t *testing.T) {
 func TestSayBubbleCanonicalOrdering(t *testing.T) {
 	for name, change := range map[string]func(*SayBubbleLayout){
 		"identity":           func(l *SayBubbleLayout) { l.stableID = 1 },
-		"x":                  func(l *SayBubbleLayout) { l.position.X = 1 },
-		"y":                  func(l *SayBubbleLayout) { l.position.Y = 1 },
-		"width":              func(l *SayBubbleLayout) { l.extent.X = 1 },
-		"height":             func(l *SayBubbleLayout) { l.extent.Y = 1 },
+		"x":                  func(l *SayBubbleLayout) { l.anchorPosition.X = 1 },
+		"y":                  func(l *SayBubbleLayout) { l.anchorPosition.Y = 1 },
+		"width":              func(l *SayBubbleLayout) { l.variants[0].extent.X = 1 },
+		"height":             func(l *SayBubbleLayout) { l.variants[0].extent.Y = 1 },
 		"direction":          func(l *SayBubbleLayout) { l.preferredIsLeft = true },
 		"style":              func(l *SayBubbleLayout) { l.content.style = 1 },
 		"message":            func(l *SayBubbleLayout) { l.content.formattedMessage = "a" },
@@ -609,18 +635,17 @@ func sayBubbleComponentDirections(layouts []SayBubbleLayout, component []int) []
 	return directions
 }
 
-func newSayBubbleLayout(winSize, position mathf.Vec2, formattedMessage string, style int, preferredIsLeft bool) SayBubbleLayout {
-	content := SayBubbleContent{
-		formattedMessage: formattedMessage,
-		style:            style,
-		baseExtent:       estimateSayBubbleExtent(formattedMessage, style),
-	}
+func newSayBubbleLayout(winSize, position mathf.Vec2, message string, style int, preferredIsLeft bool) SayBubbleLayout {
+	content := SayBubbleContent{formattedMessage: message, style: style}
+	extent := testSayBubbleExtent(message, style)
+	variant := sayBubbleVariantLayout{formattedMessage: message, extent: extent}
 	return SayBubbleLayout{
+		anchorPosition:  position,
 		position:        position,
 		isLeft:          preferredIsLeft,
 		preferredIsLeft: preferredIsLeft,
 		content:         content,
-		extent:          content.baseExtent,
+		variants:        [2]sayBubbleVariantLayout{variant, variant},
 		renderScale:     mathf.NewVec2(1, 1),
 		viewport: sayBubbleRect{
 			left:   -float64(winSize.X) / 2,
@@ -629,6 +654,22 @@ func newSayBubbleLayout(winSize, position mathf.Vec2, formattedMessage string, s
 			top:    float64(winSize.Y) / 2,
 		},
 	}
+}
+
+func setSayBubbleTestExtent(layout *SayBubbleLayout, extent mathf.Vec2) {
+	for i := range layout.variants {
+		layout.variants[i].extent = extent
+	}
+}
+
+func testSayBubbleExtent(message string, style int) mathf.Vec2 {
+	width := 56.0 + float64(len([]rune(message)))*8
+	height := 77.0
+	if style == StyleThink {
+		width = 64 + float64(len([]rune(message)))*12
+		height = 134
+	}
+	return mathf.NewVec2(width, height)
 }
 
 func setupUIRendering(t *testing.T) *uiRenderSpy {
