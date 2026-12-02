@@ -67,6 +67,8 @@ type scriptEventHandler struct {
 }
 
 type scriptEventDispatch struct {
+	// batch optionally receives the threads registered for this event.
+	batch     *coroutine.Batch
 	mode      coroutine.BatchMode
 	matchData any
 	run       func(coroutine.Thread, *eventSink)
@@ -571,7 +573,10 @@ func dispatchMatchedScriptEventBatch(matched []eventSink, event scriptEventDispa
 	for i, sink := range matched {
 		tasks[i] = event.task(sink)
 	}
-	scheduler.StartBatch(tasks, event.mode)
+	batch := scheduler.StartBatch(tasks, event.mode)
+	if event.batch != nil {
+		*event.batch = batch
+	}
 }
 
 func eventBatchMode(wait bool) coroutine.BatchMode {

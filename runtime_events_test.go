@@ -1022,14 +1022,12 @@ func TestTouchStartGate(t *testing.T) {
 }
 
 func TestDebugEventBindingsAndBroadcastOverloads(t *testing.T) {
-	_, game := setupRuntimeEventGame(t)
-	previous := scheduler
-	scheduler = nil
-	t.Cleanup(func() { scheduler = previous })
+	currentScheduler, game := setupRuntimeEventGame(t)
 	game.debugState.DebugEvent = true
 	game.debugState.DebugInstr = true
 	sprite := &SpriteImpl{g: game, name: "actor"}
 	sprite.scriptEventBindings.bind(&game.scriptEvents, sprite)
+	sprite.beginCloneProxyPublication()
 	game.scene.add(sprite)
 	var got []string
 	game.OnTimer(0, func() { got = append(got, "timer") })
@@ -1049,8 +1047,9 @@ func TestDebugEventBindingsAndBroadcastOverloads(t *testing.T) {
 	game.BroadcastAndWait__1("message", 456)
 	game.doWhenBackdropChanged("scene", true)
 	game.doWhenClick()
-	sprite.doWhenCloned(nil)
+	currentScheduler.RunSync(sprite, func(coroutine.Thread) { sprite.doWhenCloned(nil) })
 	sprite.doWhenTouchStart(&SpriteImpl{name: "peer"})
+	currentScheduler.Update()
 	want := []string{"timer", "key", "keys", "swipe", "message", "message", "backdrop", "click", "clone", "touch"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("debug handlers = %v, want %v", got, want)
@@ -1267,8 +1266,11 @@ func TestTargetEventHandlersStayWithTheirOwner(t *testing.T) {
 		{"swipe", func(s *SpriteImpl, run func()) { s.OnSwipe__0(90, run) }, func(s, _ *SpriteImpl) {
 			s.doWhenSwipe(90)
 		}},
-		{"cloned", func(s *SpriteImpl, run func()) { s.OnCloned__0(run) }, func(s, _ *SpriteImpl) {
-			s.doWhenCloned(nil)
+		{"cloned", func(s *SpriteImpl, run func()) {
+			s.beginCloneProxyPublication()
+			s.OnCloned__0(run)
+		}, func(s, _ *SpriteImpl) {
+			scheduler.RunSync(s, func(coroutine.Thread) { s.doWhenCloned(nil) })
 		}},
 		{"touch", func(s *SpriteImpl, run func()) { s.addTouchStartHandler(func(Sprite) { run() }) }, func(s, other *SpriteImpl) {
 			s.doWhenTouchStart(other)
@@ -1351,8 +1353,11 @@ func TestEventHandlerRetriggerPolicies(t *testing.T) {
 				fire = func() { game.doWhenSwipe(90) }
 			case "cloned":
 				sprite := newTouchEventSprite(game, "clone")
+				sprite.beginCloneProxyPublication()
 				sprite.OnCloned__0(run)
-				fire = func() { sprite.doWhenCloned(nil) }
+				fire = func() {
+					currentScheduler.RunSync(&sprite.SpriteImpl, func(coroutine.Thread) { sprite.doWhenCloned(nil) })
+				}
 			case "touch":
 				sprite := newTouchEventSprite(game, "source")
 				other := newTouchEventSprite(game, "target")

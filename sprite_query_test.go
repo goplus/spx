@@ -25,6 +25,7 @@ import (
 	"github.com/goplus/spx/v4/internal/core/collision"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	internalengine "github.com/goplus/spx/v4/internal/engine"
+	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/wrap"
 	pkgengine "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
@@ -657,6 +658,7 @@ func TestPendingCloneSensingIsIndependentFromRenderPublication(t *testing.T) {
 	target.proxyPublication = nil
 	mgr.visible[2] = true
 	receiver.beginCloneProxyPublication()
+	receiver.proxyPublication.pendingBatch.Store(new(coroutine.Batch))
 	mgr.visible[1] = false
 	visibilityCalls := mgr.setVisibleCalls[1]
 	if !receiver.Touching__0(target) {
@@ -668,8 +670,8 @@ func TestPendingCloneSensingIsIndependentFromRenderPublication(t *testing.T) {
 	if got := mgr.setVisibleCalls[1] - visibilityCalls; got != 2 {
 		t.Fatalf("pending sensing visibility calls = %d, want one show and one restore", got)
 	}
-	if !receiver.isCloneProxyPublicationBlocked() {
-		t.Fatal("sensing published the pending clone")
+	if receiver.proxyPublication.state.Load() != cloneProxyPending {
+		t.Fatal("sensing advanced clone publication before the render pass")
 	}
 }
 

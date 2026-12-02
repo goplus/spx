@@ -25,6 +25,7 @@ import (
 	"github.com/goplus/spx/v4/internal/base"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/engine"
+	"github.com/goplus/spx/v4/internal/engine/coroutine"
 )
 
 const (
@@ -34,7 +35,8 @@ const (
 )
 
 type cloneProxyPublication struct {
-	state atomic.Uint32
+	pendingBatch atomic.Pointer[coroutine.Batch]
+	state        atomic.Uint32
 	// Engine-thread lease count; atomic for proxy sync readers.
 	sensingVisibilityLeases atomic.Int32
 }
@@ -135,15 +137,25 @@ func (p *SpriteImpl) beginCloneProxyPublication() {
 	p.proxyPublication = publication
 }
 
-func (p *SpriteImpl) cloneProxyPublicationState() uint32 {
-	if p.proxyPublication == nil {
+func (p *SpriteImpl) refreshCloneProxyState() uint32 {
+	publication := p.proxyPublication
+	if publication == nil {
 		return cloneProxyPublished
 	}
-	return p.proxyPublication.state.Load()
+	if state := publication.state.Load(); state != cloneProxyPending {
+		return state
+	}
+	batch := publication.pendingBatch.Load()
+	if batch == nil || !batch.FirstSlicesDone() {
+		return cloneProxyPending
+	}
+	p.finishCloneInitialization()
+	publication.pendingBatch.Store(nil)
+	return publication.state.Load()
 }
 
-func (p *SpriteImpl) isCloneProxyPublicationBlocked() bool {
-	return p.cloneProxyPublicationState() != cloneProxyPublished
+func (p *cloneProxyPublication) published() bool {
+	return p == nil || p.state.Load() == cloneProxyPublished
 }
 
 func (p *SpriteImpl) initRuntimeProxy() {
@@ -179,10 +191,7 @@ func (p *SpriteImpl) effectiveProxyVisibility() bool {
 		return false
 	}
 	publication := p.proxyPublication
-	if publication == nil || publication.state.Load() == cloneProxyPublished {
-		return true
-	}
-	return publication.sensingVisibilityLeases.Load() > 0
+	return publication.published() || publication.sensingVisibilityLeases.Load() > 0
 }
 
 // finishCloneInitialization queues visibility for the next proxy batch.
@@ -286,7 +295,7 @@ func (p *SpriteImpl) prepareProxyUpdate() {
 	if p.isDestroyed() || p.runtimeState.proxy == nil {
 		return
 	}
-	publishingClone := p.cloneProxyPublicationState() == cloneProxyReady
+	publishingClone := p.refreshCloneProxyState() == cloneProxyReady
 	if p.spriteState.isVisible || publishingClone {
 		p.applyCostumeUpdate()
 	}

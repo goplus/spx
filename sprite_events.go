@@ -56,8 +56,16 @@ func (p *SpriteImpl) OnTouchStart__3(names []SpriteName, onTouchStart func(Sprit
 }
 
 func (p *SpriteImpl) doWhenCloned(data any) {
+	if !p.spriteState.hasOnCloned {
+		p.finishCloneInitialization()
+		return
+	}
+	var batch coroutine.Batch
+	// Rendering can inspect the handler batch once registration is complete.
+	defer p.proxyPublication.pendingBatch.Store(&batch)
 	p.dispatchTarget(coreevent.BucketCloned, p, scriptEventDispatch{
-		mode:      coroutine.BatchWaitFirstSlice,
+		mode:      coroutine.BatchAsync,
+		batch:     &batch,
 		matchData: p,
 		run: func(_ coroutine.Thread, ev *eventSink) {
 			if isDebugEventEnabled() {
