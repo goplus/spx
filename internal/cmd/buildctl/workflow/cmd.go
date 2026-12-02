@@ -91,10 +91,11 @@ func Build(cfg BuildConfig, runner shared.ScriptRunner) error {
 	case "android", "ios":
 		return engine.BuildEngine(engine.BuildConfig{Target: "template", Platform: cfg.Target}, runner.RepoRootDir())
 	case "desktop", "web":
-		if err := toolpkg.InstallTools(toolpkg.InstallConfig{}, runner); err != nil {
+		web := cfg.Target == "web"
+		if err := toolpkg.InstallTools(toolpkg.InstallConfig{Web: web}, runner); err != nil {
 			return err
 		}
-		if cfg.Target == "web" {
+		if web {
 			return buildWebWorkflow(cfg, runner)
 		}
 		return buildHostRuntimeWorkflow(runner)

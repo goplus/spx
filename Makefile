@@ -102,6 +102,7 @@ help: ## Show common commands
 	@echo ""
 	@echo "Variable notes:"
 	@echo "  MODE defaults to normal for Web-related targets."
+	@echo "  PATCHED=1 builds the Web interpreter with a cached patched Go SDK. PATCHED=0 selects stock Go."
 	@echo "  Web linking defaults to the module profile; use WEB_LINK_OPTIMIZE=1 for release optimization."
 	@echo "  GODOT_SRC defaults to ./godot and is used by:"
 	@echo "    dev build-editor build-desktop build-web build-android build-ios"
@@ -161,7 +162,7 @@ doctor: ## Validate and print the resolved build configuration
 # ============================================
 # Install & Download
 # ============================================
-install: validate-install-web ## Install SPX command. Usage: make install [WEB=1]
+install: validate-install-web ## Install SPX command. Usage: make install [WEB=1 [PATCHED=1]]
 	$(BUILDCTL_CMD) tool install $(call install-web-flag)
 
 clean-assets: ## Remove installed SPX/Godot runtime assets from GOPATH/bin
@@ -191,7 +192,7 @@ build-editor: ## Build editor mode engine
 build-desktop: ## Build desktop engine
 	$(BUILDCTL_CMD) build desktop
 
-build-web: ## Build web engine template. Usage: make build-web [MODE=normal|worker|minigame|miniprogram] [WEB_LINK_OPTIMIZE=1]
+build-web: ## Build Web engine template and interpreter. Usage: make build-web [MODE=normal|worker|minigame|miniprogram] [WEB_LINK_OPTIMIZE=1] [PATCHED=1]
 	$(BUILDCTL_CMD) build web $(web-build-flags)
 
 build-wasm: ## Build wasm
