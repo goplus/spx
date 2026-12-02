@@ -2124,8 +2124,7 @@ func TestStopAllCleansResourcesBeforeAbortingCaller(t *testing.T) {
 			source := newCloneLimitSprite(game, "source")
 			source.transform().x = 42
 			source.onInit = func(s *cloneLimitSprite) { s.OnKey__0(KeySpace, func() {}) }
-			var clone *SpriteImpl
-			doClone(source, nil, func(s *SpriteImpl) { clone = s })
+			clone := cloneInScript(source)
 			clone.sound().soundObj = 17
 			playback := game.soundMgr.Play(17, "long.wav", false, false, 0, 0, 0)
 			gate := scheduler.NewLatch()
@@ -2232,10 +2231,9 @@ func TestStopAllRemovesEveryCloneFromMixedShapes(t *testing.T) {
 	var clones []*SpriteImpl
 	for range 3 {
 		for _, source := range []*cloneLimitSprite{left, right} {
-			doClone(source, nil, func(clone *SpriteImpl) {
-				clone.graphicEffects = map[EffectKind]float64{GhostEffect: 50}
-				clones = append(clones, clone)
-			})
+			clone := cloneInScript(source)
+			clone.graphicEffects = map[EffectKind]float64{GhostEffect: 50}
+			clones = append(clones, clone)
 		}
 	}
 	for range 2 {

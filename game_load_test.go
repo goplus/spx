@@ -1088,7 +1088,7 @@ func TestInstantiateStageSpriteSkipsRuntimeCloneLifecycle(t *testing.T) {
 	if dest.IsCloned() {
 		t.Fatal("stage instance is marked cloned")
 	}
-	if dest.isCloneProxyPublicationBlocked() {
+	if dest.proxyPublication != nil {
 		t.Fatal("stage instance has clone publication state")
 	}
 	if got := dest.CostumeIndex(); got != 1 {

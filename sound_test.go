@@ -553,13 +553,13 @@ func TestCloneInheritsIndependentSoundEffects(t *testing.T) {
 	source.SetVolume(25)
 	source.SetSoundEffect(SoundPanEffect, -40)
 	source.SetSoundEffect(SoundPitchEffect, 120)
-	source.onClone = func(clone *cloneLimitSprite) {
-		if clone.Volume() != 100 || clone.GetSoundEffect(SoundPanEffect) != -40 || clone.GetSoundEffect(SoundPitchEffect) != 120 {
-			t.Error("clone handler did not inherit effects with default volume")
-		}
+	var clone *cloneLimitSprite
+	source.onClone = func(s *cloneLimitSprite) { clone = s }
+	scheduler.RunSync(&source.SpriteImpl, func(coroutine.Thread) { source.Clone__0() })
+	scheduler.Update()
+	if clone == nil || clone.Volume() != 100 || clone.GetSoundEffect(SoundPanEffect) != -40 || clone.GetSoundEffect(SoundPitchEffect) != 120 {
+		t.Fatal("clone handler did not inherit effects with default volume")
 	}
-	var clone *SpriteImpl
-	doClone(source, nil, func(s *SpriteImpl) { clone = s })
 	if clone.sound().soundObj == source.sound().soundObj {
 		t.Fatal("clone shares its audio object")
 	}
@@ -587,7 +587,7 @@ func TestCloneWithoutSoundKeepsAudioUnallocated(t *testing.T) {
 	backend := &cloneSoundBackend{}
 	game.soundMgr.Init(backend)
 	source := newCloneLimitSprite(game, "source")
-	doClone(source, nil, nil)
+	cloneInScript(source)
 	if backend.next != 0 {
 		t.Fatal("unused sound allocated during cloning")
 	}

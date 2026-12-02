@@ -184,6 +184,7 @@ type Sprite interface {
 	Name() string
 	IsCloned() bool
 
+	// Cloning requires a running SPX script.
 	Clone__0()
 	Clone__1(data any)
 

@@ -45,6 +45,9 @@ func doClone(sprite Sprite, data any, onCloned func(sprite *SpriteImpl)) {
 	if sprite == nil {
 		spxlog.Panicf("DoClone: sprite is nil")
 	}
+	if !scheduler.IsInCoroutine() {
+		panic("spx: Clone requires a running script")
+	}
 	src := spriteOf(sprite)
 	dest := createRuntimeClone(src)
 	if dest == nil {
@@ -54,7 +57,7 @@ func doClone(sprite Sprite, data any, onCloned func(sprite *SpriteImpl)) {
 	if onCloned != nil {
 		onCloned(dest)
 	}
-	dispatchCloneLifecycle(dest, data)
+	dest.doWhenCloned(data)
 }
 
 func createRuntimeClone(src *SpriteImpl) *SpriteImpl {
@@ -95,13 +98,6 @@ func instantiateStageSprite(out reflect.Value, source Sprite, properties spriteO
 	applySpriteOverrides(dest, properties)
 	dest.initRuntimeProxy()
 	return dest, outPtr
-}
-
-func dispatchCloneLifecycle(dest *SpriteImpl, data any) {
-	defer dest.finishCloneInitialization()
-	if dest.spriteState.hasOnCloned {
-		dest.doWhenCloned(data)
-	}
 }
 
 func copySprite(out reflect.Value, source Sprite) (*SpriteImpl, Sprite) {

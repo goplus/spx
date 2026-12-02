@@ -23,7 +23,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/core/collision"
@@ -35,6 +34,14 @@ import (
 )
 
 // Clone construction and lifecycle.
+
+func cloneInScript(source Sprite) *SpriteImpl {
+	var clone *SpriteImpl
+	scheduler.RunSync(spriteOf(source), func(coroutine.Thread) {
+		doClone(source, nil, func(s *SpriteImpl) { clone = s })
+	})
+	return clone
+}
 
 func TestInstantiateRuntimeCloneRunsCloneLifecycle(t *testing.T) {
 	var game Game
@@ -56,7 +63,7 @@ func TestInstantiateRuntimeCloneRunsCloneLifecycle(t *testing.T) {
 	if dest.runtimeState.proxy == nil {
 		t.Fatal("runtime clone proxy was not initialized")
 	}
-	if !dest.isCloneProxyPublicationBlocked() {
+	if dest.proxyPublication.published() {
 		t.Fatal("runtime clone publication state was not created")
 	}
 }
@@ -65,33 +72,18 @@ func TestCloneSpriteAwakesBeforeMain(t *testing.T) {
 	var game Game
 	game.scene.init()
 	setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 
 	source := newCloneAwakeOrderSprite(&game, "SpriteA")
 	game.scene.add(spriteOf(source))
 
-	var cloned *cloneAwakeOrderSprite
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		var ok bool
-		cloned, ok = sprite.sprite.(*cloneAwakeOrderSprite)
-		if !ok {
-			t.Fatalf("clone sprite type = %T, want *cloneAwakeOrderSprite", sprite.sprite)
-		}
-	})
+	cloneInScript(source)
+	scheduler.Update()
 
-	if cloned == nil {
-		t.Fatal("clone callback did not capture cloned sprite")
-	}
-
-	select {
-	case <-cloned.clonedDone:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for clone onCloned handler")
-	}
-
-	if cloned.sawAwakeInMain == nil || !*cloned.sawAwakeInMain {
+	if source.sawAwakeInMain == nil || !*source.sawAwakeInMain {
 		t.Fatal("clone Main ran before awake")
 	}
-	if cloned.onClonedFired == nil || !*cloned.onClonedFired {
+	if source.onClonedFired == nil || !*source.onClonedFired {
 		t.Fatal("clone onCloned did not fire after Main registration")
 	}
 }
@@ -103,6 +95,22 @@ func TestCloneRejectsNilSprite(t *testing.T) {
 		}
 	}()
 	doClone(nil, nil, nil)
+}
+
+func TestCloneRequiresScript(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	source := newCloneLimitSprite(game, "source")
+	source.onClone = func(*cloneLimitSprite) { t.Error("rejected clone ran its handler") }
+	defer func() {
+		if got := recover(); got != "spx: Clone requires a running script" {
+			t.Fatalf("CloneWith panic = %v", got)
+		}
+		scheduler.Update()
+		if game.scene.cloneCount != 0 || len(game.getAllShapes()) != 1 {
+			t.Fatal("rejected clone changed the scene")
+		}
+	}()
+	source.CloneWith(nil)
 }
 
 // Proxy publication and first-slice visibility.
@@ -130,7 +138,7 @@ func TestFinishCloneInitializationPreservesPublicationState(t *testing.T) {
 			}
 			for range 2 {
 				sprite.finishCloneInitialization()
-				if got := sprite.cloneProxyPublicationState(); got != tt.want {
+				if got := sprite.proxyPublication.state.Load(); got != tt.want {
 					t.Fatalf("publication state = %d, want %d", got, tt.want)
 				}
 			}
@@ -141,19 +149,61 @@ func TestFinishCloneInitializationPreservesPublicationState(t *testing.T) {
 func TestFinishCloneInitializationLeavesOrdinarySpriteUngated(t *testing.T) {
 	sprite := &SpriteImpl{g: &Game{}}
 	sprite.finishCloneInitialization()
-	if sprite.proxyPublication != nil || sprite.isCloneProxyPublicationBlocked() {
+	if sprite.proxyPublication != nil || !sprite.proxyPublication.published() {
 		t.Fatal("ordinary sprite acquired a clone publication gate")
 	}
 }
 
+func TestCloneHandlersStartAfterParentSlice(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	source := newCloneLimitSprite(game, "source")
+	gate := scheduler.NewLatch()
+	var order []string
+	source.onInit = func(s *cloneLimitSprite) {
+		s.OnCloned__0(func() {
+			order = append(order, "first")
+			gate.Wait()
+		})
+	}
+	source.onClone = func(s *cloneLimitSprite) {
+		order = append(order, "second")
+		flushCloneProxyUpdates(game)
+		if s.proxyPublication.state.Load() != cloneProxyPending {
+			t.Error("clone advanced before its second handler yielded")
+		}
+		gate.Wait()
+	}
+	var clone *SpriteImpl
+	parent := scheduler.Create(&source.SpriteImpl, func(coroutine.Thread) {
+		before := scheduler.LastThreadID()
+		doClone(source, nil, func(s *SpriteImpl) { clone = s })
+		if allocated := scheduler.LastThreadID() - before; allocated != 2 {
+			t.Errorf("allocated %d script IDs for two clone handlers, want 2", allocated)
+		}
+		order = append(order, "parent")
+		gate.Wait()
+	})
+	scheduler.JoinFirstSlice(parent)
+	scheduler.Update()
+	if want := []string{"parent", "first", "second"}; !slices.Equal(order, want) {
+		t.Fatalf("execution order = %v, want %v", order, want)
+	}
+	flushCloneProxyUpdates(game)
+	if !clone.proxyPublication.published() {
+		t.Fatal("clone was not published after both handlers yielded")
+	}
+	gate.Open()
+	scheduler.Update()
+}
+
 func TestCloneProxyStaysHiddenUntilOnClonedFirstSlice(t *testing.T) {
-	setupRuntimeScheduler(t)
 	var game Game
 	game.scene.init()
 	originalGame := engine.GetGame()
 	engine.SetGame(&game)
 	t.Cleanup(func() { engine.SetGame(originalGame) })
 	mgr := setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 	source := newCloneProxyInitSprite(&game, true, false)
 	release := make(chan struct{})
 	defer close(release)
@@ -162,23 +212,21 @@ func TestCloneProxyStaysHiddenUntilOnClonedFirstSlice(t *testing.T) {
 	source.onClonedReturned = handlerReturned
 	game.scene.add(spriteOf(source))
 
-	var clone *SpriteImpl
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		clone = sprite
-	})
+	clone := cloneInScript(source)
+	scheduler.Update()
 
 	select {
 	case <-handlerReturned:
 		t.Fatal("clone publication waited for the entire onCloned handler")
 	default:
 	}
-	if clone == nil || clone.cloneProxyPublicationState() != cloneProxyReady {
+	if clone == nil || clone.refreshCloneProxyState() != cloneProxyReady {
 		t.Fatal("clone did not reach the first-slice publication barrier")
 	}
 	mgr.assertNoVisibleWrites(t)
 
 	flushCloneProxyUpdates(&game)
-	if clone.isCloneProxyPublicationBlocked() {
+	if !clone.proxyPublication.published() {
 		t.Fatal("clone publication gate was not committed by the proxy batch")
 	}
 
@@ -205,21 +253,19 @@ func TestCloneProxyStaysHiddenUntilOnClonedFirstSlice(t *testing.T) {
 }
 
 func TestCloneDeletedDuringFirstSliceIsNeverPublished(t *testing.T) {
-	setupRuntimeScheduler(t)
 	var game Game
 	game.scene.init()
 	originalGame := engine.GetGame()
 	engine.SetGame(&game)
 	t.Cleanup(func() { engine.SetGame(originalGame) })
 	mgr := setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 	source := newCloneProxyInitSprite(&game, true, false)
 	source.deleteOnCloned = true
 	game.scene.add(spriteOf(source))
 
-	var clone *SpriteImpl
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		clone = sprite
-	})
+	clone := cloneInScript(source)
+	scheduler.Update()
 
 	if clone == nil || !clone.isDestroyed() {
 		t.Fatal("clone deleted during onCloned was not destroyed")
@@ -227,7 +273,7 @@ func TestCloneDeletedDuringFirstSliceIsNeverPublished(t *testing.T) {
 	mgr.assertNoVisibleWrites(t)
 }
 
-func TestCloneStopDuringFirstSliceStillReachesPublicationBatch(t *testing.T) {
+func TestClonePublishesAfterHandlerStopsParent(t *testing.T) {
 	currentScheduler := setupRuntimeScheduler(t)
 	var game Game
 	game.scene.init()
@@ -239,35 +285,74 @@ func TestCloneStopDuringFirstSliceStillReachesPublicationBatch(t *testing.T) {
 	source.stopOthers = true
 	game.scene.add(spriteOf(source))
 
-	creatorDone := make(chan struct{})
 	var clone *SpriteImpl
-	currentScheduler.Create(source, func(coroutine.Thread) {
-		defer close(creatorDone)
-		doClone(source, nil, func(sprite *SpriteImpl) {
-			clone = sprite
-		})
-
+	parent := currentScheduler.Create(&source.SpriteImpl, func(coroutine.Thread) {
+		doClone(source, nil, func(s *SpriteImpl) { clone = s })
+		currentScheduler.NewLatch().Wait()
 	})
-	updateRuntimeEventSchedulerUntil(t, currentScheduler, func() bool {
-		select {
-		case <-creatorDone:
-			return true
-		default:
-			return false
-		}
-	})
+	updateRuntimeEventSchedulerUntil(t, currentScheduler, parent.Stopped)
+	currentScheduler.Join(parent)
 
 	if clone == nil || game.scene.findShapeIndex(clone) < 0 {
 		t.Fatal("canceled creator lost its initialized clone")
 	}
-	if clone.cloneProxyPublicationState() != cloneProxyReady {
-		t.Fatal("canceled creator stranded clone before the publication batch")
-	}
+	updateRuntimeEventSchedulerUntil(t, currentScheduler, func() bool {
+		return clone.refreshCloneProxyState() == cloneProxyReady
+	})
 	mgr.assertNoVisibleWrites(t)
 
 	flushCloneProxyUpdates(&game)
-	if clone.isCloneProxyPublicationBlocked() {
+	if !clone.proxyPublication.published() {
 		t.Fatal("publication batch did not finish canceled creator's clone")
+	}
+}
+
+func TestCloneReadyAfterHandlerCancellation(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	source := newCloneLimitSprite(game, "source")
+	source.onClone = func(*cloneLimitSprite) { t.Error("canceled handler ran") }
+	var clone *SpriteImpl
+	parent := scheduler.Create(&source.SpriteImpl, func(coroutine.Thread) {
+		doClone(source, nil, func(s *SpriteImpl) { clone = s })
+		clone.Stop(ThisSprite)
+	})
+	scheduler.Join(parent)
+	updateRuntimeEventSchedulerUntil(t, scheduler, func() bool {
+		return clone.refreshCloneProxyState() == cloneProxyReady
+	})
+}
+
+func TestDeletingPendingCloneReleasesHandlers(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	source := newCloneLimitSprite(game, "source")
+	source.onClone = func(*cloneLimitSprite) { t.Error("deleted clone ran its handler") }
+	var clone *SpriteImpl
+	parent := scheduler.Create(&source.SpriteImpl, func(coroutine.Thread) {
+		doClone(source, nil, func(s *SpriteImpl) { clone = s })
+		clone.DeleteThisClone()
+	})
+	scheduler.Join(parent)
+	scheduler.Update()
+	if !clone.isDestroyed() || clone.proxyPublication.pendingBatch.Load() != nil {
+		t.Fatal("deleted clone retained its initialization batch")
+	}
+}
+
+func TestCloneReadyAfterRejectedBatch(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	source := newCloneLimitSprite(game, "source")
+	source.onClone = func(*cloneLimitSprite) { t.Error("rejected handler ran") }
+	var clone *SpriteImpl
+	parent := scheduler.Create(&source.SpriteImpl, func(thread coroutine.Thread) {
+		doClone(source, nil, func(s *SpriteImpl) {
+			clone = s
+			scheduler.Stop(thread)
+		})
+	})
+	scheduler.Join(parent)
+	scheduler.Update()
+	if clone == nil || clone.refreshCloneProxyState() != cloneProxyReady {
+		t.Fatal("rejected batch stranded clone publication")
 	}
 }
 
@@ -284,10 +369,12 @@ func TestCloneProxyPublishesFinalVisibility(t *testing.T) {
 			var game Game
 			game.scene.init()
 			mgr := setupCloneSpriteMgr(t)
+			setupRuntimeScheduler(t)
 			source := newCloneProxyInitSprite(&game, true, test.hideOnCloned)
 			game.scene.add(spriteOf(source))
 
-			doClone(source, nil, nil)
+			cloneInScript(source)
+			scheduler.Update()
 			flushCloneProxyUpdates(&game)
 
 			operations := mgr.recordedOperations()
@@ -314,22 +401,20 @@ func TestCloneProxyWithoutOnClonedIsReadyImmediately(t *testing.T) {
 	var game Game
 	game.scene.init()
 	mgr := setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 	source := newCloneProxyInitSprite(&game, false, false)
 	game.scene.add(spriteOf(source))
 
-	var clone *SpriteImpl
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		clone = sprite
-	})
+	clone := cloneInScript(source)
 
 	if clone == nil {
 		t.Fatal("clone callback did not capture cloned sprite")
 	}
-	if clone.cloneProxyPublicationState() != cloneProxyReady {
+	if clone.refreshCloneProxyState() != cloneProxyReady {
 		t.Fatal("clone without onCloned handler was not immediately ready")
 	}
 	flushCloneProxyUpdates(&game)
-	if clone.isCloneProxyPublicationBlocked() {
+	if !clone.proxyPublication.published() {
 		t.Fatal("clone without onCloned handler was not published by the proxy batch")
 	}
 	operations := mgr.recordedOperations()
@@ -421,7 +506,7 @@ func TestCloneProxyPublicationReadyCanRaceProxyCollection(t *testing.T) {
 		// must observe the atomic transition and complete publication safely.
 		clone.prepareProxyUpdate()
 		clone.collectProxyUpdate(buffer)
-		if clone.isCloneProxyPublicationBlocked() {
+		if !clone.proxyPublication.published() {
 			t.Fatal("ready clone remained blocked after proxy collection")
 		}
 	}
@@ -505,18 +590,7 @@ func TestCloneSpriteInsertsImmediatelyBehindSource(t *testing.T) {
 	game.scene.add(spriteOf(source))
 	game.scene.add(spriteOf(front))
 
-	var cloned *cloneAwakeOrderSprite
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		var ok bool
-		cloned, ok = sprite.sprite.(*cloneAwakeOrderSprite)
-		if !ok {
-			t.Fatalf("clone sprite type = %T, want *cloneAwakeOrderSprite", sprite.sprite)
-		}
-	})
-
-	if cloned == nil {
-		t.Fatal("clone callback did not capture cloned sprite")
-	}
+	cloned := createRuntimeClone(&source.SpriteImpl)
 
 	shapes := game.getAllShapes()
 	if got := len(shapes); got != 4 {
@@ -525,7 +599,7 @@ func TestCloneSpriteInsertsImmediatelyBehindSource(t *testing.T) {
 	if shapes[0] != spriteOf(back) {
 		t.Fatalf("shape[0] = %v, want back sprite", shapes[0])
 	}
-	if shapes[1] != spriteOf(cloned) {
+	if shapes[1] != cloned {
 		t.Fatalf("shape[1] = %v, want cloned sprite", shapes[1])
 	}
 	if shapes[2] != spriteOf(source) {
@@ -550,21 +624,17 @@ func TestCloneSpriteSynchronizesFinalLayerBeforePublication(t *testing.T) {
 	var game Game
 	game.scene.init()
 	mgr := setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 
 	source := newCloneAwakeOrderSprite(&game, "Source")
-	source.sawAwakeInMain = nil
-	source.onClonedFired = nil
-	source.clonedDone = nil
 	source.runtimeState.layer = firstSpriteLayer + 6
 	source.runtimeState.isLayerDirty = true
 	source.initRuntimeProxy()
 	sourceID := source.runtimeState.proxy.GetId()
 	game.scene.add(spriteOf(source))
 
-	var cloned *SpriteImpl
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		cloned = sprite
-	})
+	cloned := cloneInScript(source)
+	scheduler.Update()
 
 	if cloned == nil || cloned.runtimeState.proxy == nil {
 		t.Fatal("clone proxy was not initialized")
@@ -586,26 +656,19 @@ func TestRepeatedClonesStackNewestBehindSourceAndInFrontOfOlderClone(t *testing.
 	setupCloneSpriteMgr(t)
 
 	source := newCloneAwakeOrderSprite(&game, "Source")
-	source.sawAwakeInMain = nil
-	source.onClonedFired = nil
-	source.clonedDone = nil
 	game.scene.add(spriteOf(source))
 
-	clones := make([]*SpriteImpl, 0, 2)
-	for range 2 {
-		doClone(source, nil, func(sprite *SpriteImpl) {
-			clones = append(clones, sprite)
-		})
-	}
+	oldest := createRuntimeClone(&source.SpriteImpl)
+	newest := createRuntimeClone(&source.SpriteImpl)
 
 	shapes := game.getAllShapes()
 	if got, want := len(shapes), 3; got != want {
 		t.Fatalf("shape count = %d, want %d", got, want)
 	}
-	if shapes[0] != clones[0] {
+	if shapes[0] != oldest {
 		t.Fatalf("shape[0] = %v, want oldest clone", shapes[0])
 	}
-	if shapes[1] != clones[1] {
+	if shapes[1] != newest {
 		t.Fatalf("shape[1] = %v, want newest clone", shapes[1])
 	}
 	if shapes[2] != spriteOf(source) {
@@ -614,10 +677,10 @@ func TestRepeatedClonesStackNewestBehindSourceAndInFrontOfOlderClone(t *testing.
 	if got, want := source.runtimeState.layer, firstSpriteLayer+2; got != want {
 		t.Fatalf("source layer = %d, want %d", got, want)
 	}
-	if got, want := clones[0].runtimeState.layer, firstSpriteLayer; got != want {
+	if got, want := oldest.runtimeState.layer, firstSpriteLayer; got != want {
 		t.Fatalf("oldest clone layer = %d, want %d", got, want)
 	}
-	if got, want := clones[1].runtimeState.layer, firstSpriteLayer+1; got != want {
+	if got, want := newest.runtimeState.layer, firstSpriteLayer+1; got != want {
 		t.Fatalf("newest clone layer = %d, want %d", got, want)
 	}
 }
@@ -628,18 +691,10 @@ func TestCloneOfCloneInsertsImmediatelyBehindItsParent(t *testing.T) {
 	setupCloneSpriteMgr(t)
 
 	source := newCloneAwakeOrderSprite(&game, "Source")
-	source.sawAwakeInMain = nil
-	source.onClonedFired = nil
-	source.clonedDone = nil
 	game.scene.add(spriteOf(source))
 
-	var first, second *SpriteImpl
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		first = sprite
-	})
-	doClone(first.sprite, nil, func(sprite *SpriteImpl) {
-		second = sprite
-	})
+	first := createRuntimeClone(&source.SpriteImpl)
+	second := createRuntimeClone(first)
 	if first.proxyPublication == nil || second.proxyPublication == nil {
 		t.Fatal("clone publication state was not initialized")
 	}
@@ -659,26 +714,17 @@ func TestCloneInsertionUsesSourceCurrentLayer(t *testing.T) {
 	setupCloneSpriteMgr(t)
 
 	source := newCloneAwakeOrderSprite(&game, "Source")
-	source.sawAwakeInMain = nil
-	source.onClonedFired = nil
-	source.clonedDone = nil
 	other := newCloneAwakeOrderSprite(&game, "Other")
 	game.scene.add(spriteOf(source))
 
-	clones := make([]*SpriteImpl, 0, 3)
-	for range 2 {
-		doClone(source, nil, func(sprite *SpriteImpl) {
-			clones = append(clones, sprite)
-		})
-	}
+	first := createRuntimeClone(&source.SpriteImpl)
+	second := createRuntimeClone(&source.SpriteImpl)
 	game.scene.add(spriteOf(other))
 	game.scene.goBackLayers(spriteOf(other), 1)
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		clones = append(clones, sprite)
-	})
+	third := createRuntimeClone(&source.SpriteImpl)
 
 	shapes := game.getAllShapes()
-	want := []Shape{clones[0], clones[1], spriteOf(other), clones[2], spriteOf(source)}
+	want := []Shape{first, second, spriteOf(other), third, spriteOf(source)}
 	if !reflect.DeepEqual(shapes, want) {
 		t.Fatalf("clone order after source layer move = %v, want %v", shapes, want)
 	}
@@ -699,9 +745,11 @@ func TestCloneLayerOrderHonorsOnClonedMoves(t *testing.T) {
 			source := newCloneLimitSprite(game, "Source")
 			newCloneLimitSprite(game, "Front")
 			source.onClone = func(clone *cloneLimitSprite) {
+				clone.name = "Clone"
 				clone.SetLayerTo(test.action)
 			}
-			doClone(source, nil, func(clone *SpriteImpl) { clone.name = "Clone" })
+			cloneInScript(source)
+			scheduler.Update()
 			assertLayerOrder(t, game, test.want)
 		})
 	}
@@ -724,30 +772,15 @@ func TestCloneSpritePreservesUserStateAfterMainRegistration(t *testing.T) {
 	var game Game
 	game.scene.init()
 	setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 
 	var recorded float64
 	source := newCloneStatePreservingSprite(&game, "SpriteA", &recorded)
 	source.cloneValue = 3
 	game.scene.add(spriteOf(source))
 
-	var cloned *cloneStatePreservingSprite
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		var ok bool
-		cloned, ok = sprite.sprite.(*cloneStatePreservingSprite)
-		if !ok {
-			t.Fatalf("clone sprite type = %T, want *cloneStatePreservingSprite", sprite.sprite)
-		}
-	})
-
-	if cloned == nil {
-		t.Fatal("clone callback did not capture cloned sprite")
-	}
-
-	select {
-	case <-cloned.clonedDone:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for clone onCloned handler")
-	}
+	cloneInScript(source)
+	scheduler.Update()
 
 	if got := recorded; got != 3 {
 		t.Fatalf("clone user state = %v, want 3", got)
@@ -758,6 +791,7 @@ func TestCloneSpritePreservesAllTopLevelUserFields(t *testing.T) {
 	var game Game
 	game.scene.init()
 	setupCloneSpriteMgr(t)
+	setupRuntimeScheduler(t)
 
 	var observed cloneAllFieldKindsObserved
 	source := newCloneAllFieldKindsSprite(&game, "SpriteA", &observed)
@@ -776,24 +810,8 @@ func TestCloneSpritePreservesAllTopLevelUserFields(t *testing.T) {
 	source.interfaceValue = payload
 	game.scene.add(spriteOf(source))
 
-	var cloned *cloneAllFieldKindsSprite
-	doClone(source, nil, func(sprite *SpriteImpl) {
-		var ok bool
-		cloned, ok = sprite.sprite.(*cloneAllFieldKindsSprite)
-		if !ok {
-			t.Fatalf("clone sprite type = %T, want *cloneAllFieldKindsSprite", sprite.sprite)
-		}
-	})
-
-	if cloned == nil {
-		t.Fatal("clone callback did not capture cloned sprite")
-	}
-
-	select {
-	case <-cloned.clonedDone:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for clone onCloned handler")
-	}
+	cloneInScript(source)
+	scheduler.Update()
 
 	if observed.boolValue != true {
 		t.Fatalf("boolValue = %v, want true", observed.boolValue)
@@ -980,7 +998,6 @@ type cloneStatePreservingSprite struct {
 	SpriteImpl
 	cloneValue  float64
 	recordValue *float64
-	clonedDone  chan struct{}
 }
 
 func (s *cloneStatePreservingSprite) Main() {
@@ -991,9 +1008,6 @@ func (s *cloneStatePreservingSprite) Main() {
 	s.OnCloned__0(func() {
 		if s.recordValue != nil {
 			*s.recordValue = s.cloneValue
-		}
-		if s.clonedDone != nil {
-			close(s.clonedDone)
 		}
 	})
 }
@@ -1034,7 +1048,6 @@ type cloneAllFieldKindsSprite struct {
 	pointerValue   *cloneFieldPayload
 	interfaceValue any
 	observed       *cloneAllFieldKindsObserved
-	clonedDone     chan struct{}
 }
 
 func (s *cloneAllFieldKindsSprite) Main() {
@@ -1063,9 +1076,6 @@ func (s *cloneAllFieldKindsSprite) Main() {
 			s.observed.pointerValue = s.pointerValue
 			s.observed.interfaceValue = s.interfaceValue
 		}
-		if s.clonedDone != nil {
-			close(s.clonedDone)
-		}
 	})
 }
 
@@ -1088,7 +1098,6 @@ func (s *cloneAllFieldKindsSprite) XGo_Init() *cloneAllFieldKindsSprite {
 func newCloneStatePreservingSprite(g *Game, name string, recordValue *float64) *cloneStatePreservingSprite {
 	sprite := &cloneStatePreservingSprite{
 		recordValue: recordValue,
-		clonedDone:  make(chan struct{}),
 	}
 	sprite.visualObject.initWithSize(1, 1)
 	sprite.g = g
@@ -1102,10 +1111,7 @@ func newCloneStatePreservingSprite(g *Game, name string, recordValue *float64) *
 }
 
 func newCloneAllFieldKindsSprite(g *Game, name string, observed *cloneAllFieldKindsObserved) *cloneAllFieldKindsSprite {
-	sprite := &cloneAllFieldKindsSprite{
-		observed:   observed,
-		clonedDone: make(chan struct{}),
-	}
+	sprite := &cloneAllFieldKindsSprite{observed: observed}
 	sprite.visualObject.initWithSize(1, 1)
 	sprite.g = g
 	sprite.name = name
@@ -1129,13 +1135,17 @@ func TestCloneLimitSharedAcrossSprites(t *testing.T) {
 		s.onInit = func(*cloneLimitSprite) { initialized++ }
 		s.onClone = func(*cloneLimitSprite) { started++ }
 	}
-	for range 150 {
-		a.Clone__0()
-		b.Clone__0()
-	}
-	before := append([]Shape(nil), game.getAllShapes()...)
-	a.Clone__1("ignored")
-	b.CloneWith(nil)
+	var before []Shape
+	scheduler.RunSync(game, func(thread coroutine.Thread) {
+		for range 150 {
+			a.Clone__0()
+			b.Clone__0()
+		}
+		before = slices.Clone(game.getAllShapes())
+		a.Clone__1("ignored")
+		b.CloneWith(nil)
+		scheduler.Sched(thread)
+	})
 	if initialized != 300 || started != 300 {
 		t.Fatalf("initialized %d and started %d clones, want 300 each", initialized, started)
 	}
@@ -1158,28 +1168,23 @@ func TestCloneLimitReleasesSlotOnDeletionAndReset(t *testing.T) {
 	source := newCloneLimitSprite(game, "Source")
 	var started int
 	source.onClone = func(*cloneLimitSprite) { started++ }
-	for range 300 {
-		source.Clone__0()
-	}
+	source.cloneN(300)
 	source.DeleteThisClone() // Originals must not release a slot.
-	source.Clone__0()
+	source.cloneN(1)
 	if started != 300 {
 		t.Fatal("DeleteThisClone on an original released a slot")
 	}
 	clone := game.getAllShapes()[0].(*SpriteImpl)
 	clone.DeleteThisClone()
 	game.scene.removeShape(clone) // Removing an already deleted shape is a no-op.
-	source.Clone__0()             // Reuse before the deferred native deletion flush.
-	source.Clone__0()
+	source.cloneN(2)              // Reuse before the deferred native deletion flush.
 	if started != 301 || game.scene.cloneCount != 300 {
 		t.Fatalf("after deletion: started %d, active %d; want 301, 300", started, game.scene.cloneCount)
 	}
 	game.scene.reset()
 	source = newCloneLimitSprite(game, "Restarted")
 	source.onClone = func(*cloneLimitSprite) { started++ }
-	for range 301 {
-		source.Clone__0()
-	}
+	source.cloneN(301)
 	if started != 601 || game.scene.cloneCount != 300 {
 		t.Fatalf("after reset: started %d, active %d; want 601, 300", started, game.scene.cloneCount)
 	}
@@ -1189,26 +1194,14 @@ func TestCloneLimitBoundsRecursiveCloneHandlers(t *testing.T) {
 	game := setupCloneLimitGame(t)
 	source := newCloneLimitSprite(game, "Recursive")
 	var started, continued int
-	done := make(chan struct{})
 	source.onClone = func(s *cloneLimitSprite) {
 		started++
 		if started <= 300 { // Keep the regression bounded even without the fix.
 			s.Clone__0()
 		}
 		continued++
-		if continued == 300 {
-			close(done)
-		}
 	}
-	source.Clone__0()
-	updateRuntimeEventSchedulerUntil(t, scheduler, func() bool {
-		select {
-		case <-done:
-			return true
-		default:
-			return false
-		}
-	})
+	source.cloneN(1)
 	if started != 300 || continued != 300 {
 		t.Fatalf("recursive chain: started %d, continued %d; want 300 each", started, continued)
 	}
@@ -1225,9 +1218,7 @@ func TestCloneLimitBoundsRecursiveCloneHandlers(t *testing.T) {
 func TestCloneLimitReservesSlotDuringInitialization(t *testing.T) {
 	game := setupCloneLimitGame(t)
 	source := newCloneLimitSprite(game, "Source")
-	for range 299 {
-		source.Clone__0()
-	}
+	source.cloneN(299)
 	var initialized int
 	source.onInit = func(*cloneLimitSprite) {
 		initialized++
@@ -1235,7 +1226,7 @@ func TestCloneLimitReservesSlotDuringInitialization(t *testing.T) {
 			source.Clone__0()
 		}
 	}
-	source.Clone__0()
+	source.cloneN(1)
 	if initialized != 1 || game.scene.cloneCount != 300 || game.scene.pendingClones != 0 {
 		t.Fatalf("initialized %d, active %d, pending %d; want 1, 300, 0", initialized, game.scene.cloneCount, game.scene.pendingClones)
 	}
@@ -1246,18 +1237,16 @@ func TestCloneLimitReleasesFailedInitialization(t *testing.T) {
 	source := newCloneLimitSprite(game, "Source")
 	sentinel := new(int)
 	source.onInit = func(*cloneLimitSprite) { panic(sentinel) }
-	func() {
-		defer func() {
-			if got := recover(); got != sentinel {
-				t.Fatalf("panic = %v, want initialization failure", got)
-			}
-		}()
+	var recovered any
+	scheduler.RunSync(&source.SpriteImpl, func(coroutine.Thread) {
+		defer func() { recovered = recover() }()
 		source.Clone__0()
-	}()
-	source.onInit = nil
-	for range 300 {
-		source.Clone__0()
+	})
+	if recovered != sentinel {
+		t.Fatalf("panic = %v, want initialization failure", recovered)
 	}
+	source.onInit = nil
+	source.cloneN(300)
 	if game.scene.cloneCount != 300 || game.scene.pendingClones != 0 {
 		t.Fatalf("failed initialization leaked a slot: active %d, pending %d", game.scene.cloneCount, game.scene.pendingClones)
 	}
@@ -1271,9 +1260,8 @@ func TestCloneLimitDeletionDuringHandlerReleasesSlot(t *testing.T) {
 		started++
 		s.DeleteThisClone()
 	}
-	for range 301 {
-		source.Clone__0()
-	}
+	source.cloneN(300)
+	source.cloneN(1)
 	if started != 301 || game.scene.cloneCount != 0 || game.scene.pendingClones != 0 {
 		t.Fatalf("started %d, active %d, pending %d; want 301, 0, 0", started, game.scene.cloneCount, game.scene.pendingClones)
 	}
@@ -1285,12 +1273,10 @@ func TestCloneLimitPreservesLayerOrderAfterRecycling(t *testing.T) {
 	clones := make([]*SpriteImpl, 0, 300)
 	want := make([]string, 0, 301)
 	for i := range 300 {
-		name := fmt.Sprintf("Clone%d", i)
-		doClone(source, nil, func(clone *SpriteImpl) {
-			clone.name = name
-			clones = append(clones, clone)
-		})
-		want = append(want, name)
+		clone := cloneInScript(source)
+		clone.name = fmt.Sprintf("Clone%d", i)
+		clones = append(clones, clone)
+		want = append(want, clone.name)
 	}
 	// Scratch puts newer clones immediately behind the source, ahead of older ones.
 	want = append(want, "Source")
@@ -1302,14 +1288,11 @@ func TestCloneLimitPreservesLayerOrderAfterRecycling(t *testing.T) {
 	source.SetLayerTo(Back)
 	want = append([]string{"Source"}, want[:len(want)-1]...)
 	assertLayerOrder(t, game, want)
-	var descendant *SpriteImpl
-	doClone(clones[0].sprite, nil, func(clone *SpriteImpl) {
-		clone.name = "Descendant"
-		descendant = clone
-	})
+	descendant := cloneInScript(clones[0].sprite)
 	if descendant == nil {
 		t.Fatal("deleted clone slot was not reusable")
 	}
+	descendant.name = "Descendant"
 	// A clone of a clone goes behind its immediate parent, using the live order.
 	want = slices.Insert(want, 1, "Descendant")
 	assertLayerOrder(t, game, want)
@@ -1319,7 +1302,7 @@ func TestCloneLimitPreservesLayerOrderAfterRecycling(t *testing.T) {
 	descendant.SetLayer__1(Backward, 2)
 	want = slices.Insert(want[:len(want)-1], len(want)-3, "Descendant")
 	assertLayerOrder(t, game, want)
-	source.Clone__0() // Full again: must not disturb layer order.
+	source.cloneN(1) // Full again: must not disturb layer order.
 	assertLayerOrder(t, game, want)
 
 	flushCloneProxyUpdates(game)
@@ -1443,7 +1426,6 @@ type cloneAwakeOrderSprite struct {
 	SpriteImpl
 	sawAwakeInMain *bool
 	onClonedFired  *bool
-	clonedDone     chan struct{}
 }
 
 func (s *cloneAwakeOrderSprite) Main() {
@@ -1456,9 +1438,6 @@ func (s *cloneAwakeOrderSprite) Main() {
 	s.OnCloned__0(func() {
 		if s.onClonedFired != nil {
 			*s.onClonedFired = true
-		}
-		if s.clonedDone != nil {
-			close(s.clonedDone)
 		}
 	})
 }
@@ -1613,13 +1592,22 @@ func (s *cloneLimitSprite) Main() {
 	})
 }
 
+// Let the queued clone handlers take their first slice before the next test step.
+func (s *cloneLimitSprite) cloneN(count int) {
+	scheduler.RunSync(&s.SpriteImpl, func(thread coroutine.Thread) {
+		for range count {
+			s.Clone__0()
+		}
+		scheduler.Sched(thread)
+	})
+}
+
 func newCloneAwakeOrderSprite(g *Game, name string) *cloneAwakeOrderSprite {
 	sawAwake := false
 	onCloned := false
 	sprite := &cloneAwakeOrderSprite{
 		sawAwakeInMain: &sawAwake,
 		onClonedFired:  &onCloned,
-		clonedDone:     make(chan struct{}),
 	}
 	sprite.g = g
 	sprite.name = name

@@ -26,11 +26,26 @@ const (
 	BatchWaitDone
 )
 
+// Batch contains the threads started together in script order.
+type Batch []Thread
+
+// FirstSlicesDone reports whether every thread has yielded or finished at least once.
+func (threads Batch) FirstSlicesDone() bool {
+	for _, thread := range threads {
+		select {
+		case <-thread.firstSlice.done:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 // StartBatch registers all tasks before publishing them in script order.
 // BatchWaitFirstSlice requires a managed caller for non-empty batches.
 // BatchWaitDone waits for completion; managed callers resume in script order.
 // RegisterInvocation may cancel work but must not wait for its task.
-func (p *Scheduler) StartBatch(tasks []Task, mode BatchMode) []Thread {
+func (p *Scheduler) StartBatch(tasks []Task, mode BatchMode) Batch {
 	if mode != BatchAsync && mode != BatchWaitFirstSlice && mode != BatchWaitDone {
 		panic("coroutine: invalid batch mode")
 	}

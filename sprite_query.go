@@ -230,7 +230,7 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 	if !usePixels && (!p.hasTouchShape() || !dst.hasTouchShape()) {
 		return false
 	}
-	if !p.isCloneProxyPublicationBlocked() && !dst.isCloneProxyPublicationBlocked() {
+	if p.proxyPublication.published() && dst.proxyPublication.published() {
 		return engine.Managers().SpriteMgr.CheckCollisionWithSprite(
 			p.runtimeState.proxy.GetId(),
 			dst.runtimeState.proxy.GetId(),
@@ -239,7 +239,7 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 		)
 	}
 	for _, sprite := range []*SpriteImpl{p, dst} {
-		if sprite.isCloneProxyPublicationBlocked() && !sprite.spriteState.isVisible {
+		if !sprite.spriteState.isVisible && !sprite.proxyPublication.published() {
 			return false
 		}
 	}
@@ -400,8 +400,7 @@ func withPendingCloneSensingVisibility(sprites []*SpriteImpl, call func()) {
 	for _, sprite := range sprites {
 		publication := sprite.proxyPublication
 		proxy := sprite.runtimeState.proxy
-		if publication == nil || proxy == nil ||
-			publication.state.Load() == cloneProxyPublished {
+		if proxy == nil || publication.published() {
 			continue
 		}
 		leaseCount := publication.sensingVisibilityLeases.Add(1)

@@ -137,6 +137,9 @@ func (p *SpriteImpl) destroy() {
 		p.g.inputMgr.clickGate.Remove(proxy.GetId())
 	}
 	p.markDestroyed()
+	if p.proxyPublication != nil {
+		p.proxyPublication.pendingBatch.Store(nil)
+	}
 }
 
 func (p *SpriteImpl) isDragging() bool {
