@@ -155,7 +155,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         call = self.jobs["run-spxbench-suite"]
         self.assertEqual(call["uses"], "./.github/workflows/run_spxbench_suite.yml")
         self.assertEqual(call["with"], {"version": "${{ needs.build-release.outputs.version }}",
-                                       "suite_name": "spx-release-regression"})
+                                       "suite_name": "release-regression"})
         self.assertEqual(call["secrets"], {"SPXBENCH_API_TOKEN": "${{ secrets.SPXBENCH_API_TOKEN }}"})
         self.assertEqual(set(self.suite_workflow["on"]), {"workflow_call"})
         interface = self.suite_workflow["on"]["workflow_call"]

@@ -57,7 +57,7 @@ jobs:
     uses: ./.github/workflows/run_spxbench_suite.yml
     with:
       version: ${{ needs.build-release.outputs.version }}
-      suite_name: spx-release-regression
+      suite_name: release-regression
     secrets:
       SPXBENCH_API_TOKEN: ${{ secrets.SPXBENCH_API_TOKEN }}
 

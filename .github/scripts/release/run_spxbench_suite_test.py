@@ -22,13 +22,13 @@ VERSION = "0.0.1-rc.1.1"
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 CANDIDATE_ENV = {
     "SPXBENCH_URL": "http://127.0.0.1", "SPXBENCH_API_TOKEN": "t",
-    "SPXBENCH_SUITE_NAME": "spx-release-regression",
+    "SPXBENCH_SUITE_NAME": "release-regression",
     "WEB_ARCHIVE_PATH": "dist/spx_web.zip", "CANDIDATE_VERSION": VERSION,
     "SPXBENCH_ARTIFACT_ID": "123", "SPXBENCH_ARTIFACT_RUN_ID": "42",
     "GITHUB_REPOSITORY": "goplus/spx", "GITHUB_SHA": COMMIT,
 }
 ARTIFACT_URL = "https://api.github.com/repos/goplus/spx/actions/artifacts/123/zip"
-SUITES = [{"id": 9, "name": "spx-pr-smoke"}, {"id": 7, "name": "spx-release-regression"}]
+SUITES = [{"id": 9, "name": "pr-smoke"}, {"id": 7, "name": "release-regression"}]
 OPERATION_ID = f"spx:{VERSION}"
 INSTALL_ACCEPTED = (202, {"operationId": OPERATION_ID, "status": "running"})
 INSTALL_SUCCEEDED = (200, {"operationId": OPERATION_ID, "status": "success"})
@@ -74,13 +74,13 @@ def job_response(state, *, status=None, job_id=11):
 
 class FindSuiteIdTest(unittest.TestCase):
     def test_matches_by_exact_name(self):
-        self.assertEqual(find_suite_id(SUITES, "spx-pr-smoke"), 9)
-        self.assertEqual(find_suite_id(SUITES, "spx-release-regression"), 7)
+        self.assertEqual(find_suite_id(SUITES, "pr-smoke"), 9)
+        self.assertEqual(find_suite_id(SUITES, "release-regression"), 7)
 
     def test_missing_name_returns_none(self):
         self.assertIsNone(find_suite_id(SUITES, "spx"))
-        self.assertIsNone(find_suite_id(None, "spx-pr-smoke"))
-        self.assertIsNone(find_suite_id([], "spx-release-regression"))
+        self.assertIsNone(find_suite_id(None, "pr-smoke"))
+        self.assertIsNone(find_suite_id([], "release-regression"))
 
 
 class RequireEnvTest(unittest.TestCase):
@@ -577,7 +577,7 @@ class CandidateLifecycleTest(unittest.TestCase):
 
     def test_pr_candidate_uses_tested_merge_instead_of_workflow_commit(self):
         with mock.patch.dict(os.environ, {"CANDIDATE_SHA": COMMIT, "GITHUB_SHA": "f" * 40,
-                                          "SPXBENCH_SUITE_NAME": "spx-pr-smoke"}):
+                                          "SPXBENCH_SUITE_NAME": "pr-smoke"}):
             self.run_suite()
         self.assertEqual(self.request.call_args_list[1], INSTALL_REQUEST)
         self.assertEqual(self.request.call_args_list[4], mock.call(run_path(9), method="PUT"))
