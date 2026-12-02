@@ -26,6 +26,12 @@ import (
 	"github.com/goplus/spx/v4/internal/core/scratch"
 )
 
+// Iround rounds a number to the nearest integer, with ties toward positive
+// infinity as in Scratch's round operator.
+func Iround(v float64) int {
+	return int(scratch.Round(v))
+}
+
 // LimitPrecision rounds a coordinate when it is strictly within 1e-9 of an
 // integer. Apply it to a sprite's own x/y reporters, leaving property queries
 // and stored coordinates unchanged. NaN and infinities pass through.
