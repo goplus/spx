@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 )
@@ -30,6 +31,7 @@ type initFile struct {
 	name, path   string
 	contents     io.Reader
 	file, backup *os.File
+	keepBackup   bool
 }
 
 func (f *initFile) prepare(target string) error {
@@ -82,11 +84,7 @@ func (f *initFile) prepare(target string) error {
 	if _, err := io.Copy(f.backup, f.file); err != nil {
 		return err
 	}
-	if err := f.backup.Sync(); err != nil {
-		return err
-	}
-	_, err = f.backup.Seek(0, io.SeekStart)
-	return err
+	return f.backup.Sync()
 }
 
 func (f *initFile) cleanup() {
@@ -95,7 +93,9 @@ func (f *initFile) cleanup() {
 	}
 	if f.backup != nil {
 		f.backup.Close()
-		os.Remove(f.backup.Name())
+		if !f.keepBackup {
+			os.Remove(f.backup.Name())
+		}
 	}
 }
 
@@ -144,11 +144,11 @@ func (f *initFile) restore() error {
 		return nil // Exclusive creation failed before this path was touched.
 	}
 	if f.backup != nil {
-		if err := writeInitContents(f.file, f.backup); err != nil {
-			backup := f.backup
-			f.backup = nil // Leave the original contents available for manual recovery.
-			backup.Close()
-			return fmt.Errorf("restore %s from %s: %w", f.path, backup.Name(), err)
+		snapshot := io.NewSectionReader(f.backup, 0, math.MaxInt64)
+		err := writeInitContents(f.file, snapshot)
+		f.keepBackup = err != nil
+		if err != nil {
+			return fmt.Errorf("restore %s from %s: %w", f.path, f.backup.Name(), err)
 		}
 		return nil
 	}
@@ -156,11 +156,9 @@ func (f *initFile) restore() error {
 	if err != nil {
 		return err
 	}
-	if err := f.file.Close(); err != nil {
-		return err
-	}
+	closeErr := f.file.Close()
 	f.file = nil
-	return removeInitPath(f.path, created)
+	return errors.Join(closeErr, removeInitPath(f.path, created))
 }
 
 // Remove only the entry init created. A failed init must leave a concurrent

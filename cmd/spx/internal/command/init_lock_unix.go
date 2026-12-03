@@ -40,12 +40,19 @@ func initLockDir(temp string) (string, error) {
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return "", err
 	}
-	info, err := os.Lstat(dir)
-	if err != nil {
+	if err := validateInitLockDir(dir, uid); err != nil {
 		return "", err
 	}
-	if !info.IsDir() || info.Mode().Perm() != 0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(uid) {
-		return "", fmt.Errorf("project lock directory %q must be private and owned by the current user", dir)
-	}
 	return dir, nil
+}
+
+func validateInitLockDir(dir string, uid int) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() || info.Mode().Perm() != 0o700 || info.Sys().(*syscall.Stat_t).Uid != uint32(uid) {
+		return fmt.Errorf("project lock directory %q must be private and owned by the current user", dir)
+	}
+	return nil
 }

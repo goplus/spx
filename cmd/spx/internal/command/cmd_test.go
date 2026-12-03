@@ -768,6 +768,37 @@ func TestInitPreservesScaffoldLinks(t *testing.T) {
 	}
 }
 
+func TestInitRollbackKeepsReplacementDirectory(t *testing.T) {
+	root := t.TempDir()
+	assets := filepath.Join(root, "assets")
+	if err := os.Mkdir(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	created, err := initDirectoryInfo(assets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := filepath.Join(root, "original")
+	if err := os.Rename(assets, moved); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := initDirectoryInfo(assets); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat missing assets directory: %v", err)
+	}
+	if err := os.Mkdir(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeInitPath(assets, created); err == nil {
+		t.Error("rollback accepted the replacement directory")
+	}
+	if info, err := os.Stat(assets); err != nil || !info.IsDir() {
+		t.Errorf("replacement directory was removed: %v", err)
+	}
+	if original, err := os.Stat(moved); err != nil || !os.SameFile(created, original) {
+		t.Errorf("captured identity no longer matches the original directory: %v", err)
+	}
+}
+
 func TestInitReportsScaffoldWriteFailures(t *testing.T) {
 	for _, tt := range []struct {
 		name, blocked, want string

@@ -56,7 +56,7 @@ case "${1:-}" in
     covered_test coverage-fileutil-windows.out -v \
       -run '^Test(ReplaceRegularFile|ReplaceFile|WindowsPath|WriteFileAtomic)' ./internal/base/fileutil
     covered_test coverage-command-windows.out -v \
-      -run '^Test(ResolveLauncherOutput(LongPath|RejectsSymlinkParentAndTarget|RejectsJunction)|Init(WithUnavailableRuntimeCache|Lock.*|SourceLinkMatchesNativeOpen|PreservesScaffoldLinks))$' \
+      -run '^Test(ResolveLauncherOutput(LongPath|RejectsSymlinkParentAndTarget|RejectsJunction)|Init(WithUnavailableRuntimeCache|Lock.*|SourceLinkMatchesNativeOpen|PreservesScaffoldLinks|RollbackKeeps(BackupUntilRestored|ReplacementDirectory)))$' \
       ./cmd/spx/internal/command
     covered_test coverage-interpsession-windows.out -v \
       -run '^Test(PrepareSession|ReplaceRootFile.*)$' ./internal/interpsession

@@ -24,31 +24,63 @@ import (
 	"testing"
 )
 
-func TestInitRollbackKeepsOriginalForManualRecovery(t *testing.T) {
-	target := t.TempDir()
-	path := filepath.Join(target, "main.spx")
-	writeCommandTestFile(t, path, "original source")
-	f := initFile{name: "main.spx", contents: strings.NewReader("replacement")}
-	if err := f.prepare(target); err != nil {
-		f.cleanup()
-		t.Fatal(err)
-	}
-	backup := f.backup.Name()
-	t.Cleanup(func() { os.Remove(backup) })
-	if err := f.publish(); err != nil {
-		f.cleanup()
-		t.Fatal(err)
-	}
-	if err := f.file.Close(); err != nil {
-		t.Fatal(err)
-	}
-	err := f.restore()
-	f.cleanup()
-	if !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), backup) {
-		t.Fatalf("restore = %v, want descriptor error and recovery path %q", err, backup)
-	}
-	if got := readTestFile(t, backup); got != "original source" {
-		t.Errorf("recovery backup = %q", got)
+func TestInitRollbackKeepsBackupUntilRestored(t *testing.T) {
+	for _, outcome := range []string{"manual recovery", "successful retry"} {
+		t.Run(outcome, func(t *testing.T) {
+			target := t.TempDir()
+			path := filepath.Join(target, "main.spx")
+			const original = "original script contents"
+			writeCommandTestFile(t, path, original)
+			f := initFile{name: "main.spx", contents: strings.NewReader("replacement")}
+			defer f.cleanup()
+			if err := f.prepare(target); err != nil {
+				t.Fatal(err)
+			}
+			backup := f.backup.Name()
+			t.Cleanup(func() {
+				defer os.Remove(backup)
+				if outcome == "manual recovery" {
+					if got := readTestFile(t, backup); got != original {
+						t.Errorf("manual recovery backup = %q", got)
+					}
+				} else if _, err := os.Lstat(backup); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("backup after successful recovery: %v, want removed", err)
+				}
+			})
+			if err := f.publish(); err != nil {
+				t.Fatal(err)
+			}
+			// A read-only descriptor fails every write but can still identify its file.
+			writable := f.file
+			readOnly, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer readOnly.Close()
+			f.file = readOnly
+			defer func() { f.file = writable }()
+			for attempt := 1; attempt <= 2; attempt++ {
+				err := f.restore()
+				var writeErr *os.PathError
+				if !errors.As(err, &writeErr) || !strings.Contains(err.Error(), backup) {
+					t.Fatalf("failed restore %d = %v, want recovery path %q", attempt, err, backup)
+				}
+				if got := readTestFile(t, path); got != "replacement" {
+					t.Fatalf("failed restore %d changed the target to %q", attempt, got)
+				}
+			}
+			if outcome == "successful retry" {
+				f.file = writable
+				for attempt := 1; attempt <= 2; attempt++ {
+					if err := f.restore(); err != nil {
+						t.Fatal(err)
+					}
+					if got := readTestFile(t, path); got != original {
+						t.Fatalf("successful restore %d = %q, want %q", attempt, got, original)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -118,7 +150,7 @@ func TestInitRollbackReportsInaccessibleChildPath(t *testing.T) {
 	}
 }
 
-func TestWriteInitContentsReportsTruncateFailure(t *testing.T) {
+func TestWriteInitContentsReportsDestinationErrors(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "main.spx")
 	writeCommandTestFile(t, path, "original")
 	dst, err := os.Open(path)
@@ -132,8 +164,14 @@ func TestWriteInitContentsReportsTruncateFailure(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Op != "truncate" {
 		t.Fatalf("write empty contents = %v, want truncate error", err)
 	}
+	if err := dst.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeInitContents(dst, strings.NewReader("new contents")); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("write to closed destination = %v, want closed descriptor error", err)
+	}
 	if got := readTestFile(t, path); got != "original" {
-		t.Errorf("destination after truncate failure = %q", got)
+		t.Errorf("destination after failed writes = %q", got)
 	}
 }
 

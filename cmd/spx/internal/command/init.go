@@ -62,7 +62,7 @@ func (cmd *CmdTool) Init() (err error) {
 	assets := filepath.Join(target, "assets")
 	mkdirErr := os.Mkdir(assets, 0o755)
 	if mkdirErr == nil {
-		created, statErr := os.Lstat(assets)
+		created, statErr := initDirectoryInfo(assets)
 		if statErr != nil {
 			return statErr
 		}
@@ -93,6 +93,17 @@ func (cmd *CmdTool) Init() (err error) {
 	logInfof("Initialized SPX project successfully")
 	logInfof("Run 'spx run' to start your project")
 	return nil
+}
+
+// Stat the open directory to capture its file ID immediately. On Windows
+// Lstat defers that lookup until os.SameFile.
+func initDirectoryInfo(path string) (os.FileInfo, error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Stat()
 }
 
 // Share one gate across project aliases and scaffold links for each user.
