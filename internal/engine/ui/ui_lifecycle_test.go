@@ -123,7 +123,7 @@ func TestUiSayDelegatesVariantSelectionToGodot(t *testing.T) {
 				position: mathf.NewVec2(5, 7), renderScale: mathf.NewVec2(2, 3),
 				isLeft: test.left,
 			}
-			panel.Update(placement, "first\nsecond", test.style)
+			panel.Update(placement, "first\nsecond", test.style, 42)
 			wantCalls := []string{"scale", "position", fmt.Sprintf("bubble:%d", test.bubbleType)}
 			if !slices.Equal(mgr.calls, wantCalls) {
 				t.Fatalf("render calls = %v, want %v", mgr.calls, wantCalls)
@@ -274,9 +274,9 @@ func (m *uiLifecycleMgr) SetTextMaxWidth(id gdx.Object, text string, maxWidth fl
 	return m.uiRenderSpy.SetTextMaxWidth(id, text, maxWidth)
 }
 
-func (m *uiLifecycleMgr) SetSayBubbleText(id gdx.Object, bubbleType int64, text string) {
+func (m *uiLifecycleMgr) SetSayBubbleText(id gdx.Object, bubbleType int64, text string, speechSequence int64) {
 	m.calls = append(m.calls, fmt.Sprintf("bubble:%d", bubbleType))
-	m.uiRenderSpy.SetSayBubbleText(id, bubbleType, text)
+	m.uiRenderSpy.SetSayBubbleText(id, bubbleType, text, speechSequence)
 }
 
 func (uiLifecyclePlatform) IsMainThread() bool { return true }

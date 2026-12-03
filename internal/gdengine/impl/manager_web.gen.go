@@ -1607,11 +1607,12 @@ func (u *uiMgr) SetTextMaxWidth(obj Object, text string, max_width float64) floa
 	_result := API.SpxUiSetTextMaxWidth.Invoke(arg0Low, arg0High, arg1, float32(max_width))
 	return JSToGdFloat(_result)
 }
-func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string) {
+func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string, speech_sequence int64) {
 	arg0Low, arg0High := JSSplitGdObj(obj)
 	arg1Low, arg1High := JSSplitGdInt(bubble_type)
 	arg2 := JSFromGdString(text)
-	API.SpxUiSetSayBubbleText.Invoke(arg0Low, arg0High, arg1Low, arg1High, arg2)
+	arg3Low, arg3High := JSSplitGdInt(speech_sequence)
+	API.SpxUiSetSayBubbleText.Invoke(arg0Low, arg0High, arg1Low, arg1High, arg2, arg3Low, arg3High)
 }
 func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color) {
 	arg0Low, arg0High := JSSplitGdObj(obj)

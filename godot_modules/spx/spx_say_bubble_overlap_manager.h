@@ -30,12 +30,14 @@
 #ifndef SPX_SAY_BUBBLE_OVERLAP_MANAGER_H
 #define SPX_SAY_BUBBLE_OVERLAP_MANAGER_H
 
+#include <cstdint>
+
 class Control;
 class SpxSayBubble;
 
 class SpxSayBubbleOverlapManager {
 public:
-	void request_promotion(SpxSayBubble *p_bubble);
+	void request_promotion(SpxSayBubble *p_bubble, int64_t p_speech_sequence);
 	bool apply_requested_promotion(SpxSayBubble *p_bubble);
 	bool is_promotion_pending() const;
 
@@ -44,6 +46,7 @@ private:
 	Control *find_visible_variant(SpxSayBubble *p_bubble) const;
 	bool promotion_requested = false;
 	bool wait_for_stable_layout = false;
+	int64_t requested_speech_sequence = 0;
 };
 
 #endif // SPX_SAY_BUBBLE_OVERLAP_MANAGER_H

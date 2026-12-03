@@ -44,6 +44,7 @@ namespace TestSpxSayBubble {
 
 struct SayBubbleFixture {
 	SubViewport *viewport = nullptr;
+	int64_t speech_sequence = 0;
 
 	SayBubbleFixture() {
 		viewport = memnew(SubViewport);
@@ -91,8 +92,13 @@ struct SayBubbleFixture {
 
 		viewport->add_child(bubble);
 		bubble->set_label_text(SpxSayBubbleType::LeftSay,
-				"Ahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh!!!!");
+					"Ahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh!!!!",
+					next_speech_sequence());
 		return bubble;
+	}
+
+	int64_t next_speech_sequence() {
+		return ++speech_sequence;
 	}
 
 	static Label *label(SpxSayBubble *p_bubble, SpxSayBubbleType p_type) {
@@ -135,7 +141,8 @@ TEST_CASE("[SceneTree][SPX] Say bubble selects variants and preserves text") {
 	const String text = "  Ahhhhhhhh!!!!  \nsecond line";
 
 	for (int type = 0; type < 4; ++type) {
-		bubble->set_label_text(static_cast<SpxSayBubbleType>(type), text);
+		bubble->set_label_text(static_cast<SpxSayBubbleType>(type), text,
+				fixture.next_speech_sequence());
 		for (int candidate = 0; candidate < 4; ++candidate) {
 			Label *label = SayBubbleFixture::label(
 					bubble, static_cast<SpxSayBubbleType>(candidate));
@@ -161,13 +168,26 @@ TEST_CASE("[SceneTree][SPX] Say bubble narrows overflowing text in Godot") {
 	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
 }
 
+TEST_CASE("[SceneTree][SPX] Say bubble keeps one line when top space is insufficient") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble =
+			fixture.add_bubble(Vector2(240, 10), 160, true);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+
+	fixture.flush_layout();
+
+	CHECK(label->get_max_lines_visible() == 1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_TRIM_ELLIPSIS);
+}
+
 TEST_CASE("[SceneTree][SPX] Say bubble expands once and restores its ideal width") {
 	SayBubbleFixture fixture;
 	SpxSayBubble *bubble = fixture.add_bubble(Vector2(40, 50), 60, true);
 	bubble->set_ideal_text_width(60);
 	bubble->set_max_auto_expand_width(260);
 	bubble->set_label_text(SpxSayBubbleType::LeftSay,
-			"one two three four five six seven eight nine ten eleven twelve");
+			"one two three four five six seven eight nine ten eleven twelve",
+			fixture.next_speech_sequence());
 	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
 
 	fixture.flush_layout();
@@ -203,7 +223,8 @@ TEST_CASE("[SceneTree][SPX] Say bubble moves only above overlapping bubbles in f
 			fixture.add_bubble(Vector2(400, 20), 160, false);
 	const Vector2 first_position = first->get_position();
 
-	first->set_label_text(SpxSayBubbleType::LeftSay, "new text");
+	first->set_label_text(SpxSayBubbleType::LeftSay, "new text",
+			fixture.next_speech_sequence());
 
 	fixture.flush_layout();
 
@@ -212,12 +233,66 @@ TEST_CASE("[SceneTree][SPX] Say bubble moves only above overlapping bubbles in f
 	CHECK(first->get_index() == 1);
 	CHECK(unrelated->get_index() == 2);
 
-	blocking->set_label_text(SpxSayBubbleType::LeftSay, "blocking speaks later");
+	blocking->set_label_text(SpxSayBubbleType::LeftSay, "blocking speaks later",
+			fixture.next_speech_sequence());
 	fixture.flush_layout();
 
 	CHECK(first->get_index() == 0);
 	CHECK(blocking->get_index() == 1);
 	CHECK(unrelated->get_index() == 2);
+}
+
+TEST_CASE("[SceneTree][SPX] Repeating identical speech promotes the bubble") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *first =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+	SpxSayBubble *blocking =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+	const String unchanged_text =
+			"Ahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh!!!!";
+
+	first->set_label_text(SpxSayBubbleType::LeftSay, unchanged_text,
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	CHECK(blocking->get_index() == 0);
+	CHECK(first->get_index() == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Refreshing placement does not promote old speech") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *first =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+	SpxSayBubble *blocking =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+	const String unchanged_text =
+			"Ahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh!!!!";
+	const int64_t original_sequence = first->get_speech_sequence();
+
+	first->set_position(Vector2(121, 180));
+	first->set_label_text(SpxSayBubbleType::LeftSay, unchanged_text,
+			original_sequence);
+	fixture.flush_layout();
+
+	CHECK(first->get_index() == 0);
+	CHECK(blocking->get_index() == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Deferred promotion preserves later speech order") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *first =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+	SpxSayBubble *blocking =
+			fixture.add_bubble(Vector2(120, 180), 160, false);
+
+	first->set_label_text(SpxSayBubbleType::LeftSay, "first speaks",
+			fixture.next_speech_sequence());
+	blocking->set_label_text(SpxSayBubbleType::LeftSay, "blocking speaks later",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	CHECK(first->get_index() == 0);
+	CHECK(blocking->get_index() == 1);
 }
 
 } // namespace TestSpxSayBubble
