@@ -799,6 +799,9 @@ func TestCommandsReportDeletedWorkingDirectory(t *testing.T) {
 		t.Fatalf("Getwd in removed working directory = %v", err)
 	}
 	cmd := CmdTool{Args: ExtraArgs{Path: "."}}
+	if err := cmd.Init(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init from deleted working directory: got %v, want not found", err)
+	}
 	if err := cmd.setupPaths("project"); err == nil || !strings.Contains(err.Error(), "failed to resolve target directory") {
 		t.Fatalf("deleted working directory error = %v", err)
 	}

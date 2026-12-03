@@ -663,6 +663,41 @@ func TestRunCmdInitPreservesFilesOnFailure(t *testing.T) {
 	}
 }
 
+func TestRunCmdInitRestoresAssetWhenSourceCannotBeCreated(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX directory permissions")
+	}
+	target := t.TempDir()
+	index := filepath.Join(target, "assets", "index.json")
+	writeCommandTestFile(t, index, "original settings")
+	if err := os.Chmod(target, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(target, 0o755) })
+	probe, err := os.CreateTemp(target, "probe-*")
+	if err == nil {
+		probe.Close()
+		t.Skip("current account can create files in a read-only directory")
+	}
+	if !errors.Is(err, os.ErrPermission) {
+		t.Fatal(err)
+	}
+
+	setTestCommandLine(t, "spx", "init", target)
+	err = (&CmdTool{}).RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
+	if !errors.Is(err, os.ErrPermission) || !strings.Contains(err.Error(), "main.spx") {
+		t.Fatalf("init = %v, want failure creating main.spx", err)
+	}
+	if got := readTestFile(t, index); got != "original settings" {
+		t.Errorf("failed init left index.json as %q", got)
+	}
+	for _, name := range []string{"main.spx", "go.mod"} {
+		if _, err := os.Lstat(filepath.Join(target, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s after rollback: got %v, want not found", name, err)
+		}
+	}
+}
+
 func TestInitRestoresPublishedFilesAfterCommitFailure(t *testing.T) {
 	for _, failure := range []string{"new path occupied", "partial write"} {
 		t.Run(failure, func(t *testing.T) {
