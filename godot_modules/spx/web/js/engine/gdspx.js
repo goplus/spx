@@ -3005,10 +3005,6 @@ gdspx_ui_set_say_bubble_text(obj_low,obj_high,bubble_type_low,bubble_type_high,t
 		if (_arg2) FreeGdString(_arg2);
 	}
 }
-gdspx_ui_set_say_bubble_fit_text_to_viewport(obj_low,obj_high,enabled) {
-	var _call = Module['_gdspx_ui_set_say_bubble_fit_text_to_viewport'];
-	_call(GdInt64FromParts(obj_low, obj_high), enabled ? 1 : 0);
-}
 gdspx_ui_set_list_items(obj_low,obj_high,label,items,color) {
 	var _call = Module['_gdspx_ui_set_list_items'];
 	var _arg1;
@@ -3650,7 +3646,6 @@ GdspxFuncs.prototype['gdspx_ui_get_type'] = GdspxFuncs.prototype.gdspx_ui_get_ty
 GdspxFuncs.prototype['gdspx_ui_set_text'] = GdspxFuncs.prototype.gdspx_ui_set_text;
 GdspxFuncs.prototype['gdspx_ui_set_text_max_width'] = GdspxFuncs.prototype.gdspx_ui_set_text_max_width;
 GdspxFuncs.prototype['gdspx_ui_set_say_bubble_text'] = GdspxFuncs.prototype.gdspx_ui_set_say_bubble_text;
-GdspxFuncs.prototype['gdspx_ui_set_say_bubble_fit_text_to_viewport'] = GdspxFuncs.prototype.gdspx_ui_set_say_bubble_fit_text_to_viewport;
 GdspxFuncs.prototype['gdspx_ui_set_list_items'] = GdspxFuncs.prototype.gdspx_ui_set_list_items;
 GdspxFuncs.prototype['gdspx_ui_set_range'] = GdspxFuncs.prototype.gdspx_ui_set_range;
 GdspxFuncs.prototype['gdspx_ui_get_range_value'] = GdspxFuncs.prototype.gdspx_ui_get_range_value;

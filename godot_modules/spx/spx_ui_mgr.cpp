@@ -361,13 +361,6 @@ void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text) 
 	bubble->set_label_text(static_cast<SpxSayBubbleType>(bubble_type), SpxStr(text));
 }
 
-void SpxUiMgr::set_say_bubble_fit_text_to_viewport(GdObj obj, GdBool enabled) {
-	SPX_REQUIRE_UI_VOID()
-	SpxSayBubble *bubble = Object::cast_to<SpxSayBubble>(node->get_control_item());
-	ERR_FAIL_NULL_MSG(bubble, "The UI node is not an SpxSayBubble.");
-	bubble->set_fit_text_to_viewport(enabled);
-}
-
 void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {
 	SPX_REQUIRE_UI_VOID();
 	auto monitor = Object::cast_to<SpxListMonitor>(node->get_control());

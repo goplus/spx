@@ -75,6 +75,30 @@ public:
 	bool is_fit_text_to_viewport() const;
 
 	/*
+	 * @brief 设置高度不足时是否允许增大文本宽度以优先完整显示内容
+	 * @param p_enabled true 表示允许自动扩宽，false 表示保持理想宽度并在必要时省略
+	 */
+	void set_auto_expand_to_fit(bool p_enabled);
+
+	/*
+	 * @brief 获取高度不足时是否允许自动扩宽文本区域
+	 * @return true 表示允许自动扩宽，false 表示禁用
+	 */
+	bool is_auto_expand_to_fit() const;
+
+	/*
+	 * @brief 设置自动扩宽允许使用的最大文本宽度
+	 * @param p_width 最大宽度；0 表示不额外限制，只受 Viewport 可用空间约束
+	 */
+	void set_max_auto_expand_width(real_t p_width);
+
+	/*
+	 * @brief 获取自动扩宽允许使用的最大文本宽度
+	 * @return 最大宽度；0 表示只受 Viewport 可用空间约束
+	 */
+	real_t get_max_auto_expand_width() const;
+
+	/*
 	 * @brief 设置 Label 文本区域优先采用的理想宽度
 	 * @param p_width 理想文本宽度，单位为 Label 本地坐标；默认 CanvasLayer 下等同于 Viewport 逻辑像素
 	 */

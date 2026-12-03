@@ -37,20 +37,19 @@ func NewUiSay() *UiSay {
 	return engine.NewUiNode[UiSay]()
 }
 
-// SetTextLayout passes only the anchor, direction, style, and original text.
-// SpxSayBubble owns variant selection, font measurement, wrapping, and sizing.
-func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
-	engine.Managers().UiMgr.SetScale(s.GetId(), layout.renderScale)
-	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(layout.position))
-	engine.Managers().UiMgr.SetSayBubbleFitTextToViewport(s.GetId(), layout.fitTextToViewport)
+// Update passes the anchor, direction, scale, style, and original text to
+// Godot. SpxSayBubble owns text measurement, wrapping, and sizing.
+func (s *UiSay) Update(placement SayBubblePlacement, message string, style int) {
+	engine.Managers().UiMgr.SetScale(s.GetId(), placement.renderScale)
+	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(placement.position))
 	engine.Managers().UiMgr.SetSayBubbleText(
 		s.GetId(),
-		sayBubbleType(layout.content.style, layout.isLeft),
-		layout.content.message,
+		sayBubbleType(style, placement.isLeft),
+		message,
 	)
 }
 
-// sayBubbleType maps the Go layout decision to SpxSayBubbleType.
+// sayBubbleType maps the Go placement decision to SpxSayBubbleType.
 func sayBubbleType(style int, tailOnLeft bool) int64 {
 	var bubbleType int64
 	if !tailOnLeft {

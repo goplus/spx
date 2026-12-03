@@ -36,7 +36,7 @@ const maxClones = 300
 
 type sceneObjects struct {
 	proxies       proxyQueue
-	bubbles       bubbleLayout
+	bubbles       bubbleVisuals
 	layersDirty   bool
 	cloneCount    int
 	pendingClones int

@@ -1730,10 +1730,6 @@ void gdspx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString *text) 
 	 uiMgr->set_say_bubble_text(obj, bubble_type, gdspx_string_arg_2);
 }
 EMSCRIPTEN_KEEPALIVE
-void gdspx_ui_set_say_bubble_fit_text_to_viewport(GdObj obj, GdBool enabled) {
-	 uiMgr->set_say_bubble_fit_text_to_viewport(obj, enabled);
-}
-EMSCRIPTEN_KEEPALIVE
 void gdspx_ui_set_list_items(GdObj obj, GdString *label, GdArray *items, GdColor *color) {
 	GdString gdspx_string_arg_1 = nullptr;
 	if (!gdspx_get_string_value(label, &gdspx_string_arg_1)) {

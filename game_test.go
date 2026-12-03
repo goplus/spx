@@ -2225,13 +2225,13 @@ const (
 	sayScenePath = "res://engine/ui/UiSay.tscn"
 )
 
-type bubbleLayoutCameraMgr struct{ pkgengine.ICameraMgr }
+type bubblePlacementCameraMgr struct{ pkgengine.ICameraMgr }
 
-func (bubbleLayoutCameraMgr) GetCameraPosition() mathf.Vec2 { return mathf.Vec2{} }
+func (bubblePlacementCameraMgr) GetCameraPosition() mathf.Vec2 { return mathf.Vec2{} }
 
-func (bubbleLayoutCameraMgr) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(1, 1) }
+func (bubblePlacementCameraMgr) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(1, 1) }
 
-func (bubbleLayoutCameraMgr) GetViewportRect() mathf.Rect2 {
+func (bubblePlacementCameraMgr) GetViewportRect() mathf.Rect2 {
 	return mathf.NewRect2(0, 0, 480, 360)
 }
 
@@ -2311,6 +2311,10 @@ type bubbleRenderTestUiMgr struct {
 
 func (*bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {}
 
+func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string) {
+	m.SetText(id, text)
+}
+
 func (m *bubbleRenderTestUiMgr) SetPosition(id pkgengine.Object, position mathf.Vec2) {
 	m.positions[id] = position
 }
@@ -2388,11 +2392,10 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 		t.Fatal("text bubble renewal did not invalidate its pending removal")
 	}
 	component.expireText(renewedText)
-	content := component.textObj.content
 	sameText := component.upsertText("renewed", ui.StyleThink)
 	component.expireText(renewedText)
 	component.textObj.flushPendingRemoval(clock.Frame() + 1)
-	if component.textObj == nil || sameText.bubble != renewedText.bubble || sameText.generation != renewedText.generation+1 || component.textObj.timedRemovalPending || component.textObj.content != content {
+	if component.textObj == nil || sameText.bubble != renewedText.bubble || sameText.generation != renewedText.generation+1 || component.textObj.timedRemovalPending || component.textObj.msg != "renewed" || component.textObj.style != ui.StyleThink {
 		t.Fatal("identical text did not renew the current bubble and cancel older removal")
 	}
 	component.textObj.generation = ^uint64(0)
@@ -2951,36 +2954,42 @@ func TestBubbleVisualsAreDeferredUntilFrameEnd(t *testing.T) {
 	}
 }
 
-func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
+func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	mgr := &bubbleRenderTestUiMgr{
 		askTestUiMgr: installAskTestUiMgr(t),
 		positions:    make(map[pkgengine.Object]mathf.Vec2), sizes: make(map[pkgengine.Object]mathf.Vec2),
 	}
 	pkgengine.UiMgr = mgr
 	originalCamera, originalScale := pkgengine.CameraMgr, engine.WindowScale()
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	engine.SetWindowScale(1)
 	t.Cleanup(func() { pkgengine.CameraMgr = originalCamera; engine.SetWindowScale(originalScale) })
 	sprite := newRenderOffsetTestSprite()
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
 	sprite.spriteState.isVisible = true
-	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true}, panel: ui.NewUiSay(), content: ui.NewSayBubbleContent("first", ui.StyleSay)}
+	bubble := &textBubble{
+		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		panel:      ui.NewUiSay(),
+		msg:        "first",
+		style:      ui.StyleSay,
+	}
 	manager := sceneObjects{}
 	sprite.spriteState.isVisible = false
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
-	if bubble.hasLayout || !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
-		t.Fatal("hidden bubble initialized or rendered its layout")
+	if bubble.hasPlacement || !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
+		t.Fatal("hidden bubble initialized or rendered its placement")
 	}
 	sprite.spriteState.isVisible = true
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatalf("text bubble was not rendered: dirty=%v text=%v", bubble.isDirty, mgr.text)
 	}
-	layout := ui.NewSayBubbleLayoutContext(mathf.NewVec2(480, 360)).NewLayout(mathf.Vec2{}, mathf.NewVec2(20, 20), ui.NewSayBubbleContent("planned", ui.StyleThink))
-	bubble.setLayout(layout)
+	bubble.msg = "planned"
+	bubble.style = ui.StyleThink
+	bubble.markDirty()
 	bubble.onUpdate()
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "planned") {
-		t.Fatal("precomputed layout did not replace the visible text")
+		t.Fatal("current bubble input did not replace the visible text")
 	}
 	sprite.spriteState.isVisible = false
 	bubble.markDirty()
@@ -3003,56 +3012,36 @@ func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
 	}
 }
 
-// Bubble layout.
-
-func TestLayoutTextBubblesFiltersInactiveBubbles(t *testing.T) {
-	setupImmediateEngineCalls(t)
-	original := pkgengine.CameraMgr
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
-	t.Cleanup(func() { pkgengine.CameraMgr = original })
-	newBubble := func() *textBubble {
-		sprite := newRenderOffsetTestSprite()
-		sprite.spriteState.isVisible = true
-		sprite.g.displayState.WindowWidth = 480
-		sprite.g.displayState.WindowHeight = 360
-		return &textBubble{
-			bubbleBase: bubbleBase{sprite: sprite},
-			panel:      &ui.UiSay{},
-			content:    ui.NewSayBubbleContent("same message", ui.StyleSay),
-		}
+func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
+	renderMgr := &bubbleRenderTestUiMgr{
+		askTestUiMgr: installAskTestUiMgr(t),
+		positions:    make(map[pkgengine.Object]mathf.Vec2),
+		sizes:        make(map[pkgengine.Object]mathf.Vec2),
 	}
-	first, second, third := newBubble(), newBubble(), newBubble()
-	second.sprite.spriteState.isVisible = false
-	third.panel = nil
-	shapes := sceneObjects{}
-	shapes.bubbles.collectBubbles([]Shape{first, second, third})
-	storage := shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)]
-	shapes.bubbles.layoutTextBubbles()
-	if !slices.Equal(shapes.bubbles.textBubbles, []*textBubble{first}) || !first.hasLayout {
-		t.Fatal("visible bubble was not laid out or inactive bubbles were retained")
-	}
-	if second.hasLayout || third.hasLayout || storage[1] != nil || storage[2] != nil {
-		t.Fatal("inactive bubble was laid out or retained in reusable storage")
-	}
-}
-
-func TestSceneObjectsRelayoutsChangedBubbleInput(t *testing.T) {
-	mgr := setupCameraTestMgr(t)
-	mgr.zoom = mathf.NewVec2(1, 1)
+	pkgengine.UiMgr = renderMgr
+	previousCamera := pkgengine.CameraMgr
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	previousScale := engine.WindowScale()
 	engine.SetWindowScale(1)
-	t.Cleanup(func() { engine.SetWindowScale(previousScale) })
+	t.Cleanup(func() {
+		pkgengine.CameraMgr = previousCamera
+		engine.SetWindowScale(previousScale)
+	})
 	sprite := newRenderOffsetTestSprite()
 	sprite.spriteState.isVisible = true
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
-	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite}, panel: &ui.UiSay{}, content: ui.NewSayBubbleContent("hello", ui.StyleSay)}
-	manager := bubbleLayout{textBubbles: []*textBubble{bubble}}
-	manager.layoutTextBubbles()
-	previous := bubble.layout
+	bubble := &textBubble{
+		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		panel:      &ui.UiSay{},
+		msg:        "hello",
+		style:      ui.StyleSay,
+	}
+	bubble.onUpdate()
+	previous := bubble.placement
 	sprite.SetXYpos(80, 60)
-	manager.layoutTextBubbles()
-	if bubble.layout.Equal(previous) {
-		t.Fatal("moving bubble owner did not refresh cached layout input")
+	bubble.onUpdate()
+	if bubble.placement.Equal(previous) {
+		t.Fatal("moving bubble owner did not refresh its placement")
 	}
 }
 
@@ -3273,7 +3262,7 @@ func setupGameWidgetUi(t *testing.T) *gameWidgetUiMgr {
 	t.Helper()
 	base := installAskTestUiMgr(t)
 	previousCamera := pkgengine.CameraMgr
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	t.Cleanup(func() { pkgengine.CameraMgr = previousCamera })
 	manager := &gameWidgetUiMgr{askTestUiMgr: base}
 	pkgengine.UiMgr = manager

@@ -18,7 +18,6 @@ package spx
 
 import (
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/goplus/spbase/mathf"
@@ -68,9 +67,8 @@ type textBubble struct {
 	style      int // styleSay, styleThink
 	panel      *ui.UiSay
 
-	content   ui.SayBubbleContent
-	layout    ui.SayBubbleLayout
-	hasLayout bool
+	placement    ui.SayBubblePlacement
+	hasPlacement bool
 }
 
 type quoteBubble struct {
@@ -80,10 +78,9 @@ type quoteBubble struct {
 	panel       *ui.UiQuote
 }
 
-// bubbleLayout tracks the bubble shapes rendered at the end of each frame.
-type bubbleLayout struct {
-	bubbles     []bubbleShape
-	textBubbles []*textBubble
+// bubbleVisuals tracks the bubble shapes rendered at the end of each frame.
+type bubbleVisuals struct {
+	bubbles []bubbleShape
 }
 
 func (b *bubbleComponent) onDestroy() {
@@ -101,13 +98,9 @@ func (b *bubbleComponent) upsertText(msg string, style int) bubbleToken {
 			msg:        msg,
 			style:      style,
 			panel:      ui.NewUiSay(),
-			content:    ui.NewSayBubbleContent(msg, style),
 		}
 		b.textObj = textObj
 	} else {
-		if textObj.msg != msg || textObj.style != style {
-			textObj.content = ui.NewSayBubbleContent(msg, style)
-		}
 		textObj.msg = msg
 		textObj.style = style
 		textObj.markDirty()
@@ -309,19 +302,35 @@ func (p *textBubble) flushPendingRemoval(frame int64) {
 }
 
 func (p *textBubble) onUpdate() {
-	if p.needsUpdate() {
-		if p.panel != nil {
-			// The shape manager resolves visible text layouts before this update.
-			p.panel.SetTextLayout(p.layout)
-		}
-		p.markClean()
+	if !p.sprite.Visible() {
+		return
 	}
+	if p.panel == nil {
+		if p.needsUpdate() {
+			p.markClean()
+		}
+		return
+	}
+
+	width, height := p.sprite.g.windowSize()
+	center, size := p.getBounds()
+	p.setPlacement(ui.NewSayBubblePlacement(
+		mathf.NewVec2(float64(width), float64(height)),
+		center,
+		size,
+		p.style,
+	))
+	if !p.needsUpdate() {
+		return
+	}
+	p.panel.Update(p.placement, p.msg, p.style)
+	p.markClean()
 }
 
-func (p *textBubble) setLayout(layout ui.SayBubbleLayout) {
-	renderChanged := !p.hasLayout || !p.layout.Equal(layout)
-	p.layout = layout
-	p.hasLayout = true
+func (p *textBubble) setPlacement(placement ui.SayBubblePlacement) {
+	renderChanged := !p.hasPlacement || !p.placement.Equal(placement)
+	p.placement = placement
+	p.hasPlacement = true
 	if renderChanged {
 		p.markDirty()
 	}
@@ -356,56 +365,32 @@ func (p *quoteBubble) refresh() {
 	p.panel.SetText(center, size.Divf(2).Addf(extSize), p.message, p.description)
 }
 
-func (s *bubbleLayout) reset() {
+func (s *bubbleVisuals) reset() {
 	s.bubbles = base.Reset(s.bubbles, 0)
-	s.textBubbles = base.Reset(s.textBubbles, 0)
 }
 
-func (s *bubbleLayout) flushBubbleVisuals(items []Shape) {
+func (s *bubbleVisuals) flushBubbleVisuals(items []Shape) {
 	s.collectBubbles(items)
 
 	frame := clock.Frame()
-	// Remove expired bubbles before resolving this frame's layouts.
+	// Remove expired bubbles before updating this frame's visuals.
 	for _, bubble := range s.bubbles {
 		bubble.flushPendingRemoval(frame)
 	}
-
-	s.layoutTextBubbles()
 
 	for _, bubble := range s.bubbles {
 		bubble.onUpdate()
 	}
 }
 
-func (s *bubbleLayout) collectBubbles(items []Shape) {
+func (s *bubbleVisuals) collectBubbles(items []Shape) {
 	s.bubbles = base.Reset(s.bubbles, 0)
-	s.textBubbles = base.Reset(s.textBubbles, 0)
 	for _, item := range items {
 		bubble, ok := item.(bubbleShape)
 		if !ok {
 			continue
 		}
 		s.bubbles = append(s.bubbles, bubble)
-		if textBubble, ok := bubble.(*textBubble); ok {
-			s.textBubbles = append(s.textBubbles, textBubble)
-		}
-	}
-}
-
-func (s *bubbleLayout) layoutTextBubbles() {
-	s.textBubbles = slices.DeleteFunc(s.textBubbles, func(bubble *textBubble) bool {
-		return bubble.panel == nil || !bubble.sprite.Visible()
-	})
-
-	if len(s.textBubbles) == 0 {
-		return
-	}
-
-	width, height := s.textBubbles[0].sprite.g.windowSize()
-	context := ui.NewSayBubbleLayoutContext(mathf.NewVec2(float64(width), float64(height)))
-	for _, bubble := range s.textBubbles {
-		center, size := bubble.getBounds()
-		bubble.setLayout(context.NewLayout(center, size, bubble.content))
 	}
 }
 

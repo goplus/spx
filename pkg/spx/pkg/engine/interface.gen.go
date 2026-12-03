@@ -396,7 +396,6 @@ type IUiMgr interface {
 	SetText(obj Object, text string)
 	SetTextMaxWidth(obj Object, text string, max_width float64) float64
 	SetSayBubbleText(obj Object, bubble_type int64, text string)
-	SetSayBubbleFitTextToViewport(obj Object, enabled bool)
 	SetListItems(obj Object, label string, items Array, color Color)
 	SetRange(obj Object, minimum float64, maximum float64, step float64, value float64)
 	GetRangeValue(obj Object) float64

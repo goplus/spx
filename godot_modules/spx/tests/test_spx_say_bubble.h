@@ -116,10 +116,16 @@ struct SayBubbleFixture {
 TEST_CASE("[SceneTree][SPX] Say bubble uses a boolean text fitting policy") {
 	SpxSayBubble bubble;
 	CHECK(bubble.is_fit_text_to_viewport());
+	CHECK(bubble.is_auto_expand_to_fit());
+	CHECK(bubble.get_max_auto_expand_width() == 0);
 	CHECK(bubble.get_ideal_text_width() == 160);
 	bubble.set_fit_text_to_viewport(false);
+	bubble.set_auto_expand_to_fit(false);
+	bubble.set_max_auto_expand_width(240);
 	bubble.set_ideal_text_width(200);
 	CHECK_FALSE(bubble.is_fit_text_to_viewport());
+	CHECK_FALSE(bubble.is_auto_expand_to_fit());
+	CHECK(bubble.get_max_auto_expand_width() == 240);
 	CHECK(bubble.get_ideal_text_width() == 200);
 }
 
@@ -155,23 +161,63 @@ TEST_CASE("[SceneTree][SPX] Say bubble narrows overflowing text in Godot") {
 	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
 }
 
-TEST_CASE("[SceneTree][SPX] Say bubble does not resolve overlaps yet") {
+TEST_CASE("[SceneTree][SPX] Say bubble expands once and restores its ideal width") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(40, 50), 60, true);
+	bubble->set_ideal_text_width(60);
+	bubble->set_max_auto_expand_width(260);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one two three four five six seven eight nine ten eleven twelve");
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+
+	fixture.flush_layout();
+
+	const real_t expanded_width = label->get_custom_minimum_size().x;
+	CHECK(expanded_width > 60);
+	CHECK(expanded_width <= 260);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+
+	// Horizontal movement that still has room for the cached expansion must not
+	// continuously resize and reflow the bubble.
+	bubble->set_position(Vector2(60, 50));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expanded_width));
+
+	// Once the ideal width has enough vertical room again, the temporary
+	// expansion is discarded and the preferred layout is restored.
+	bubble->set_position(Vector2(60, 300));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(60));
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+}
+
+TEST_CASE("[SceneTree][SPX] Say bubble moves only above overlapping bubbles in front") {
 	SayBubbleFixture fixture;
 	SpxSayBubble *first =
 			fixture.add_bubble(Vector2(120, 180), 160, false);
-	SpxSayBubble *second =
+	SpxSayBubble *blocking =
 			fixture.add_bubble(Vector2(120, 180), 160, false);
+	SpxSayBubble *unrelated =
+			fixture.add_bubble(Vector2(400, 20), 160, false);
 	const Vector2 first_position = first->get_position();
-	const Vector2 second_position = second->get_position();
+
+	first->set_label_text(SpxSayBubbleType::LeftSay, "new text");
 
 	fixture.flush_layout();
 
 	CHECK(first->get_position() == first_position);
-	CHECK(second->get_position() == second_position);
-	CHECK(SayBubbleFixture::label(first, SpxSayBubbleType::LeftSay)->get_custom_minimum_size().x ==
-			160);
-	CHECK(SayBubbleFixture::label(second, SpxSayBubbleType::LeftSay)->get_custom_minimum_size().x ==
-			160);
+	CHECK(blocking->get_index() == 0);
+	CHECK(first->get_index() == 1);
+	CHECK(unrelated->get_index() == 2);
+
+	blocking->set_label_text(SpxSayBubbleType::LeftSay, "blocking speaks later");
+	fixture.flush_layout();
+
+	CHECK(first->get_index() == 0);
+	CHECK(blocking->get_index() == 1);
+	CHECK(unrelated->get_index() == 2);
 }
 
 } // namespace TestSpxSayBubble

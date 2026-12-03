@@ -116,15 +116,8 @@ func (p *Game) setupPlatformAndCamera(proj *coreproject.ProjectConfig) {
 	p.Camera = p.camera
 	p.camera.init(p)
 
-	isWindowMapSizeEqual := coreproject.IsWindowWorldSizeEqual(
-		p.displayState.WorldWidth,
-		p.displayState.WorldHeight,
-		p.displayState.WindowWidth,
-		p.displayState.WindowHeight,
-	)
 	engine.SetWindowScale(p.displayState.WindowScale)
 	ui.SetBaseScreenSize(baseScreenWidth, baseScreenHeight)
-	ui.ClampUIPositionInScreen(isWindowMapSizeEqual)
 
 	p.runtimeState.proxy = engine.NewBackdropProxy(p, p.getCostumePath(), p.getCostumeRenderScale())
 	p.applyBackdropLayout()

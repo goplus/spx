@@ -119,13 +119,12 @@ func TestUiSayDelegatesVariantSelectionToGodot(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			mgr.calls = nil
-			layout := SayBubbleLayout{
+			placement := SayBubblePlacement{
 				position: mathf.NewVec2(5, 7), renderScale: mathf.NewVec2(2, 3),
-				isLeft: test.left, content: NewSayBubbleContent("first\nsecond", test.style),
-				fitTextToViewport: true,
+				isLeft: test.left,
 			}
-			panel.SetTextLayout(layout)
-			wantCalls := []string{"scale", "position", "bubble-fit:true", fmt.Sprintf("bubble:%d", test.bubbleType)}
+			panel.Update(placement, "first\nsecond", test.style)
+			wantCalls := []string{"scale", "position", fmt.Sprintf("bubble:%d", test.bubbleType)}
 			if !slices.Equal(mgr.calls, wantCalls) {
 				t.Fatalf("render calls = %v, want %v", mgr.calls, wantCalls)
 			}
@@ -278,11 +277,6 @@ func (m *uiLifecycleMgr) SetTextMaxWidth(id gdx.Object, text string, maxWidth fl
 func (m *uiLifecycleMgr) SetSayBubbleText(id gdx.Object, bubbleType int64, text string) {
 	m.calls = append(m.calls, fmt.Sprintf("bubble:%d", bubbleType))
 	m.uiRenderSpy.SetSayBubbleText(id, bubbleType, text)
-}
-
-func (m *uiLifecycleMgr) SetSayBubbleFitTextToViewport(id gdx.Object, enabled bool) {
-	m.calls = append(m.calls, fmt.Sprintf("bubble-fit:%t", enabled))
-	m.uiRenderSpy.SetSayBubbleFitTextToViewport(id, enabled)
 }
 
 func (uiLifecyclePlatform) IsMainThread() bool { return true }

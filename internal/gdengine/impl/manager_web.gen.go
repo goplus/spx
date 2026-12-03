@@ -1613,10 +1613,6 @@ func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string) {
 	arg2 := JSFromGdString(text)
 	API.SpxUiSetSayBubbleText.Invoke(arg0Low, arg0High, arg1Low, arg1High, arg2)
 }
-func (u *uiMgr) SetSayBubbleFitTextToViewport(obj Object, enabled bool) {
-	arg0Low, arg0High := JSSplitGdObj(obj)
-	API.SpxUiSetSayBubbleFitTextToViewport.Invoke(arg0Low, arg0High, enabled)
-}
 func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color) {
 	arg0Low, arg0High := JSSplitGdObj(obj)
 	arg1 := JSFromGdString(label)

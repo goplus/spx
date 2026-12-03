@@ -9,6 +9,10 @@
 layout_mode = 3
 mouse_filter = 2
 anchors_preset = 0
+fit_text_to_viewport = true
+auto_expand_to_fit = true
+max_auto_expand_width = 0.0
+ideal_text_width = 160.0
 
 [node name="VL" type="VBoxContainer" parent="."]
 visible = false
@@ -67,18 +71,22 @@ offset_top = -102.0
 offset_right = 67.0
 grow_vertical = 0
 
-[node name="BG" type="PanelContainer" parent="VLThink"]
+[node name="BG" type="SpxCloudBackground" parent="VLThink"]
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
 
 [node name="MC" type="MarginContainer" parent="VLThink/BG"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 32
-theme_override_constants/margin_top = 32
-theme_override_constants/margin_right = 32
-theme_override_constants/margin_bottom = 32
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 0
 
 [node name="Label" type="Label" parent="VLThink/BG/MC"]
 custom_minimum_size = Vector2(1, 0)
@@ -109,18 +117,22 @@ offset_top = -134.0
 grow_horizontal = 0
 grow_vertical = 0
 
-[node name="BG" type="PanelContainer" parent="VRThink"]
+[node name="BG" type="SpxCloudBackground" parent="VRThink"]
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
 
 [node name="MC" type="MarginContainer" parent="VRThink/BG"]
 layout_mode = 2
 mouse_filter = 2
-theme_override_constants/margin_left = 32
-theme_override_constants/margin_top = 32
-theme_override_constants/margin_right = 32
-theme_override_constants/margin_bottom = 32
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 0
 
 [node name="Label" type="Label" parent="VRThink/BG/MC"]
 custom_minimum_size = Vector2(1, 0)
