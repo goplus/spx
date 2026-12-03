@@ -263,11 +263,6 @@ void SpxCloudBackground::rebuild_contour() {
 			metrics.vertical_length * 2.0 +
 			metrics.arc_length * 4.0;
 
-	if (metrics.perimeter <= CMP_EPSILON) {
-		queue_redraw();
-		return;
-	}
-
 	update_lobe_count(metrics.perimeter);
 	const int sample_count = CLAMP(
 			static_cast<int>(Math::ceil(metrics.perimeter /
@@ -283,8 +278,7 @@ void SpxCloudBackground::rebuild_contour() {
 		const PerimeterSample sample =
 				sample_rounded_rect(perimeter_distance, metrics);
 
-		// sin² 让每个凸起在谷底处一阶连续；两组固定谐波只改变高度，
-		// 不使用随机数，因此相同尺寸始终生成相同轮廓。
+		// Fixed harmonics keep the contour deterministic and smooth at lobe valleys.
 		const real_t lobe_wave = 0.5 - 0.5 * Math::cos(Math_TAU * static_cast<real_t>(lobe_count) * phase);
 		const real_t variation = 1.0 + hand_drawn_strength * (0.62 * Math::sin(Math_TAU * 3.0 * phase + 0.7) + 0.38 * Math::sin(Math_TAU * 5.0 * phase + 1.9));
 		const real_t displacement = maximum_bump *

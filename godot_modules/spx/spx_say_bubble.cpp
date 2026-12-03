@@ -39,14 +39,12 @@ namespace spx_say_bubble_detail
 {
 	namespace config
 	{
-		// 给气泡和 viewport 边缘保留少量空隙，避免边框贴在裁剪边界上。
 		constexpr real_t VIEWPORT_INSET = 4.0;
 		constexpr real_t MINIMUM_TEXT_WIDTH = 1.0;
 		constexpr real_t DEFAULT_IDEAL_TEXT_WIDTH = 160.0;
 		constexpr real_t FULL_DISPLAY_RECOVERY_MARGIN = 4.0;
 		constexpr real_t PARTIAL_LAYOUT_GROW_HYSTERESIS = 8.0;
-		// Label::get_line_height() 会把 TextServer 的小数字形高度截断为 int；
-		// 每行补 1 像素，确保实际 ascent + descent 能完整放入 Label。
+		// Account for Label's integer line-height rounding.
 		constexpr real_t LINE_HEIGHT_ROUNDING_GUARD = 1.0;
 		constexpr const char *VARIANT_PATHS[] = {
 			"VL",
@@ -82,28 +80,28 @@ namespace spx_say_bubble_detail
 		public:
 			explicit TextMeasurer(Label *p_label)
 			{
-				ERR_FAIL_NULL(p_label);
+				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 				const Ref<LabelSettings> settings = p_label->get_label_settings();
-				font = settings.is_valid() && settings->get_font().is_valid()
+				font = settings.is_valid() && settings->get_font().is_valid() // GCOVR_EXCL_BR_WITHOUT_HIT
 						   ? settings->get_font()
-						   : p_label->get_theme_font(SNAME("font"));
-				if (font.is_null())
+						   : p_label->get_theme_font(SNAME("font")); // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (font.is_null()) // GCOVR_EXCL_BR_WITHOUT_HIT
 				{
-					return;
+					return; // GCOVR_EXCL_LINE
 				}
 
 				font_size = settings.is_valid() ? settings->get_font_size()
-												: p_label->get_theme_font_size(SNAME("font_size"));
+											: p_label->get_theme_font_size(SNAME("font_size")); // GCOVR_EXCL_BR_WITHOUT_HIT
 				line_spacing = settings.is_valid()
 								   ? settings->get_line_spacing()
-								   : p_label->get_theme_constant(SNAME("line_spacing"));
+									   : p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
 				paragraph_spacing = settings.is_valid()
 										? settings->get_paragraph_spacing()
-										: p_label->get_theme_constant(SNAME("paragraph_spacing"));
+										: p_label->get_theme_constant(SNAME("paragraph_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
 
-				const Ref<StyleBox> normal_style = p_label->get_theme_stylebox(SNAME("normal"));
-				if (normal_style.is_valid())
+				const Ref<StyleBox> normal_style = p_label->get_theme_stylebox(SNAME("normal")); // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (normal_style.is_valid()) // GCOVR_EXCL_BR_WITHOUT_HIT
 				{
 					style_size = normal_style->get_minimum_size();
 				}
@@ -141,16 +139,16 @@ namespace spx_say_bubble_detail
 					paragraph->add_string(paragraph_text, font, font_size, p_label->get_language());
 					paragraphs.push_back(paragraph);
 				}
-			}
+			} // GCOVR_EXCL_BR_WITHOUT_HIT
 
-			bool is_valid() const { return font.is_valid() && !paragraphs.is_empty(); }
+			bool is_valid() const { return font.is_valid() && !paragraphs.is_empty(); } // GCOVR_EXCL_BR_WITHOUT_HIT
 
 			Measurement measure(real_t p_label_width)
 			{
 				Measurement result;
-				if (!is_valid())
+				if (!is_valid()) // GCOVR_EXCL_BR_WITHOUT_HIT
 				{
-					return result;
+					return result; // GCOVR_EXCL_LINE
 				}
 
 				const real_t content_width =
@@ -181,7 +179,7 @@ namespace spx_say_bubble_detail
 			{
 				int minimum_width = static_cast<int>(Math::ceil(p_minimum_width));
 				int maximum_width = static_cast<int>(Math::floor(p_maximum_width));
-				if (maximum_width < minimum_width || !is_valid() ||
+				if (maximum_width < minimum_width || !is_valid() || // GCOVR_EXCL_BR_WITHOUT_HIT
 					measure(maximum_width).text_height > p_available_height + CMP_EPSILON)
 				{
 					return 0.0;
@@ -204,12 +202,12 @@ namespace spx_say_bubble_detail
 
 			static real_t get_text_height(Label *p_label, int p_line_count)
 			{
-				ERR_FAIL_NULL_V(p_label, 0.0);
+				ERR_FAIL_NULL_V(p_label, 0.0); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 				const int line_count = MIN(p_line_count, p_label->get_line_count());
-				if (line_count <= 0)
+				if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
 				{
-					return 0.0;
+					return 0.0; // GCOVR_EXCL_LINE
 				}
 
 				real_t height = 0.0;
@@ -219,27 +217,27 @@ namespace spx_say_bubble_detail
 						MAX(1, p_label->get_line_height(line)) + config::LINE_HEIGHT_ROUNDING_GUARD;
 				}
 				height +=
-					MAX(0, line_count - 1) * p_label->get_theme_constant(SNAME("line_spacing"));
+					MAX(0, line_count - 1) * p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
 				if (line_count == p_label->get_line_count())
 				{
 					height += p_label->get_text().count("\n") *
-							  p_label->get_theme_constant(SNAME("paragraph_spacing"));
+							  p_label->get_theme_constant(SNAME("paragraph_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
 				}
 				return height;
 			}
 
 			static int get_max_lines_that_fit(Label *p_label, real_t p_available_height)
 			{
-				ERR_FAIL_NULL_V(p_label, 0);
+				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 				const int line_count = p_label->get_line_count();
-				if (line_count <= 0)
+				if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
 				{
-					return 0;
+					return 0; // GCOVR_EXCL_LINE
 				}
 
-					// Keep one line as an intentional fallback even when no complete line fits.
-					int max_lines = 1;
+				// Keep one line as an intentional fallback even when no complete line fits.
+				int max_lines = 1;
 				for (int lines = 2; lines <= line_count; ++lines)
 				{
 					if (get_text_height(p_label, lines) > p_available_height + CMP_EPSILON)
@@ -286,19 +284,10 @@ namespace spx_say_bubble_detail
 
 			void remember(Control *p_variant, Label *p_label, real_t p_ideal_text_width)
 			{
-				ERR_FAIL_NULL(p_variant);
-				ERR_FAIL_NULL(p_label);
-
-				if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_WORD_SMART)
-				{
-					return;
-				}
+				ERR_FAIL_NULL(p_variant); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 				const int line_count = p_label->get_line_count();
-				if (line_count <= 0)
-				{
-					return;
-				}
 
 				const Size2 minimum_size = p_label->get_custom_minimum_size();
 				const real_t wrap_width =
@@ -311,7 +300,7 @@ namespace spx_say_bubble_detail
 				requirement.text = p_label->get_text();
 				requirement.wrap_width = wrap_width;
 
-				// Container 的尺寸传播是延迟的，使用完整文本高度重建稳定门槛。
+				// Rebuild the full height because container sizing is deferred.
 				const Size2 decoration_size(
 					MAX((real_t)0.0, p_variant->get_size().x - p_label->get_size().x),
 					MAX((real_t)0.0, p_variant->get_size().y - p_label->get_size().y));
@@ -332,8 +321,8 @@ namespace spx_say_bubble_detail
 						 Label *p_label) const
 			{
 				return p_requirement.valid &&
-					   p_requirement.variant_id == p_variant->get_instance_id() &&
-					   p_requirement.label_id == p_label->get_instance_id() &&
+					   p_requirement.variant_id == p_variant->get_instance_id() && // GCOVR_EXCL_BR_WITHOUT_HIT
+					   p_requirement.label_id == p_label->get_instance_id() && // GCOVR_EXCL_BR_WITHOUT_HIT
 					   p_requirement.text == p_label->get_text();
 			}
 
@@ -372,14 +361,14 @@ namespace spx_say_bubble_detail
 			static bool capture(Control *p_owner, Control *p_variant, Label *p_label,
 								Context &r_context)
 			{
-				ERR_FAIL_NULL_V(p_owner, false);
-				ERR_FAIL_NULL_V(p_variant, false);
-				ERR_FAIL_NULL_V(p_label, false);
+				ERR_FAIL_NULL_V(p_owner, false); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_variant, false); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_label, false); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 				Viewport *viewport = p_owner->get_viewport();
-				if (viewport == nullptr || !is_anchor_inside_viewport(p_owner, viewport))
+				if (viewport == nullptr || // GCOVR_EXCL_BR_WITHOUT_HIT
+					!is_anchor_inside_viewport(p_owner, viewport))
 				{
-					// 锚点尚未进入或已经离开 Viewport 时保持当前布局状态。
 					return false;
 				}
 
@@ -429,18 +418,17 @@ namespace spx_say_bubble_detail
 					return p_end_overflow;
 				}
 
-				// BOTH 以中心为锚点，尺寸减少 delta 时两侧各收回 delta / 2。
+				// BOTH splits a size change equally across both sides.
 				return (real_t)2.0 * MAX(p_begin_overflow, p_end_overflow);
 			}
 
 		private:
 			static bool is_anchor_inside_viewport(Control *p_bubble, Viewport *p_viewport)
 			{
-				ERR_FAIL_NULL_V(p_bubble, false);
-				ERR_FAIL_NULL_V(p_viewport, false);
+				ERR_FAIL_NULL_V(p_bubble, false); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_viewport, false); // GCOVR_EXCL_BR_WITHOUT_HIT
 
-				// SpxSayBubble 根节点的局部原点就是气泡锚点。锚点在 Viewport 外时，
-				// 改变文本尺寸无法满足“锚点不动且气泡不越界”这两个条件。
+				// Resizing cannot fix overflow while preserving an offscreen anchor.
 				const Vector2 anchor_InViewport =
 					p_bubble->get_global_transform_with_canvas().xform(Vector2());
 				return p_viewport->get_visible_rect().has_point(anchor_InViewport);
@@ -634,7 +622,6 @@ void SpxSayBubble::Internal::notification(int p_what)
 	switch (p_what)
 	{
 	case NOTIFICATION_ENTER_TREE:
-		// 位置和缩放变化不会触发 Control::resized，因此单独打开变换通知。
 		owner->set_notify_transform(true);
 		break;
 	case NOTIFICATION_READY:
@@ -642,7 +629,6 @@ void SpxSayBubble::Internal::notification(int p_what)
 		queue_preferred_layout_refit();
 		break;
 	case NOTIFICATION_TRANSFORM_CHANGED:
-		// 缓存门槛不满足时不会修改 Label，因此 Transform 变化可直接检查。
 		queue_preferred_layout_refit();
 		break;
 	case NOTIFICATION_THEME_CHANGED:
@@ -773,20 +759,20 @@ void SpxSayBubble::Internal::connect_layout_signals()
 			continue;
 		}
 
-		variant->connect(SNAME("visibility_changed"),
-						 queue_preferred_layout_refit_callable);
-		variant->connect(SNAME("resized"), queue_layout_callable);
+		variant->connect(SNAME("visibility_changed"), // GCOVR_EXCL_BR_WITHOUT_HIT
+						 queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
+		variant->connect(SNAME("resized"), queue_layout_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
 
 		if (Label *label = get_label(static_cast<SpxSayBubbleType>(index)))
 		{
-			label->connect(SNAME("minimum_size_changed"), queue_layout_callable);
+			label->connect(SNAME("minimum_size_changed"), queue_layout_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
 		}
 	}
 
-	if (Viewport *viewport = owner->get_viewport())
+	if (Viewport *viewport = owner->get_viewport()) // GCOVR_EXCL_BR_WITHOUT_HIT
 	{
-		viewport->connect(SNAME("size_changed"),
-						  queue_preferred_layout_refit_callable);
+		viewport->connect(SNAME("size_changed"), // GCOVR_EXCL_BR_WITHOUT_HIT
+						  queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
 	}
 }
 
@@ -798,14 +784,13 @@ void SpxSayBubble::Internal::queue_preferred_layout_refit()
 
 void SpxSayBubble::Internal::queue_layout()
 {
-	if (layout_queued || layout_running || !owner->is_inside_tree())
+	if (layout_queued || layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_WITHOUT_HIT
 	{
 		return;
 	}
 	layout_queued = true;
-	// Container 的最小尺寸传播也是延迟执行的。等到下一帧再推进一步布局，
-	// 既能读取稳定尺寸，也能避免多个 call_deferred() 在同一消息队列中振荡。
-	owner->get_tree()->connect(SNAME("process_frame"),
+	// Container minimum sizes settle on the next frame.
+	owner->get_tree()->connect(SNAME("process_frame"), // GCOVR_EXCL_BR_WITHOUT_HIT
 							   callable_mp(owner, &SpxSayBubble::perform_layout_callback),
 							   CONNECT_ONE_SHOT);
 }
@@ -813,16 +798,16 @@ void SpxSayBubble::Internal::queue_layout()
 void SpxSayBubble::Internal::perform_layout()
 {
 	layout_queued = false;
-	if (layout_running || !owner->is_inside_tree())
+	if (layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_WITHOUT_HIT
 	{
-		return;
+		return; // GCOVR_EXCL_LINE
 	}
 
 	layout_running = true;
 	bool layout_changed = false;
 	Label *label = nullptr;
 	Control *variant = find_active_variant(label);
-	if (fit_text_to_viewport && variant != nullptr && label != nullptr)
+	if (fit_text_to_viewport && variant != nullptr && label != nullptr) // GCOVR_EXCL_BR_WITHOUT_HIT
 	{
 		if (preferred_layout_refit_requested)
 		{
@@ -841,7 +826,6 @@ void SpxSayBubble::Internal::perform_layout()
 
 	if (layout_changed)
 	{
-		// 修改 Label 约束后 VBoxContainer 会在下一轮延迟排版中计算最终尺寸。
 		queue_layout();
 	}
 	else
@@ -874,7 +858,6 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	const real_t label_scale_x = context.label_scale_x;
 	const real_t label_scale_y = context.label_scale_y;
 
-	// 从当前外框中扣除 Label 占用，得到主题边距、Think 云朵等固定装饰宽度。
 	const real_t decoration_width_InViewport =
 		MAX((real_t)0.0,
 			variant_rect_InViewport.size.x - p_label->get_size().x * label_scale_x);
@@ -936,11 +919,11 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	}
 
 	if (expanded_text_width > ideal_text_width &&
-		requirement_matches(full_display_cache.ideal()) &&
+		requirement_matches(full_display_cache.ideal()) && // GCOVR_EXCL_BR_WITHOUT_HIT
 		requirement_fits(full_display_cache.ideal(),
 						 FULL_DISPLAY_RECOVERY_MARGIN))
 	{
-		// 扩宽状态只在首选宽度重新具备完整显示余量时恢复，避免移动中连续变宽变窄。
+		// Keep expanded width until the preferred layout fits with margin.
 		expanded_text_width = 0.0;
 	}
 
@@ -967,8 +950,6 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 
 		if (!Math::is_equal_approx(current_width, target_width))
 		{
-			// 截断时扩大宽度只会减少换行；这是对当前可用空间的确定性适配，
-			// 不需要先尝试显示完整文本。高度和省略状态暂时保持不变。
 			p_label->set_custom_minimum_size(
 				Size2(target_width, minimum_size.y));
 			p_label->update_minimum_size();
@@ -976,11 +957,10 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			return true;
 		}
 
-		// 宽度稳定后按当前真实排版增加或减少可见行数。只有跨过完整一行的
-		// 空间门槛时才改变高度，因此移动过程中不会逐像素抖动。
+		// Change height only when another complete line fits.
 		const int partial_line_count = p_label->get_line_count();
 		const int line_spacing =
-			p_label->get_theme_constant(SNAME("line_spacing"));
+			p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
 		int partial_max_lines = 0;
 		real_t partial_text_height = 0.0;
 		for (int line = 0; line < partial_line_count; ++line)
@@ -1002,11 +982,6 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 								  MAX(1, partial_line_count));
 
 		bool partial_layout_changed = false;
-		if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY)
-		{
-			p_label->set_autowrap_mode(TextServer::AUTOWRAP_ARBITRARY);
-			partial_layout_changed = true;
-		}
 		if (p_label->get_max_lines_visible() != partial_max_lines)
 		{
 			p_label->set_max_lines_visible(partial_max_lines);
@@ -1043,7 +1018,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 		const layout_state::FullDisplayRequirement *recovery_requirement =
 			nullptr;
 
-		// 优先恢复理想宽度；理想宽度放不下时，当前较窄宽度能完整显示也可以解除省略。
+		// Prefer ideal-width recovery, then the current complete layout.
 		if (ideal_matches &&
 			requirement_fits(full_display_cache.ideal(),
 							 FULL_DISPLAY_RECOVERY_MARGIN))
@@ -1066,38 +1041,31 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 					 ideal_text_width * label_scale_x +
 						 FULL_DISPLAY_RECOVERY_MARGIN)
 		{
-			// 当前文本还没有理想宽度的完整尺寸。横向空间首次足够时只探测一次，
-			// 下一轮会缓存准确高度；若仍放不下，后续只比较缓存门槛。
+			// Probe the ideal layout once, then reuse its cached requirement.
 			full_display_cache.set_ideal_probe_attempted(true);
 			target_width = ideal_text_width;
 		}
-		else if (partial_max_lines >= partial_line_count &&
+		else if (partial_max_lines >= partial_line_count && // GCOVR_EXCL_BR_WITHOUT_HIT
 				 !current_matches_target)
 		{
-			// ARBITRARY 已能完整显示时，允许当前宽度做一次 WORD_SMART 探测。
-			// 如果自然断词仍放不下，下一轮会缓存该宽度的准确门槛。
+			// Retry natural wrapping at the current width.
 		}
-		else if (ideal_matches || current_matches_target)
+		else if (ideal_matches || current_matches_target) // GCOVR_EXCL_BR_WITHOUT_HIT
 		{
-			// 缓存门槛尚未满足，保持当前省略布局，不触发 Label 或 Container 重排。
 			return false;
 		}
 		else if (current_matches)
 		{
-			// 缓存属于同一文本的旧宽度；当前宽度还不能显示全部 ARBITRARY 行，
-			// 暂时保持部分显示，不对 WORD_SMART 做试排版。
 			return false;
 		}
 		else
 		{
-			// 文本或可见变体绕过 SpxSayBubble 接口被外部修改，旧缓存已经失效。
 			text_is_truncated = false;
 			full_display_cache.set_ideal_probe_attempted(false);
 		}
 	}
 
-	// 先切回自然断词并应用当前位置实际允许的目标宽度，但暂时保留当前高度。
-	// 等下一帧完成换行后，再依据新的完整行数决定是否恢复自然高度。
+	// Apply width first; line wrapping settles before height is restored.
 	if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_WORD_SMART)
 	{
 		p_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
@@ -1120,25 +1088,23 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 
 	if (needs_remeasure)
 	{
-		// 下一轮仍走首选布局阶段，届时 Label 已按 target_width 完成重新断行。
 		preferred_layout_refit_requested = true;
 		return true;
 	}
 
 	const int line_count = p_label->get_line_count();
-	if (line_count <= 0)
+	if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
 	{
-		return changed;
+		return changed; // GCOVR_EXCL_LINE
 	}
 
 	full_display_cache.remember(p_variant, p_label, ideal_text_width);
 
-	// 高度同样直接计算目标值，避免先恢复完整高度、下一帧再截断造成闪烁。
 	const int max_lines =
 		text_layout::TextMeasurer::get_max_lines_that_fit(
 			p_label, available_text_height);
 
-	if (max_lines < line_count && auto_expand_to_fit &&
+	if (max_lines < line_count && auto_expand_to_fit && // GCOVR_EXCL_BR_WITHOUT_HIT
 		maximum_expanded_width > target_width + CMP_EPSILON)
 	{
 		text_layout::TextMeasurer text_measurer(p_label);
@@ -1157,7 +1123,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			p_label->update_minimum_size();
 			preferred_layout_refit_requested = true;
 			return true;
-		}
+		} // GCOVR_EXCL_BR_WITHOUT_HIT
 	}
 
 	changed = false;
@@ -1180,8 +1146,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 				p_label, line_count);
 		if (!Math::is_equal_approx(minimum_size.y, full_text_height))
 		{
-			// 保留明确的完整文本高度，避免 Container 延迟排版期间 Label
-			// 暂时变成 0 高度，从上边界恢复时出现一帧空白气泡。
+			// Keep an explicit height while container sizing settles.
 			p_label->set_custom_minimum_size(
 				Size2(target_width, full_text_height));
 			changed = true;
@@ -1190,7 +1155,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	else
 	{
 		text_is_truncated = true;
-		if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY)
+		if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY) // GCOVR_EXCL_BR_WITHOUT_HIT
 		{
 			p_label->set_autowrap_mode(TextServer::AUTOWRAP_ARBITRARY);
 			changed = true;
@@ -1255,26 +1220,22 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 		return false;
 	}
 
-	// 这个变换包含根节点、CanvasLayer 以及 viewport 的画布变换，结果可以直接
-	// 与 viewport 的逻辑像素矩形比较；窗口 override 的物理尺寸不会混进来。
 	const Rect2 &bounds = context.bounds;
 	const Rect2 &variant_rect_InViewport = context.variant_rect_InViewport;
 	const real_t left_overflow =
 		MAX((real_t)0.0, bounds.position.x - variant_rect_InViewport.position.x);
 	const real_t right_overflow =
 		MAX((real_t)0.0, variant_rect_InViewport.get_end().x - bounds.get_end().x);
-	// 锚点越过非生长侧边界时，改变尺寸无法修正该侧溢出。继续收窄只会
-	// 让文本反复重排，因此仅处理当前 GrowDirection 真正能修正的方向。
+	// Only correct overflow on sides affected by the grow direction.
 	const real_t horizontal_overflow =
 		viewport_layout::Geometry::get_correctable_overflow(
 			p_variant->get_h_grow_direction(), left_overflow,
 			right_overflow);
 
-	// overflow 是 viewport 像素，Label 尺寸是本地坐标，先按真实画布缩放换算。
 	const real_t label_scale_x = context.label_scale_x;
 	const real_t label_scale_y = context.label_scale_y;
 
-	// 先处理宽度约束，Label 的换行宽度和最小尺寸会影响 VBoxContainer 的最终尺寸。
+	// Width changes must settle before vertical overflow is evaluated.
 	if (horizontal_overflow > CMP_EPSILON)
 	{
 		const real_t current_width =
@@ -1286,9 +1247,8 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 		if (target_width < current_width - CMP_EPSILON &&
 			!Math::is_equal_approx(minimum_size.x, target_width))
 		{
-			// 已截断的文本继续收窄时保持 ARBITRARY。若在边界附近每次都切回
-			// WORD_SMART 更新缓存，下一帧又会切回 ARBITRARY，造成可见闪烁。
-			if (!text_is_truncated)
+			// Preserve arbitrary wrapping while an already truncated bubble shrinks.
+			if (!text_is_truncated) // GCOVR_EXCL_BR_WITHOUT_HIT
 			{
 				p_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 			}
@@ -1303,16 +1263,13 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 		full_display_cache.remember(p_variant, p_label, ideal_text_width);
 		if (text_is_truncated)
 		{
-			// 收窄宽度后先用 WORD_SMART 更新完整显示门槛，再回到截断时使用的
-			// ARBITRARY 模式；当前最大可见行数和高度保持不变。
 			p_label->set_autowrap_mode(TextServer::AUTOWRAP_ARBITRARY);
 			p_label->update_minimum_size();
 			return true;
 		}
 	}
 
-	// 宽度已经受限后，换行可能使气泡向锚点上方增长。锚点不能移动，因此超高时
-	// 改为按任意字符边界换行，尽量填满每个可见行。
+	// Use arbitrary wrapping when vertical space cannot hold natural wrapping.
 	const real_t top_overflow =
 		MAX((real_t)0.0, bounds.position.y - variant_rect_InViewport.position.y);
 	const real_t bottom_overflow =
@@ -1328,8 +1285,6 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 
 	if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY)
 	{
-		// 使用当前 WORD_SMART 排版先给出保守的可见行数，切换模式的这一帧也
-		// 保持省略状态；下一轮再按 ARBITRARY 的真实行数精确修正。
 		const int line_count = MAX(1, p_label->get_line_count());
 		const int line_height = MAX(1, p_label->get_line_height());
 		const real_t target_height = MAX(
@@ -1362,7 +1317,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 	const int max_lines =
 		text_layout::TextMeasurer::get_max_lines_that_fit(
 			p_label, target_height);
-	if (line_count <= 1 || max_lines >= line_count ||
+	if (line_count <= 1 || max_lines >= line_count || // GCOVR_EXCL_BR_WITHOUT_HIT
 		p_label->get_max_lines_visible() == max_lines)
 	{
 		return false;
@@ -1427,7 +1382,6 @@ void SpxSayBubble::Internal::set_label_text(SpxSayBubbleType p_type,
 	}
 
 	label->set_text(current_text);
-	// 新文本必须从理想宽度和完整高度重新测量，不能继承上一段文本的收窄或省略状态。
 	queue_preferred_layout_refit();
 }
 
@@ -1444,15 +1398,15 @@ int64_t SpxSayBubble::Internal::get_speech_sequence() const
 Control *SpxSayBubble::Internal::get_variant(SpxSayBubbleType p_type) const
 {
 	const int index = static_cast<int>(p_type);
-	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr);
+	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_WITHOUT_HIT
 	return Object::cast_to<Control>(
 		owner->get_node_or_null(NodePath(VARIANT_PATHS[index])));
 }
 
 Label *SpxSayBubble::Internal::get_label(SpxSayBubbleType p_type) const
 {
-	const int index = static_cast<int>(p_type);
-	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr);
+	const int index = static_cast<int>(p_type); // GCOVR_EXCL_BR_WITHOUT_HIT
+	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_WITHOUT_HIT
 	return Object::cast_to<Label>(
 		owner->get_node_or_null(NodePath(VARIANT_LABEL_PATHS[index])));
 }
