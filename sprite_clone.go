@@ -60,7 +60,7 @@ func doClone(sprite Sprite, data any, onCloned func(sprite *SpriteImpl)) {
 	dest.doWhenCloned(data)
 }
 
-func createRuntimeClone(src *SpriteImpl) *SpriteImpl {
+func createRuntimeClone(src *SpriteImpl) (clone *SpriteImpl) {
 	shapes := &src.g.scene
 	if !shapes.reserveClone() {
 		return nil
@@ -71,13 +71,13 @@ func createRuntimeClone(src *SpriteImpl) *SpriteImpl {
 		spxlog.Debug("Clone: %s", src.name)
 	}
 	out := reflect.New(reflect.TypeOf(src.sprite).Elem()).Elem()
-	dest := instantiateRuntimeClone(out, src.sprite)
-	src.g.scene.addClonedShape(src, dest)
-	return dest
-}
-
-func instantiateRuntimeClone(out reflect.Value, source Sprite) *SpriteImpl {
-	dest, outPtr := copySprite(out, source)
+	dest, outPtr := copySprite(out, src.sprite)
+	// Main can yield or stop the creator before the clone joins the scene.
+	defer func() {
+		if clone == nil {
+			scheduler.CleanupMainThread(dest.discardUnpublishedClone)
+		}
+	}()
 	// The native proxy must stay hidden until the clone's initialization
 	// handlers have completed their first execution slice.
 	dest.beginCloneProxyPublication()
@@ -90,7 +90,21 @@ func instantiateRuntimeClone(out reflect.Value, source Sprite) *SpriteImpl {
 	userState := snapshotSpriteUserFields(out)
 	runMain(outPtr.Main)
 	restoreSpriteUserFields(userState)
+	if !shapes.addClonedShape(src, dest) {
+		return nil
+	}
 	return dest
+}
+
+func (p *SpriteImpl) discardUnpublishedClone() {
+	if p.isDestroyed() {
+		// Main can still register handlers or use components after DeleteThisClone.
+		p.clearHandlers()
+		p.components.destroyComponents()
+	} else {
+		p.destroy()
+	}
+	p.Stop(ThisSprite)
 }
 
 func instantiateStageSprite(out reflect.Value, source Sprite, properties spriteOverrides) (*SpriteImpl, Sprite) {

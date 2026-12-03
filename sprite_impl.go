@@ -132,7 +132,10 @@ func (p *SpriteImpl) destroy() {
 	p.setVisible(false)
 	p.clearHandlers()
 	p.components.destroyComponents()
-	p.g.scene.removeShape(p)
+	if !p.g.scene.removeShape(p) {
+		// A clone may already own a proxy while its Main is still running.
+		p.g.scene.proxies.queueDestroy(p)
+	}
 	if proxy := p.runtimeState.proxy; proxy != nil {
 		p.g.inputMgr.clickGate.Remove(proxy.GetId())
 	}
