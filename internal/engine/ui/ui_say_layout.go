@@ -17,17 +17,12 @@
 package ui
 
 import (
-	"math"
-
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
 const (
-	sayBubbleViewportInset       = 4.0
-	sayBubbleHorizontalPadding   = 30.0
-	thinkBubbleHorizontalPadding = 64.0
-	minimumSayTextWidth          = 1.0
+	sayBubbleViewportInset = 4.0
 )
 
 // SayBubbleContent is passed to Godot without Go-side formatting or wrapping.
@@ -37,10 +32,9 @@ type SayBubbleContent struct {
 }
 
 // SayBubbleLayoutContext snapshots the camera and display state needed to
-// convert a sprite point into a UI tail anchor and a local width constraint.
+// convert a sprite point into a UI tail anchor.
 type SayBubbleLayoutContext struct {
 	clampPosition  bool
-	windowScale    float64
 	cameraPosition mathf.Vec2
 	worldViewScale float64
 	sayRenderScale mathf.Vec2
@@ -48,16 +42,15 @@ type SayBubbleLayoutContext struct {
 	viewportRight  float64
 }
 
-// SayBubbleLayout contains only the Go-owned placement data and the text width
-// constraint. Godot measures the real font and determines the rendered width
-// and height. isLeft means that the tail is on the left and the body extends
-// to the right.
+// SayBubbleLayout contains only the Go-owned placement and content decisions.
+// Godot measures the real font and determines the rendered width and height.
+// isLeft means that the tail is on the left and the body extends to the right.
 type SayBubbleLayout struct {
-	position     mathf.Vec2
-	isLeft       bool
-	content      SayBubbleContent
-	renderScale  mathf.Vec2
-	maxTextWidth float64
+	position          mathf.Vec2
+	isLeft            bool
+	content           SayBubbleContent
+	renderScale       mathf.Vec2
+	fitTextToViewport bool
 }
 
 // NewSayBubbleContent preserves the caller's text exactly for Godot layout.
@@ -78,8 +71,8 @@ func NewSayBubbleLayoutContext(winSize mathf.Vec2) SayBubbleLayoutContext {
 	)
 }
 
-// NewLayout resolves the tail anchor and the maximum local Label width. It does
-// not measure text or choose a rendered bubble size.
+// NewLayout resolves the tail anchor and direction. It does not measure text or
+// choose a rendered bubble size.
 func (c SayBubbleLayoutContext) NewLayout(
 	worldPosition mathf.Vec2,
 	spriteSize mathf.Vec2,
@@ -103,22 +96,12 @@ func (c SayBubbleLayoutContext) NewLayout(
 	}
 
 	isLeft := position.X <= 0
-	availableViewWidth := float64(position.X) - (c.viewportLeft + sayBubbleViewportInset)
-	if isLeft {
-		availableViewWidth = c.viewportRight - sayBubbleViewportInset - float64(position.X)
-	}
-	maxLocalOuterWidth := math.Max(1, availableViewWidth) * c.windowScale /
-		math.Max(math.Abs(float64(renderScale.X)), 1e-9)
-	horizontalPadding := sayBubbleHorizontalPadding
-	if content.style == StyleThink {
-		horizontalPadding = thinkBubbleHorizontalPadding
-	}
 	return SayBubbleLayout{
-		position:     position,
-		isLeft:       isLeft,
-		content:      content,
-		renderScale:  renderScale,
-		maxTextWidth: math.Max(minimumSayTextWidth, maxLocalOuterWidth-horizontalPadding),
+		position:          position,
+		isLeft:            isLeft,
+		content:           content,
+		renderScale:       renderScale,
+		fitTextToViewport: c.clampPosition,
 	}
 }
 
@@ -128,7 +111,7 @@ func (l SayBubbleLayout) Equal(other SayBubbleLayout) bool {
 		l.isLeft == other.isLeft &&
 		l.content == other.content &&
 		l.renderScale == other.renderScale &&
-		l.maxTextWidth == other.maxTextWidth
+		l.fitTextToViewport == other.fitTextToViewport
 }
 
 func newSayBubbleLayoutContext(
@@ -142,7 +125,6 @@ func newSayBubbleLayoutContext(
 	windowScale = validWindowScale(windowScale)
 	return SayBubbleLayoutContext{
 		clampPosition:  clampPosition,
-		windowScale:    windowScale,
 		cameraPosition: cameraPosition,
 		worldViewScale: float64(cameraZoom.X) / windowScale,
 		sayRenderScale: calculateSayRenderScale(winSize, baseSize, cameraZoom, windowScale),

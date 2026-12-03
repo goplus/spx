@@ -34,9 +34,41 @@ type uiRenderSpy struct {
 	colors       map[gdx.Object]mathf.Color
 	rotations    map[gdx.Object]float64
 	maxTextWidth map[gdx.Object]float64
+	bubbleTypes  map[gdx.Object]int64
+	bubbleFit    map[gdx.Object]bool
 }
 
 type uiRenderCamera struct{ gdx.ICameraMgr }
+
+func TestUiSaySceneOnlyChangesTheRootType(t *testing.T) {
+	parsed := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
+	if got := parsed.nodeTypes["."]; got != "SpxSayBubble" {
+		t.Fatalf("UiSay root type = %q, want SpxSayBubble", got)
+	}
+	for _, path := range []string{"VL", "VR", "VLThink", "VRThink"} {
+		if got := parsed.nodeTypes[path]; got != "VBoxContainer" {
+			t.Errorf("%s type = %q, want VBoxContainer", path, got)
+		}
+	}
+	if _, ok := parsed.nodeTypes["LayoutClamp"]; ok {
+		t.Fatal("UiSay scene must not add a LayoutClamp node")
+	}
+	for _, path := range []string{"VL/BG", "VR/BG", "VLThink/BG", "VRThink/BG"} {
+		if got := parsed.nodeTypes[path]; got != "PanelContainer" {
+			t.Errorf("%s type = %q, want PanelContainer", path, got)
+		}
+	}
+	for _, path := range []string{"VLThink/HC", "VRThink/HC"} {
+		if got := parsed.nodeTypes[path]; got != "HBoxContainer" {
+			t.Errorf("%s type = %q, want HBoxContainer", path, got)
+		}
+	}
+	for _, path := range []string{"VLThink/HC/TextureRect", "VRThink/HC/TextureRect"} {
+		if got := parsed.nodeTypes[path]; got != "TextureRect" {
+			t.Errorf("%s type = %q, want TextureRect", path, got)
+		}
+	}
+}
 
 func TestSayBubbleContentIsPreservedForGodot(t *testing.T) {
 	message := "  Ahhhhhhhh!!!!  \nsecond line"
@@ -46,7 +78,7 @@ func TestSayBubbleContentIsPreservedForGodot(t *testing.T) {
 	}
 }
 
-func TestSayBubbleLayoutResolvesAnchorDirectionAndWidthLimit(t *testing.T) {
+func TestSayBubbleLayoutResolvesAnchorDirectionAndFitPolicy(t *testing.T) {
 	context := newSayBubbleLayoutContext(
 		mathf.NewVec2(480, 360),
 		mathf.NewVec2(480, 360),
@@ -66,8 +98,8 @@ func TestSayBubbleLayoutResolvesAnchorDirectionAndWidthLimit(t *testing.T) {
 	if say.isLeft {
 		t.Fatal("an anchor on the right half must use the right-tail template")
 	}
-	if say.maxTextWidth != 482 {
-		t.Fatalf("say max text width = %v, want 482", say.maxTextWidth)
+	if !say.fitTextToViewport {
+		t.Fatal("clamped bubbles must fit text to the viewport")
 	}
 
 	think := context.NewLayout(
@@ -79,8 +111,8 @@ func TestSayBubbleLayoutResolvesAnchorDirectionAndWidthLimit(t *testing.T) {
 	if !think.isLeft {
 		t.Fatal("an anchor on the left half must use the left-tail template")
 	}
-	if think.maxTextWidth != 626 {
-		t.Fatalf("think max text width = %v, want 626", think.maxTextWidth)
+	if !think.fitTextToViewport {
+		t.Fatal("clamped think bubbles must fit text to the viewport")
 	}
 }
 
@@ -101,18 +133,18 @@ func TestSayBubbleLayoutClampsOnlyTheTailAnchor(t *testing.T) {
 	if layout.position != mathf.NewVec2(46, 310) {
 		t.Fatalf("clamped anchor = %v, want (46, 310)", layout.position)
 	}
-	if layout.maxTextWidth != 62 {
-		t.Fatalf("max text width = %v, want 62", layout.maxTextWidth)
+	if !layout.fitTextToViewport {
+		t.Fatal("clamped layout must enable Godot viewport fitting")
 	}
 }
 
 func TestSayBubbleLayoutEqualityTracksRenderedInputs(t *testing.T) {
 	base := SayBubbleLayout{
-		position:     mathf.NewVec2(1, 2),
-		isLeft:       true,
-		content:      NewSayBubbleContent("hello", StyleSay),
-		renderScale:  mathf.NewVec2(1, 1),
-		maxTextWidth: 200,
+		position:          mathf.NewVec2(1, 2),
+		isLeft:            true,
+		content:           NewSayBubbleContent("hello", StyleSay),
+		renderScale:       mathf.NewVec2(1, 1),
+		fitTextToViewport: true,
 	}
 	changes := []func(*SayBubbleLayout){
 		func(l *SayBubbleLayout) { l.position.X++ },
@@ -120,7 +152,7 @@ func TestSayBubbleLayoutEqualityTracksRenderedInputs(t *testing.T) {
 		func(l *SayBubbleLayout) { l.content.message = "other" },
 		func(l *SayBubbleLayout) { l.content.style = StyleThink },
 		func(l *SayBubbleLayout) { l.renderScale.X++ },
-		func(l *SayBubbleLayout) { l.maxTextWidth++ },
+		func(l *SayBubbleLayout) { l.fitTextToViewport = false },
 	}
 	if !base.Equal(base) {
 		t.Fatal("identical layouts must compare equal")
@@ -136,34 +168,29 @@ func TestSayBubbleLayoutEqualityTracksRenderedInputs(t *testing.T) {
 
 func TestSayBubbleRenderingDelegatesTextMeasurementToGodot(t *testing.T) {
 	mgr := setupUIRendering(t)
-	node := func(id gdx.Object) *UiNode { n := &UiNode{}; n.SetId(id); return n }
-	say := &UiSay{variants: [4]sayNodes{
-		{node(2), node(3)}, {node(4), node(5)}, {node(6), node(7)}, {node(8), node(9)},
-	}}
+	say := &UiSay{}
 	say.SetId(1)
 	message := "Ahhhhhhhh!!!!  keep spaces"
 	layout := SayBubbleLayout{
-		position:     mathf.NewVec2(5, 7),
-		isLeft:       false,
-		content:      NewSayBubbleContent(message, StyleSay),
-		renderScale:  mathf.NewVec2(2, 3),
-		maxTextWidth: 123.5,
+		position:          mathf.NewVec2(5, 7),
+		isLeft:            false,
+		content:           NewSayBubbleContent(message, StyleSay),
+		renderScale:       mathf.NewVec2(2, 3),
+		fitTextToViewport: true,
 	}
 
 	say.SetTextLayout(layout)
-	if mgr.text[5] != message || mgr.maxTextWidth[5] != 123.5 {
-		t.Fatalf("Godot layout input = text %q, width %v", mgr.text[5], mgr.maxTextWidth[5])
+	if mgr.text[1] != message || mgr.bubbleTypes[1] != 1 {
+		t.Fatalf("Godot bubble input = text %q, type %d", mgr.text[1], mgr.bubbleTypes[1])
+	}
+	if !mgr.bubbleFit[1] {
+		t.Fatal("Godot bubble did not receive the viewport fitting policy")
 	}
 	if got := mgr.positions[1]; got != mathf.NewVec2(240, 146) {
 		t.Fatalf("rendered anchor = %v, want (240, 146)", got)
 	}
 	if mgr.scales[1] != layout.renderScale {
 		t.Fatalf("rendered scale = %v, want %v", mgr.scales[1], layout.renderScale)
-	}
-	for id, visible := range map[gdx.Object]bool{2: false, 4: true, 6: false, 8: false} {
-		if mgr.visible[id] != visible {
-			t.Fatalf("variant %d visibility = %v, want %v", id, mgr.visible[id], visible)
-		}
 	}
 }
 
@@ -197,6 +224,15 @@ func (m *uiRenderSpy) SetTextMaxWidth(id gdx.Object, text string, maxWidth float
 	m.SetText(id, text)
 	m.maxTextWidth[id] = maxWidth
 	return maxWidth
+}
+
+func (m *uiRenderSpy) SetSayBubbleText(id gdx.Object, bubbleType int64, text string) {
+	m.SetText(id, text)
+	m.bubbleTypes[id] = bubbleType
+}
+
+func (m *uiRenderSpy) SetSayBubbleFitTextToViewport(id gdx.Object, enabled bool) {
+	m.bubbleFit[id] = enabled
 }
 
 func (m *uiRenderSpy) SetPosition(id gdx.Object, v mathf.Vec2) { m.positions[id] = v }
@@ -238,6 +274,7 @@ func setupUIRendering(t *testing.T) *uiRenderSpy {
 		positions:    map[gdx.Object]mathf.Vec2{}, scales: map[gdx.Object]mathf.Vec2{},
 		sizes: map[gdx.Object]mathf.Vec2{}, colors: map[gdx.Object]mathf.Color{},
 		rotations: map[gdx.Object]float64{}, maxTextWidth: map[gdx.Object]float64{},
+		bubbleTypes: map[gdx.Object]int64{}, bubbleFit: map[gdx.Object]bool{},
 	}
 	gdx.UiMgr, gdx.CameraMgr = mgr, uiRenderCamera{}
 	engine.SetWindowScale(2)

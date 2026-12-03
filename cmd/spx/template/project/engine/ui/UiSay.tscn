@@ -5,7 +5,7 @@
 [ext_resource type="Theme" uid="uid://dwkpqcpxkug0i" path="res://engine/theme/ui_think.tres" id="4_ng6xm"]
 [ext_resource type="Texture2D" uid="uid://b1i713cetvi0h" path="res://engine/textures/say/bubble@3x.png" id="5_ng6xm"]
 
-[node name="Say" type="Control"]
+[node name="Say" type="SpxSayBubble"]
 layout_mode = 3
 mouse_filter = 2
 anchors_preset = 0

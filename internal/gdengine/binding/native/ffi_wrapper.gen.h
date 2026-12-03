@@ -1836,6 +1836,18 @@ void cgo_callfn_GDExtensionSpxUiSetTextMaxWidth(const GDExtensionSpxUiSetTextMax
 	}
 	fn(obj, text, max_width, ret_val);
 }
+void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBubbleText fn, GdObj obj, GdInt bubble_type, GdString text) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, bubble_type, text);
+}
+void cgo_callfn_GDExtensionSpxUiSetSayBubbleFitTextToViewport(const GDExtensionSpxUiSetSayBubbleFitTextToViewport fn, GdObj obj, GdBool enabled) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, enabled);
+}
 void cgo_callfn_GDExtensionSpxUiSetListItems(const GDExtensionSpxUiSetListItems fn, GdObj obj, GdString label, GdArray items, GdColor color) {
 	if (!fn) {
 		return;
