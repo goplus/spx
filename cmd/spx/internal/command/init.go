@@ -50,10 +50,7 @@ func (cmd *CmdTool) Init() (err error) {
 	if err != nil {
 		return fmt.Errorf("failed to resolve target path: %w", err)
 	}
-	// A shared gate also covers aliases of a directory on case-insensitive
-	// filesystems. Keep its sidecar out of project sources and asset archives.
-	lease, err := (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(context.Background(),
-		filepath.Join(runtimebundle.DefaultCacheRoot(), "init-locks", "scaffold"))
+	lease, err := acquireInitLock(context.Background())
 	if err != nil {
 		return fmt.Errorf("lock project initialization: %w", err)
 	}
@@ -96,4 +93,18 @@ func (cmd *CmdTool) Init() (err error) {
 	logInfof("Initialized SPX project successfully")
 	logInfof("Run 'spx run' to start your project")
 	return nil
+}
+
+// Share one gate across project aliases and scaffold links for each user.
+// Init already uses the temp directory for backups and needs no runtime cache.
+func acquireInitLock(ctx context.Context) (runtimebundle.LockLease, error) {
+	temp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return nil, err
+	}
+	dir, err := initLockDir(temp)
+	if err != nil {
+		return nil, err
+	}
+	return (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(ctx, filepath.Join(dir, "scaffold"))
 }
