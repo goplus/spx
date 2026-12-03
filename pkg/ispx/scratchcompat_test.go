@@ -187,7 +187,8 @@ setBackdrop scratchcompat.ResolveBackdropIndex(this, selector)
 		"Actor.spx": []byte(`import "github.com/goplus/spx/v4/pkg/scratchcompat"
 selector := "2"
 setCostume scratchcompat.ResolveCostumeIndex(this, selector)
-setCostume scratchcompat.ResolveCostumeIndex(this, costumeIndex)
+costumeNumber := costumeIndex + 1
+setCostume scratchcompat.ResolveCostumeIndex(this, costumeNumber)
 setBackdrop scratchcompat.ResolveBackdropIndex(this.Game, selector)
 `),
 	}); err != nil {
