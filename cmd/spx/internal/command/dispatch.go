@@ -55,7 +55,7 @@ type commandSpec struct {
 var commandSpecs = []commandSpec{
 	{name: "help", group: "Basic Commands", summary: "Display help information"},
 	{name: "version", group: "Basic Commands", summary: "Display version information"},
-	{name: "init", group: "Project Management", summary: "Create a project in the current directory", run: (*CmdTool).Init},
+	{name: "init", group: "Project Management", summary: "Create a project in the current or specified directory", run: (*CmdTool).Init},
 	{name: "clear", group: "Project Management", summary: "Clear the project", setup: pathSetup, run: (*CmdTool).Clear},
 	{name: "clearbuild", group: "Project Management", summary: "Clear build artifacts", setup: pathSetup, run: (*CmdTool).ClearBuild},
 	{name: "build", group: "Development & Building", summary: "Build the dynamic library", setup: projectSetup, build: dllBuild},

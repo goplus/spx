@@ -559,40 +559,71 @@ fi
 	}
 }
 
-func TestInitCreatesProjectScaffold(t *testing.T) {
-	for _, mode := range []string{"current", "relative", "absolute"} {
-		t.Run(mode, func(t *testing.T) {
+func TestRunCmdInitCreatesProjectScaffold(t *testing.T) {
+	absolute := filepath.Join(t.TempDir(), "new project")
+	for _, tt := range []struct {
+		name   string
+		args   []string
+		target string
+	}{
+		{"default", nil, "."},
+		{"relative", []string{"nested/new game"}, "nested/new game"},
+		{"absolute", []string{absolute}, absolute},
+		{"explicit flag", []string{"--path", "by-flag"}, "by-flag"},
+		{"flags before path", []string{"-v=false", "by-name"}, "by-name"},
+		{"after terminator", []string{"--", "-demo"}, "-demo"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			t.Chdir(root)
-			target, projectDir := ".", root
-			if mode != "current" {
-				projectDir = filepath.Join(root, "nested", "project")
-				target = filepath.Join("nested", "project")
-				if mode == "absolute" {
-					target = projectDir
-				}
-			} else {
-				for _, name := range []string{"go.mod", "main.spx", "assets/index.json"} {
-					writeCommandTestFile(t, filepath.Join(projectDir, name), "stale")
-				}
+			files := []string{"go.mod", "main.spx", "assets/index.json"}
+			for _, name := range files {
+				writeCommandTestFile(t, name, "existing source")
 			}
+			setTestCommandLine(t, append([]string{"spx", "init"}, tt.args...)...)
 			const module = "module example.com/new-game\n\ngo 1.23\n"
-			cmd := &CmdTool{Args: ExtraArgs{Path: target}, GoModTemplate: module}
-			if err := cmd.Init(); err != nil {
+			cmd := &CmdTool{GoModTemplate: module}
+			if err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project"); err != nil {
 				t.Fatal(err)
 			}
-			if got := readTestFile(t, filepath.Join(projectDir, "go.mod")); got != module {
+			assertWorkingDirectory(t, root)
+			if tt.target != "." {
+				for _, name := range files {
+					if readTestFile(t, name) != "existing source" {
+						t.Errorf("init modified %s in the caller's directory", name)
+					}
+				}
+			}
+			if got := readTestFile(t, filepath.Join(tt.target, "go.mod")); got != module {
 				t.Fatalf("go.mod = %q, want %q", got, module)
 			}
-			main := readTestFile(t, filepath.Join(projectDir, "main.spx"))
+			main := readTestFile(t, filepath.Join(tt.target, "main.spx"))
 			if !strings.Contains(main, "onStart => {") || !strings.Contains(main, `println("Hello, SPX!")`) {
 				t.Fatalf("main.spx is missing the startup example: %q", main)
 			}
-			index := readTestFile(t, filepath.Join(projectDir, "assets", "index.json"))
+			index := readTestFile(t, filepath.Join(tt.target, "assets", "index.json"))
 			if !strings.Contains(index, `"width":480`) || !strings.Contains(index, `"height":360`) {
 				t.Fatalf("project dimensions are missing: %q", index)
 			}
-			assertWorkingDirectory(t, root)
+		})
+	}
+}
+
+func TestRunCmdInitRejectsInvalidTargetBeforeWriting(t *testing.T) {
+	for _, args := range [][]string{
+		{"first", "second"}, {"--path", "first", "second"}, {"--path=.", "second"},
+		{""}, {"--path="},
+	} {
+		t.Run(strings.Join(args, ","), func(t *testing.T) {
+			root := t.TempDir()
+			t.Chdir(root)
+			setTestCommandLine(t, append([]string{"spx", "init"}, args...)...)
+			if err := (&CmdTool{}).RunCmd("spx", ".spx", "test", embed.FS{}, "", "project"); err == nil {
+				t.Error("init accepted ambiguous or empty target")
+			}
+			if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+				t.Errorf("invalid init created files: %v, %v", entries, err)
+			}
 		})
 	}
 }

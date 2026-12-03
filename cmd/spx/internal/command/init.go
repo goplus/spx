@@ -24,23 +24,12 @@ import (
 
 // Init creates a project in the target path.
 func (cmd *CmdTool) Init() error {
-	targetPath := cmd.Args.Path
-	if targetPath == "." {
-		var err error
-		targetPath, err = os.Getwd()
-		if err != nil {
-			return fmt.Errorf("failed to get current directory: %w", err)
-		}
-	} else {
-		var err error
-		targetPath, err = filepath.Abs(targetPath)
-		if err != nil {
-			return fmt.Errorf("failed to resolve target path: %w", err)
-		}
-
-		if err := os.MkdirAll(targetPath, 0755); err != nil {
-			return fmt.Errorf("failed to create target directory: %w", err)
-		}
+	targetPath, err := filepath.Abs(cmd.Args.Path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve target path: %w", err)
+	}
+	if err := os.MkdirAll(targetPath, 0o755); err != nil {
+		return fmt.Errorf("failed to create target directory: %w", err)
 	}
 
 	logInfof("Initializing SPX project in: %s", targetPath)

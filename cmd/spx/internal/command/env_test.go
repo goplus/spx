@@ -376,7 +376,7 @@ func TestProjectImportTimeout(t *testing.T) {
 
 func TestRunCmdRejectsInvalidTargetBeforeClearing(t *testing.T) {
 	for _, command := range []string{"clear", "clearbuild"} {
-		for _, targetKind := range []string{"missing", "file"} {
+		for _, targetKind := range []string{"missing", "file", "positional", "empty"} {
 			t.Run(command+"/"+targetKind, func(t *testing.T) {
 				root := t.TempDir()
 				t.Chdir(root)
@@ -389,10 +389,16 @@ func TestRunCmdRejectsInvalidTargetBeforeClearing(t *testing.T) {
 					writeCommandTestFile(t, name, "keep")
 				}
 				target := filepath.Join(root, "invalid-target")
-				if targetKind == "file" {
+				args := []string{"--path", target}
+				switch targetKind {
+				case "file":
 					writeCommandTestFile(t, target, "file")
+				case "positional":
+					args = []string{target}
+				case "empty":
+					args = []string{"--path="}
 				}
-				setTestCommandLine(t, "spx", command, "--path", target)
+				setTestCommandLine(t, append([]string{"spx", command}, args...)...)
 
 				err := (&CmdTool{}).RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
 				if err == nil {
