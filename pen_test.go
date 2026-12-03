@@ -1182,14 +1182,19 @@ func TestSyncPenCanvasToWorldFlushesPendingCommandsFirst(t *testing.T) {
 func TestTilemapSyncsPenCanvasAfterWorldSize(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		load   func(*Game, string)
+		load   func(*testing.T, *Game, string)
 		events []string
 	}{
-		{"setup", func(game *Game, path string) {
-			game.tilemapMgr.loadMap(path)
-			game.setupAudioAndTilemap(&coreproject.ProjectConfig{})
+		{"setup", func(t *testing.T, game *Game, path string) {
+			project := &coreproject.ProjectConfig{TilemapPath: path}
+			plan, err := game.prepareProject(game.tilemapMgr.fs, project, reflect.Value{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			game.tilemapMgr.applyLoadedMap(plan.tilemap)
+			game.setupAudioAndTilemap(project)
 		}, []string{"tiles", "canvas"}},
-		{"dynamic load", func(game *Game, path string) {
+		{"dynamic load", func(_ *testing.T, game *Game, path string) {
 			game.penSyncBuffer = internalengine.NewPenSyncBuffer(1)
 			game.queuePenMove(1, mathf.NewVec2(10, 20))
 			game.LoadTilemap(path)
@@ -1197,7 +1202,7 @@ func TestTilemapSyncsPenCanvasAfterWorldSize(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			game, penSpy, cameraSpy, tilemapPath := newPenCanvasTilemapTestGame(t)
-			tt.load(game, tilemapPath)
+			tt.load(t, game, tilemapPath)
 			if game.displayState.WorldWidth != 96 || game.displayState.WorldHeight != 48 {
 				t.Fatalf("world size = %dx%d, want 96x48", game.displayState.WorldWidth, game.displayState.WorldHeight)
 			}

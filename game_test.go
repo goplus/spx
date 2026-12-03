@@ -1882,18 +1882,49 @@ func TestLoadStageWithNativeTilemapSkipsBackdrops(t *testing.T) {
 	}
 }
 
-func TestTilemapLoadAndEmptyBounds(t *testing.T) {
+func TestLoadTilemapPreservesActiveMapOnReadFailure(t *testing.T) {
+	pen := setupSpyPenMgr(t)
+	previousScene, previousParser := pkgengine.SceneMgr, pkgengine.TilemapparserMgr
+	scene, parser := &tilemapUnloadSceneMgr{}, &gameTestTilemapparserMgr{}
+	pkgengine.SceneMgr, pkgengine.TilemapparserMgr = scene, parser
+	t.Cleanup(func() { pkgengine.SceneMgr, pkgengine.TilemapparserMgr = previousScene, previousParser })
+
 	var game Game
-	files := gameTestFS{"map.json": `{"tilemap":{"layers":[]}}`}
-	game.tilemapMgr.g, game.tilemapMgr.fs = &game, files
-	game.tilemapMgr.loadMap("map.json")
-	if game.TilemapName() != "map" {
-		t.Fatalf("map name=%q", game.TilemapName())
+	game.tilemapMgr.g = &game
+	game.tilemapMgr.fs = gameTestFS{
+		"active/tilemap.json":   "{}",
+		"active/decorator.json": "{}",
+		"broken.json":           "{",
+		"broken/tilemap.json":   "{",
+		"replacement.json":      "{}",
 	}
-	game.tilemapMgr.loadMap("")
-	if game.TilemapName() != "map" {
-		t.Fatal("empty path replaced map")
+	game.LoadTilemap("active")
+	for _, path := range []string{"missing.json", "broken.json", "missing", "broken"} {
+		t.Run(path, func(t *testing.T) {
+			defer func() {
+				if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), "Failed to load tilemap JSON file "+path) {
+					t.Fatalf("unexpected load result: %v", got)
+				}
+				if game.TilemapName() != "active" || parser.destroyCalls != 0 || scene.clearCalls != 0 || pen.canvasCalls != 1 {
+					t.Fatalf("failed replacement left map %q, native destroys %d, scene clears %d, canvas updates %d", game.TilemapName(), parser.destroyCalls, scene.clearCalls, pen.canvasCalls)
+				}
+			}()
+			game.LoadTilemap(path)
+		})
 	}
+	game.LoadTilemap("replacement.json")
+	if game.TilemapName() != "replacement" || parser.destroyCalls != 1 || scene.clearCalls != 1 || pen.canvasCalls != 2 {
+		t.Fatal("valid replacement did not unload the native map once and apply the new map")
+	}
+	game.LoadTilemap("")
+	if game.TilemapName() != "" || parser.destroyCalls != 1 || scene.clearCalls != 2 || pen.canvasCalls != 3 {
+		t.Fatal("empty path did not unload the legacy map and refresh the canvas")
+	}
+}
+
+func TestEmptyTilemapBoundsPreserveWorldSize(t *testing.T) {
+	var game Game
+	game.tilemapMgr.g = &game
 	game.displayState.WorldWidth, game.displayState.WorldHeight = 480, 360
 	for _, raw := range []string{`{}`, `{"tilemap":{"layers":[{"tile_data":[]}]}}`, `null`} {
 		var data *tm.TscnMapData
@@ -1906,12 +1937,6 @@ func TestTilemapLoadAndEmptyBounds(t *testing.T) {
 			t.Fatal("empty bounds changed world")
 		}
 	}
-	defer func() {
-		if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), "Failed to load tilemap") {
-			t.Fatalf("missing map panic=%v", got)
-		}
-	}()
-	game.tilemapMgr.loadMap("missing.json")
 }
 
 func TestTilemapDecoratorCoordinates(t *testing.T) {
