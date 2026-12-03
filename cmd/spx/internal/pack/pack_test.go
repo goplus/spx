@@ -574,7 +574,7 @@ func TestPackProjectChecksSourceChildrenInBracketedFolder(t *testing.T) {
 
 func TestCollectProjectEntriesSkipsBuildMetadataAndOutputAliases(t *testing.T) {
 	rootDir := t.TempDir()
-	for _, name := range []string{".git", "project/generated.go", "assets/project/cache", "assets/.git/config", "assets/keep.png", "assets/keep.png.import", "nested/keep.txt", "archive.zip"} {
+	for _, name := range []string{".git", "project/generated.go", "assets/project/cache", "assets/.git/config", "assets/keep.png", "assets/keep.png.import", ".temp/keep", "go.sum", "xgo_autogen.go", "nested/go.sum", "nested/keep.txt", "archive.zip"} {
 		writeTestFile(t, filepath.Join(rootDir, name), name)
 	}
 	output := filepath.Join(rootDir, "archive.zip")
@@ -589,7 +589,7 @@ func TestCollectProjectEntriesSkipsBuildMetadataAndOutputAliases(t *testing.T) {
 	for _, entry := range entries {
 		got = append(got, filepath.ToSlash(entry.relPath))
 	}
-	if want := []string{"assets", "assets/keep.png", "nested", "nested/keep.txt"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"assets", "assets/keep.png", "nested", "nested/go.sum", "nested/keep.txt"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("collected = %q, want %q", got, want)
 	}
 	for _, tc := range []struct{ name, base, destination string }{

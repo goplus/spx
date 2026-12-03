@@ -51,15 +51,18 @@ var webExportModes = []struct {
 func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	projectRoot := t.TempDir()
 	t.Chdir(projectRoot)
-	for name, data := range map[string]string{
-		"main.spx":          "onStart => {}\n",
-		"assets/index.json": "{}\n",
-		"go.sum":            "existing sums\n",
-		".temp/keep":        "session",
-		"project/old.txt":   "stale",
-	} {
-		writeCommandTestFile(t, filepath.Join(projectRoot, name), data)
+	preserved := map[string]string{
+		"go.sum":                      "existing sums\n",
+		".temp/keep":                  "session",
+		"xgo_autogen.go":              "generated source",
+		"project/.builds/pc/game.pck": "desktop package",
 	}
+	for name, data := range preserved {
+		writeCommandTestFile(t, name, data)
+	}
+	writeCommandTestFile(t, "main.spx", "onStart => {}\n")
+	writeCommandTestFile(t, "assets/index.json", "{}\n")
+	writeCommandTestFile(t, "project/.builds/web/old.txt", "stale web file")
 
 	goPath := t.TempDir()
 	binDir := filepath.Join(goPath, "bin")
@@ -93,16 +96,31 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 			t.Fatalf("exported %s = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(projectRoot, "project", ".godot", "gdspx_web_server.py")); err != nil {
-		t.Fatalf("web server template is missing: %v", err)
+	if _, err := os.Stat(filepath.Join(webDir, "old.txt")); !os.IsNotExist(err) {
+		t.Fatalf("stale web output remains: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(projectRoot, "project", "old.txt")); !os.IsNotExist(err) {
-		t.Fatalf("stale web project file remains: %v", err)
-	}
-	for _, name := range []string{"go.sum", ".temp"} {
-		if _, err := os.Stat(filepath.Join(projectRoot, name)); !os.IsNotExist(err) {
-			t.Fatalf("transient %s remains: %v", name, err)
+	for name, want := range preserved {
+		if got := readTestFile(t, filepath.Join(projectRoot, name)); got != want {
+			t.Fatalf("export changed %s: got %q, want %q", name, got, want)
 		}
+	}
+
+	config := filepath.Join(projectRoot, "project", "project.godot")
+	if got := readTestFile(t, config); !strings.Contains(got, "config/name=") {
+		t.Fatalf("missing Godot scaffold: %q", got)
+	}
+	writeCommandTestFile(t, config, "existing desktop configuration")
+	server := filepath.Join(projectRoot, "project", ".godot", "gdspx_web_server.py")
+	initialServer := readTestFile(t, server)
+	writeCommandTestFile(t, server, "outdated script")
+	if err := cmd.ExportWeb(); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTestFile(t, config); got != "existing desktop configuration" {
+		t.Fatalf("second export replaced project settings: %q", got)
+	}
+	if got := readTestFile(t, server); got != initialServer {
+		t.Fatalf("second export did not refresh the server script: %q", got)
 	}
 
 	archive, err := zip.OpenReader(filepath.Join(webDir, "game.zip"))
@@ -119,7 +137,7 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 			t.Fatalf("game.zip is missing %s", name)
 		}
 	}
-	for _, name := range []string{"go.sum", ".temp/", ".temp/keep", "project/old.txt"} {
+	for _, name := range []string{"go.sum", ".temp/", ".temp/keep", "xgo_autogen.go", "project/.builds/pc/game.pck"} {
 		if found[name] {
 			t.Fatalf("game.zip contains transient %s", name)
 		}
@@ -593,31 +611,16 @@ func TestWebExportRejectsMissingModeOverlay(t *testing.T) {
 	for _, tc := range webExportModes {
 		t.Run(tc.mode, func(t *testing.T) {
 			cmd := newWebExportFixture(t, tc.mode)
+			previous := filepath.Join(cmd.WebDir, "index.html")
+			writeCommandTestFile(t, previous, "last successful export")
 			cmd.PlatformFS = commonWebPlatformFS
 			t.Setenv("WECHAT_DEV_TOOLS", "")
 			err := tc.export(cmd)
 			if !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "template/platform/web"+tc.mode) {
 				t.Fatalf("missing mode overlay = %v, want original missing-source error", err)
 			}
-			switch tc.mode {
-			case webWorkerMode:
-				if _, err := os.Stat(filepath.Join(cmd.WebDir, "__worker")); !os.IsNotExist(err) {
-					t.Fatalf("failed overlay retained worker staging: %v", err)
-				}
-				if got := readTestFile(t, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); got != "runtime();" {
-					t.Fatalf("failed overlay changed worker runtime: %q", got)
-				}
-			case webMinigameMode:
-				if got := readTestFile(t, filepath.Join(cmd.WebDir+"_bck", "engine.wasm")); got != "engine wasm" {
-					t.Fatalf("failed overlay changed raw engine: %q", got)
-				}
-				if _, err := os.Stat(filepath.Join(cmd.WebDir, "engine")); !os.IsNotExist(err) {
-					t.Fatalf("failed overlay continued preparing minigame engine: %v", err)
-				}
-			case webMiniprogramMode:
-				if got := readTestFile(t, filepath.Join(cmd.WebDir, "lab", "debug.txt")); got != "debug only" {
-					t.Fatalf("failed overlay continued removing lab assets: %q", got)
-				}
+			if got := readTestFile(t, previous); got != "last successful export" {
+				t.Fatalf("failed export changed the published entry: %q", got)
 			}
 			cmd.PlatformFS = webExportTestFS
 			if err := tc.export(cmd); err != nil {
@@ -681,7 +684,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 			case "protected generated directory":
 				writeCommandTestFile(t, filepath.Join(cmd.ProjectDir, "keep"), "original export")
 				restrictCommandTestPath(t, cmd.ProjectDir, 0o500)
-				want = "failed to remove project directory"
+				want = "failed to create web export directory"
 			case "interpreter":
 				if err := os.RemoveAll(filepath.Join(cmd.GoBinPath, "ispx")); err != nil {
 					t.Fatal(err)
@@ -740,7 +743,7 @@ func TestWebExportCommonFailuresStopBeforeBuildAndPack(t *testing.T) {
 			}
 			writeCommandTestFile(t, template, "not a directory")
 		}},
-		{"project template", "failed to copy web project template", fs.ErrNotExist, func(t *testing.T, cmd *CmdTool, template string) {
+		{"project template", "prepare web project template", fs.ErrNotExist, func(t *testing.T, cmd *CmdTool, template string) {
 			cmd.ProjectFS = embed.FS{}
 		}},
 		{"missing HTML", "failed to rename web entry page", fs.ErrNotExist, func(t *testing.T, cmd *CmdTool, template string) {
@@ -785,11 +788,6 @@ func TestWebExportCommonFailuresStopBeforeBuildAndPack(t *testing.T) {
 					t.Fatalf("failed preparation reached later export step %s: %v", path, err)
 				}
 			}
-			if tc.name == "HTML destination is directory" {
-				if got := readTestFile(t, filepath.Join(cmd.WebDir, "index.html", "keep")); got != "original" {
-					t.Fatalf("failed rename changed destination: %q", got)
-				}
-			}
 		})
 	}
 }
@@ -817,7 +815,7 @@ func TestWebExportFailureCleanup(t *testing.T) {
 				want = "missing worker hook anchor"
 			case "minigame workspace":
 				cmd.PlatformFS = conflictingMinigamePlatformFS
-				want = "failed to create " + filepath.Join(cmd.WebDir, "engine")
+				want = "failed to create "
 			case "minigame overlay":
 				cmd.PlatformFS = commonWebPlatformFS
 				want = "failed to copy web overlay"
@@ -839,66 +837,61 @@ func TestWebExportFailureCleanup(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("export error = %v, want %q", err, want)
 			}
-			if mode == webWorkerMode {
-				if _, err := os.Stat(filepath.Join(cmd.WebDir, "__worker")); !os.IsNotExist(err) {
-					t.Fatalf("failed worker export retained staging directory: %v", err)
-				}
-				if scenario == "worker patch" && readTestFile(t, filepath.Join(cmd.WebDir, "engine.js")) != "unrecognized engine" {
-					t.Fatal("failed patch changed engine source")
-				}
-				if scenario == "worker overlay" {
-					var pathErr *os.PathError
-					if !errors.As(err, &pathErr) {
-						t.Fatalf("worker cleanup lost the copy error: %v", err)
-					}
-					if got := readTestFile(t, filepath.Join(cmd.WebDir, "engine.js")); got != readTestFile(t, filepath.Join(template, "engine.js")) {
-						t.Fatalf("failed overlay changed engine source: %q", got)
-					}
-					if got := readTestFile(t, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); got != "runtime();" {
-						t.Fatalf("failed overlay moved worker runtime: %q", got)
-					}
-				}
-			} else if scenario == "minigame workspace" || scenario == "minigame overlay" {
-				backup := cmd.WebDir + "_bck"
-				if got := readTestFile(t, filepath.Join(backup, "engine.wasm")); got != "engine wasm" {
-					t.Fatalf("failed workspace preparation changed raw engine: %q", got)
-				}
-				if len(readTestFile(t, filepath.Join(backup, "game.zip"))) == 0 {
-					t.Fatal("failed workspace preparation lost the project archive")
-				}
-				if scenario == "minigame workspace" {
-					if got := readTestFile(t, filepath.Join(cmd.WebDir, "engine")); got != "conflicting engine file\n" {
-						t.Fatalf("failed workspace preparation overwrote conflicting template: %q", got)
-					}
-				}
-			} else if scenario == "minigame engine" {
-				backup := cmd.WebDir + "_bck"
-				if len(readTestFile(t, filepath.Join(backup, "game.zip"))) == 0 {
-					t.Fatal("failed engine preparation lost the project archive")
-				}
-				if got := readTestFile(t, filepath.Join(backup, "game.js")); got != "game();" {
-					t.Fatalf("failed engine preparation changed raw JS: %q", got)
-				}
+			// No failed intermediate is served or left for the next export.
+			entries, err := os.ReadDir(filepath.Dir(cmd.WebDir))
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("failed export left output or staging: %v, %v", entries, err)
+			}
+			if scenario == "minigame engine" {
 				writeCommandTestFile(t, filepath.Join(template, "engine.wasm"), "engine wasm")
 				t.Setenv("WECHAT_DEV_TOOLS", "")
 				if err := cmd.ExportMinigame(); err != nil {
 					t.Fatalf("retry after restoring missing engine: %v", err)
 				}
-				archive, err := zip.OpenReader(filepath.Join(cmd.WebDir, "engine", "game.zip"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer archive.Close()
-				for name, want := range map[string]string{"main.spx": "onStart => {}\n", "assets/index.json": "{}"} {
-					if data, err := fs.ReadFile(archive, name); err != nil || string(data) != want {
-						t.Fatalf("retried archive entry %s = %q, %v; want %q", name, data, err, want)
-					}
-				}
-				if _, err := os.Stat(backup); !os.IsNotExist(err) {
-					t.Fatalf("successful retry retained raw backup: %v", err)
-				}
 			}
 		})
+	}
+}
+
+func TestConcurrentWebExportsPublishOneCompleteBundle(t *testing.T) {
+	cmd := newWebExportFixture(t, webNormalMode)
+	normal := filepath.Join(cmd.GoBinPath, "gdspxrttest_webnormal")
+	mini := filepath.Join(cmd.GoBinPath, "gdspxrttest_webminiprogram")
+	writeCommandTestFile(t, filepath.Join(normal, "engine.html"), "normal")
+	writeCommandTestFile(t, filepath.Join(mini, "engine.html"), "mini")
+	done := make(chan error, 2)
+	go func() { done <- cmd.ExportWeb() }()
+	go func() { done <- cmd.ExportMiniprogram() }()
+	for range 2 {
+		if err := <-done; err != nil {
+			t.Errorf("concurrent export: %v", err)
+		}
+	}
+	winner := readTestFile(t, filepath.Join(cmd.WebDir, "index.html"))
+	if winner != "normal" && winner != "mini" {
+		t.Fatalf("unexpected published entry: %q", winner)
+	}
+	for _, item := range []struct{ entry, overlay string }{{"normal", "normal.txt"}, {"mini", "mini.txt"}} {
+		exists := winner == item.entry
+		_, err := os.Stat(filepath.Join(cmd.WebDir, item.overlay))
+		if (err == nil) != exists || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
+			t.Fatalf("entry and overlay %s disagreed: expected overlay=%v, stat=%v", item.overlay, exists, err)
+		}
+	}
+}
+
+func TestPublishWebRestoresPreviousDirectory(t *testing.T) {
+	root := t.TempDir()
+	final, previous := filepath.Join(root, "web"), filepath.Join(root, "previous")
+	writeCommandTestFile(t, filepath.Join(final, "index.html"), "working")
+	if err := replaceWebDirectoryWithBackup(filepath.Join(root, "missing"), final, previous); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("publish missing stage = %v", err)
+	}
+	if got := readTestFile(t, filepath.Join(final, "index.html")); got != "working" {
+		t.Fatalf("previous export after rollback = %q", got)
+	}
+	if _, err := os.Stat(previous); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("left backup after rollback: %v", err)
 	}
 }
 
