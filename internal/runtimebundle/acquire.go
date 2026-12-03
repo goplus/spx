@@ -65,11 +65,41 @@ type acquireLimitWriter struct {
 // AcquireFile downloads or reuses one file, verifies it, and keeps a shared
 // use lease while the returned descriptor is read.
 func AcquireFile(ctx context.Context, root string, spec FetchSpec) (*AcquiredFile, error) {
-	_, err := acquirePath(ctx, root, spec)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := validateAcquireSpec(spec); err != nil {
+		return nil, err
+	}
+	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+		return nil, fmt.Errorf("runtimebundle: acquisition root must be absolute and clean: %q", root)
+	}
+	cacheRoot, err := openOrCreateCacheRoot(root, defaultPermissions())
+	if err != nil {
+		return nil, fmt.Errorf("runtimebundle: pin acquisition root: %w", err)
+	}
+	defer cacheRoot.Close()
+
+	if file, err := openAcquiredFile(ctx, root, cacheRoot, spec, !spec.Offline); file != nil || err != nil {
+		return file, err
+	}
+	// A publisher holds this per-asset lock until it has acquired its read
+	// lease. Other cold callers then recheck under a shared lease, without
+	// waiting for that first reader to close. The reserved double lock suffix
+	// keeps the publication lock distinct from every asset and its use lock.
+	publishKey := lockSidecarPath(fmt.Sprintf("%x", sha256.Sum256([]byte(foldedName(spec.Name)))))
+	publish, err := acquirePlatformRootFileLock(ctx, root, cacheRoot, publishKey, lockExclusive)
 	if err != nil {
 		return nil, err
 	}
-	return openAcquiredFile(ctx, root, spec)
+	defer publish.Close()
+	if file, err := openAcquiredFile(ctx, root, cacheRoot, spec, true); file != nil || err != nil {
+		return file, err
+	}
+	if err := publishAsset(ctx, root, cacheRoot, spec); err != nil {
+		return nil, err
+	}
+	return openAcquiredFile(ctx, root, cacheRoot, spec, false)
 }
 
 func (f *AcquiredFile) Read(p []byte) (int, error) {
@@ -139,21 +169,14 @@ func (w *acquireLimitWriter) Write(data []byte) (int, error) {
 	return n, nil
 }
 
-// openAcquiredFile revalidates the cached asset while acquiring its shared use
-// lease: another writer may have replaced the file after acquisition completed.
-func openAcquiredFile(ctx context.Context, root string, spec FetchSpec) (*AcquiredFile, error) {
-	cacheRoot, err := openOrCreateCacheRoot(root, defaultPermissions())
-	if err != nil {
-		return nil, fmt.Errorf("runtimebundle: pin acquisition root for use: %w", err)
-	}
-	defer cacheRoot.Close()
+// A repairable verification failure returns a nil file so AcquireFile can publish.
+func openAcquiredFile(ctx context.Context, root string, cacheRoot *os.Root, spec FetchSpec, allowMiss bool) (acquired *AcquiredFile, err error) {
 	lease, err := acquirePlatformRootFileLock(ctx, root, cacheRoot, spec.Name, lockShared)
 	if err != nil {
 		return nil, fmt.Errorf("runtimebundle: acquire shared lock for asset %q: %w", spec.Name, err)
 	}
-	closeLease := true
 	defer func() {
-		if closeLease {
+		if acquired == nil {
 			_ = lease.Close()
 		}
 	}()
@@ -162,72 +185,50 @@ func openAcquiredFile(ctx context.Context, root string, spec FetchSpec) (*Acquir
 	}
 	file, err := openVerifiedAcquireRootFile(cacheRoot, spec.Name, spec.Size, spec.SHA256)
 	if err != nil {
+		if spec.Offline && errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w for %q (URL: %s)", ErrOfflineCacheMiss, spec.Name, spec.URL)
+		}
+		if allowMiss {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("runtimebundle: verify acquired asset %q for use: %w", spec.Name, err)
 	}
 	if err := checkPinnedRootPath(root, cacheRoot); err != nil {
 		_ = file.Close()
 		return nil, err
 	}
-	closeLease = false
 	return &AcquiredFile{file: file, lease: lease}, nil
 }
 
-func acquirePath(ctx context.Context, root string, spec FetchSpec) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	if err := validateAcquireSpec(spec); err != nil {
-		return "", err
-	}
-	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
-		return "", fmt.Errorf("runtimebundle: acquisition root must be absolute and clean: %q", root)
-	}
-	cacheRoot, err := openOrCreateCacheRoot(root, defaultPermissions())
-	if err != nil {
-		return "", fmt.Errorf("runtimebundle: pin acquisition root: %w", err)
-	}
-	defer cacheRoot.Close()
+// publishAsset rechecks the target under its exclusive use lock. Older cache
+// clients may have updated it between the shared and exclusive leases.
+func publishAsset(ctx context.Context, root string, cacheRoot *os.Root, spec FetchSpec) (err error) {
 	lease, err := acquirePlatformRootFileLock(ctx, root, cacheRoot, spec.Name, lockExclusive)
 	if err != nil {
-		return "", fmt.Errorf("runtimebundle: acquire lock for asset %q: %w", spec.Name, err)
+		return err
 	}
-	defer lease.Close()
-	if err := checkPinnedRootPath(root, cacheRoot); err != nil {
-		return "", err
-	}
-	return acquireLockedPath(ctx, root, cacheRoot, spec)
-}
+	defer func() { err = errors.Join(err, lease.Close()) }()
 
-// acquireLockedPath requires the caller to hold the asset's exclusive lock.
-func acquireLockedPath(ctx context.Context, root string, cacheRoot *os.Root, spec FetchSpec) (string, error) {
 	path := filepath.Join(root, spec.Name)
 	if info, err := cacheRoot.Lstat(spec.Name); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", fmt.Errorf("%w: cached asset %q is not a regular non-symlink file", ErrUnsafeArchive, path)
+			return fmt.Errorf("%w: cached asset %q is not a regular non-symlink file", ErrUnsafeArchive, path)
 		}
 		if err := verifyAcquireRootFile(cacheRoot, spec.Name, spec.Size, spec.SHA256); err == nil {
-			if err := checkPinnedRootPath(root, cacheRoot); err != nil {
-				return "", err
-			}
-			return path, nil
-		} else if spec.Offline {
-			return "", fmt.Errorf("runtimebundle: offline cached asset %q failed verification: %w", path, err)
+			return checkPinnedRootPath(root, cacheRoot)
 		}
 	} else if !os.IsNotExist(err) {
-		return "", fmt.Errorf("runtimebundle: inspect cached asset %q: %w", path, err)
-	}
-	if spec.Offline {
-		return "", fmt.Errorf("%w for %q (URL: %s)", ErrOfflineCacheMiss, spec.Name, spec.URL)
+		return fmt.Errorf("runtimebundle: inspect cached asset %q: %w", path, err)
 	}
 	if spec.Fetch == nil {
-		return "", fmt.Errorf("runtimebundle: no fetcher for %q", spec.Name)
+		return fmt.Errorf("runtimebundle: no fetcher for %q", spec.Name)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	tmpName, tmp, err := newAcquireRootTemp(cacheRoot)
 	if err != nil {
-		return "", fmt.Errorf("runtimebundle: create temporary asset %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: create temporary asset %q: %w", spec.Name, err)
 	}
 	defer func() {
 		_ = tmp.Close()
@@ -235,42 +236,36 @@ func acquireLockedPath(ctx context.Context, root string, cacheRoot *os.Root, spe
 	}()
 	limiter := &acquireLimitWriter{destination: tmp, remaining: spec.Size}
 	if err := spec.Fetch(ctx, spec.URL, limiter); err != nil {
-		return "", fmt.Errorf("runtimebundle: fetch %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: fetch %q: %w", spec.Name, err)
 	}
 	if limiter.exceeded {
-		return "", errAcquireSizeLimit
+		return errAcquireSizeLimit
 	}
 	if err := checkPinnedRootPath(root, cacheRoot); err != nil {
-		return "", err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return err
 	}
 	if err := tmp.Sync(); err != nil {
-		return "", fmt.Errorf("runtimebundle: sync downloaded asset %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: sync downloaded asset %q: %w", spec.Name, err)
 	}
 	if err := tmp.Close(); err != nil {
-		return "", fmt.Errorf("runtimebundle: close downloaded asset %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: close downloaded asset %q: %w", spec.Name, err)
 	}
 	if err := verifyAcquireRootFile(cacheRoot, tmpName, spec.Size, spec.SHA256); err != nil {
-		return "", fmt.Errorf("runtimebundle: verify downloaded asset %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: verify downloaded asset %q: %w", spec.Name, err)
 	}
 	if err := checkPinnedRootPath(root, cacheRoot); err != nil {
-		return "", err
+		return err
 	}
 	if err := replaceAcquireRootFile(cacheRoot, tmpName, spec.Name); err != nil {
-		return "", fmt.Errorf("runtimebundle: publish downloaded asset %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: publish downloaded asset %q: %w", spec.Name, err)
 	}
 	if err := syncRootDir(cacheRoot); err != nil {
-		return "", fmt.Errorf("runtimebundle: sync acquired asset directory %q: %w", spec.Name, err)
+		return fmt.Errorf("runtimebundle: sync acquired asset directory %q: %w", spec.Name, err)
 	}
-	if err := verifyAcquireRootFile(cacheRoot, spec.Name, spec.Size, spec.SHA256); err != nil {
-		return "", fmt.Errorf("runtimebundle: verify published asset %q: %w", spec.Name, err)
-	}
-	if err := checkPinnedRootPath(root, cacheRoot); err != nil {
-		return "", err
-	}
-	return path, nil
+	return checkPinnedRootPath(root, cacheRoot)
 }
 
 func validateAcquireSpec(spec FetchSpec) error {
