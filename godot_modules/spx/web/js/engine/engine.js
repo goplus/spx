@@ -74,8 +74,6 @@ const Engine = (function () {
 	const preloader = new Preloader();
 
 	let loadPromise = null;
-	let loadPath = '';
-	let initPromise = null;
 
 	/**
 	 * @classdesc The ``Engine`` class provides methods for loading and starting exported projects on the Web. For default export
@@ -91,6 +89,14 @@ const Engine = (function () {
 	function Engine(initConfig) { // eslint-disable-line no-shadow
 		this.config = new InternalConfig(initConfig);
 		this.rtenv = null;
+		this.initPromise = null;
+	}
+
+	function clearModule(engine, module) {
+		if (engine.rtenv !== module) return;
+		engine.rtenv = null;
+		engine.initPromise = null;
+		if (globalScope['Module'] === module) globalScope['Module'] = null;
 	}
 
 	/**
@@ -104,8 +110,11 @@ const Engine = (function () {
 	 */
 	Engine.load = function (basePath, size) {
 		if (loadPromise == null) {
-			loadPath = basePath;
-			loadPromise = preloader.loadPromise(`${loadPath}.wasm`, size, true);
+			const loading = preloader.loadPromise(`${basePath}.wasm`, size, true);
+			loadPromise = loading;
+			loading.catch(() => {
+				if (loadPromise === loading) loadPromise = null;
+			});
 			requestAnimationFrame(preloader.animateProgress);
 		}
 		return loadPromise;
@@ -136,49 +145,41 @@ const Engine = (function () {
 			 * @return {Promise} A ``Promise`` that resolves once the engine is loaded and initialized.
 			 */
 			init: function () {
-				if(initPromise != null){
-					return Promise.resolve();
+				if (this.initPromise) {
+					return this.initPromise;
 				}
-				loadPath = this.config.executable;
-				if(typeof miniEngine !== 'undefined' && miniEngine){
-					loadPath = "js/"+loadPath;
-				}
-				const me = this;
-				function doInit() {
-					// Care! Promise chaining is bogus with old emscripten versions.
-					// This caused a regression with the Mono build (which uses an older emscripten version).
-					// Make sure to test that when refactoring.
-					return new Promise(function (resolve, reject) {
-						// Now proceed with Godot and other logic
-						let gdmodule = me.config.getModuleConfig(loadPath, me.config.wasmEngine);
-						Godot(gdmodule).then(function (module) {
-							globalScope['Module'] = module;
-							const paths = me.config.persistentPaths;
-							// ---- WASM Crash Hook ----
-							module['onAbort'] = function (msg) {
-								console.error("[Godot WASM Crashed] ", msg);
-								window.dispatchEvent(new CustomEvent("godot-wasm-crash", {
-									detail: msg
-								}));
-							};
-							if (typeof miniEngine === 'undefined' || !miniEngine){
-								module['initFS'](paths).then(function (err) {
-									me.rtenv = module;
-									if (me.config.unloadAfterInit) {
-										Engine.unload();
-									}
-									resolve();
-								});
-							}else{
-								me.rtenv = module;
-								resolve();
-							}
-						});
-					});
-				}
+				const mini = typeof miniEngine !== 'undefined' && miniEngine;
+				const base = (mini ? 'js/' : '') + this.config.executable;
 				preloader.setProgressFunc(this.config.onProgress);
-				initPromise = doInit();
-				return initPromise;
+				const initializeFS = async (module) => {
+					this.rtenv = module;
+					globalScope['Module'] = module;
+					module['onAbort'] = (msg) => {
+						if (this.rtenv !== module || globalScope['Module'] !== module) return;
+						console.error("[Godot WASM Crashed] ", msg);
+						window.dispatchEvent(new CustomEvent("godot-wasm-crash", { detail: msg }));
+					};
+					if (!mini) {
+						await module['initFS'](this.config.persistentPaths);
+						if (this.config.unloadAfterInit) Engine.unload();
+					}
+				};
+				this.initPromise = new Promise((resolve, reject) => {
+					const config = this.config.getModuleConfig(base, this.config.wasmEngine, reject);
+					// Older Emscripten modules can be thenable. Only resolve with FS completion.
+					Godot(config).then(module => resolve(initializeFS(module)), reject);
+				}).catch((error) => {
+					this.discardStartup();
+					throw error;
+				});
+				return this.initPromise;
+			},
+
+			// Release the unstarted module, including its persistent FS mounts.
+			discardStartup: function () {
+				const module = this.rtenv;
+				clearModule(this, module);
+				if (module && module['onExit']) module['onExit'](1);
 			},
 
 			/**
@@ -270,58 +271,31 @@ const Engine = (function () {
 			 * @param {EngineConfig} override An optional configuration override.
 			 * @return {Promise} Promise that resolves once the engine started.
 			 */
-			start: function (override) {
+			start: async function (override) {
 				this.config.update(override);
-				const me = this;
+				await this.init();
+				const module = this.rtenv;
+				if (!module) {
+					throw new Error('The engine must be initialized before it can be started');
+				}
+				module['setRecorderCanvas'](this.config.canvas);
+				module['initConfig'](this.config.getGodotConfig(() => clearModule(this, module)));
 
-				return me.init().then(function () {
-					if (!me.rtenv) {
-						return Promise.reject(new Error('The engine must be initialized before it can be started'));
+				// gdspx is loaded before the other extensions.
+				if (this.config.gdextensionLibs.length) {
+					if (!module['loadDynamicLibrary']) {
+						throw new Error('GDExtension libraries are not supported by this engine version. '
+							+ 'Enable "Extensions Support" for your export preset and/or build your custom template with "dlink_enabled=yes".');
 					}
-
-					me.rtenv['setRecorderCanvas'](me.config.canvas);
-
-					initPromise = null
-					let config = {};
-					try {
-						config = me.config.getGodotConfig(function () {
-							me.rtenv = null;
-						});
-					} catch (e) {
-						return Promise.reject(e);
-					}
-					// Godot configuration.
-					me.rtenv['initConfig'](config);
-
-					// Preload GDExtension libraries.
-					if (me.config.gdextensionLibs.length > 0 && !me.rtenv['loadDynamicLibrary']) {
-						return Promise.reject(new Error('GDExtension libraries are not supported by this engine version. '
-							+ 'Enable "Extensions Support" for your export preset and/or build your custom template with "dlink_enabled=yes".'));
-					}
-					let libs = [];
-					me.config.gdextensionLibs.forEach(function (lib) {
-						// gdspx is special, it must be loaded before the others.
-						if(lib.startsWith('gdspx')) {
-							console.log('Loading gdspx dynamic library:', lib);
-							return
-						}
-						libs.push(me.rtenv['loadDynamicLibrary'](lib, { 'loadAsync': true }));
-					});
-					function executeMainLogic() {
-						return new Promise(function (resolve, reject) {
-							preloader.preloadedFiles.forEach(function (file) {
-								me.rtenv['copyToFS'](file.path, file.buffer);
-							});
-							preloader.preloadedFiles.length = 0; // Clear memory
-							me.rtenv['callMain'](me.config.args);
-							initPromise = null;
-							me.installServiceWorker();
-							resolve();
-						});
-					}
-					return executeMainLogic();
-
-				});
+					const libs = this.config.gdextensionLibs.filter(lib => !lib.startsWith('gdspx'));
+					await Promise.all(libs.map(lib => module['loadDynamicLibrary'](lib, { 'loadAsync': true })));
+				}
+				for (const file of preloader.preloadedFiles) {
+					module['copyToFS'](file.path, file.buffer);
+				}
+				preloader.preloadedFiles.length = 0;
+				module['callMain'](this.config.args);
+				this.installServiceWorker();
 			},
 
 			/**
@@ -429,6 +403,7 @@ const Engine = (function () {
 		Engine.prototype = proto;
 		// Closure compiler exported instance methods.
 		Engine.prototype['init'] = Engine.prototype.init;
+		Engine.prototype['discardStartup'] = Engine.prototype.discardStartup;
 		Engine.prototype['preloadFile'] = Engine.prototype.preloadFile;
 		Engine.prototype['getPThread'] = Engine.prototype.getPThread;
 		Engine.prototype['unpackEngineData'] = Engine.prototype.unpackEngineData;

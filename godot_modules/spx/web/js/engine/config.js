@@ -285,9 +285,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 	 * @ignore
 	 * @param {string} loadPath
 	 * @param {(!ArrayBuffer|!ArrayBufferView)} buffer
+	 * @param {function(*)} onError
 	 */
-	Config.prototype.getModuleConfig = function (loadPath, buffer) {
-		let curBuffer = buffer
+	Config.prototype.getModuleConfig = function (loadPath, buffer, onError) {
 		return {
 			'print': this.onPrint,
 			'printErr': this.onPrintError,
@@ -295,9 +295,9 @@ const InternalConfig = function (initConfig) { // eslint-disable-line no-unused-
 			'noExitRuntime': false,
 			'dynamicLibraries': [`${loadPath}.side.wasm`].concat(this.gdextensionLibs),
 			'instantiateWasm': function (imports, onSuccess) {
-				WebAssembly.instantiate(curBuffer, imports).then((result) => {
+				WebAssembly.instantiate(buffer, imports).then((result) => {
 					onSuccess(result['instance'], result['module']);
-				});
+				}).catch(onError);
 				return {};
 			},
 			'locateFile': function (path) {
