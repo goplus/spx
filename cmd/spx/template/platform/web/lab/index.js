@@ -644,27 +644,20 @@ function buildCaptureSimilarityResult(score, detail) {
 
 async function computeCaptureSimilarity(leftFile, rightFile) {
 	if (!leftFile || !rightFile) {
-		if (leftFile || rightFile) {
-			return {
-				status: 'missing',
-				badgeClass: 'capture-compare-score capture-compare-score-missing',
-				badgeText: leftFile ? 'Missing run' : 'Missing baseline',
-				detail: '',
-				score: null,
-			}
-		}
 		return {
 			status: 'missing',
 			badgeClass: 'capture-compare-score capture-compare-score-missing',
-			badgeText: 'No pair',
+			badgeText: leftFile ? 'Missing run' : 'Missing baseline',
 			detail: '',
 			score: null,
 		}
 	}
 
-	const leftBitmap = await loadCaptureBitmap(leftFile)
-	const rightBitmap = await loadCaptureBitmap(rightFile)
+	let leftBitmap
+	let rightBitmap
 	try {
+		leftBitmap = await loadCaptureBitmap(leftFile)
+		rightBitmap = await loadCaptureBitmap(rightFile)
 		const leftSize = formatCaptureBitmapSize(leftBitmap.width, leftBitmap.height)
 		const rightSize = formatCaptureBitmapSize(rightBitmap.width, rightBitmap.height)
 		const sizeNote = leftSize === rightSize
@@ -703,22 +696,21 @@ async function computeCaptureSimilarity(leftFile, rightFile) {
 			detail: error && error.message ? error.message : 'Unknown image compare error',
 		}
 	} finally {
-		if (typeof leftBitmap.close === 'function') {
-			leftBitmap.close()
-		}
-		if (typeof rightBitmap.close === 'function') {
-			rightBitmap.close()
-		}
+		leftBitmap?.close?.()
+		rightBitmap?.close?.()
 	}
 }
 
-async function buildCaptureComparisons(names, baselineFiles, runFiles) {
-	return await Promise.all(names.map(async (name) => ({
-		name,
-		baseline: baselineFiles.get(name),
-		run: runFiles.get(name),
-		similarity: await computeCaptureSimilarity(baselineFiles.get(name), runFiles.get(name)),
-	})))
+function buildCaptureComparisons(baselineFiles, runFiles) {
+	const names = Array.from(new Set([
+		...baselineFiles.keys(),
+		...runFiles.keys(),
+	])).sort((left, right) => left.localeCompare(right))
+	return Promise.all(names.map(async (name) => {
+		const baseline = baselineFiles.get(name)
+		const run = runFiles.get(name)
+		return { name, baseline, run, similarity: await computeCaptureSimilarity(baseline, run) }
+	}))
 }
 
 function createCaptureCompareFileCell(name, similarity) {
@@ -874,11 +866,7 @@ async function readCaptureCompare(rootHandle, project, session) {
 
 	const baselineFiles = await listCaptureFiles(baselineDir)
 	const runFiles = await listCaptureFiles(runDir)
-	const names = Array.from(new Set([
-		...baselineFiles.keys(),
-		...runFiles.keys(),
-	])).sort((left, right) => left.localeCompare(right))
-	const comparisons = await buildCaptureComparisons(names, baselineFiles, runFiles)
+	const comparisons = await buildCaptureComparisons(baselineFiles, runFiles)
 	return { runLabel, comparisons }
 }
 

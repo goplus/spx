@@ -65,7 +65,7 @@ function lab() {
     const state = vm.runInContext('captureState', context)
     state.project = { projectKey: 'demo' }
     return {
-        state, urls, refresh: context.refreshCaptureCompare,
+        state, urls, context, refresh: context.refreshCaptureCompare,
         schedule: context.scheduleCaptureCompareRefresh, runTimer: () => timer(),
         summary: () => nodes.get('captureCompareSummary').textContent,
     }
@@ -82,6 +82,38 @@ async function pauseRefresh(page, name) {
     await entered.promise
     return { done, resolve: fileRead.resolve, reject: fileRead.reject }
 }
+
+test('a failed frame keeps other comparisons and releases every decoded bitmap', async () => {
+    const { context } = lab()
+    const open = new Set()
+    context.createImageBitmap = async file => {
+        if (file.decodeError) throw new Error('invalid PNG')
+        open.add(file)
+        return { width: 1, height: 1, file, close: () => assert.ok(open.delete(file), 'bitmap closed twice') }
+    }
+    context.readCaptureGrayscalePixels = bitmap => {
+        if (bitmap.file.pixelError) throw new Error('unreadable canvas')
+        return [0]
+    }
+    const names = ['healthy', 'bad baseline', 'bad run', 'bad pixels']
+    const baseline = new Map()
+    const run = new Map()
+    for (const name of names) {
+        baseline.set(name, { decodeError: name === 'bad baseline' })
+        run.set(name, { decodeError: name === 'bad run', pixelError: name === 'bad pixels' })
+    }
+
+    const rows = await context.buildCaptureComparisons(baseline, run)
+    const results = new Map(rows.map(row => [row.name, row.similarity]))
+    assert.equal(results.get('healthy').score, 1)
+    for (const name of ['bad baseline', 'bad run', 'bad pixels']) {
+        const result = results.get(name)
+        assert.equal(result.status, 'error')
+        assert.equal(result.detail, name === 'bad pixels' ? 'unreadable canvas' : 'invalid PNG')
+        assert.equal(result.score, null)
+    }
+    assert.equal(open.size, 0, 'all decoded bitmaps released')
+})
 
 test('capture refresh keeps the displayed preview usable until its replacement is ready', async () => {
     const page = lab()
