@@ -34,28 +34,39 @@ type initFile struct {
 
 func (f *initFile) prepare(target string) error {
 	f.path = filepath.Join(target, filepath.FromSlash(f.name))
-	// Resolve a leaf symlink even if its destination does not exist yet. New
-	// files are created with O_EXCL, so publication cannot replace the link.
+	// Open an existing file through its original path. Only a dangling leaf
+	// link needs resolving so the missing file can be created with O_EXCL.
 	for hops := 0; ; hops++ {
-		info, err := os.Lstat(f.path)
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if info.Mode().IsRegular() {
+		info, err := os.Stat(f.path)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("%s does not resolve to a regular file", f.path)
+			}
 			break
 		}
-		if info.Mode()&os.ModeSymlink == 0 || hops >= 40 {
-			return fmt.Errorf("%s does not resolve to a regular file", f.path)
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 		link, err := os.Readlink(f.path)
+		if errors.Is(err, os.ErrNotExist) {
+			parent, _ := filepath.Split(f.path)
+			_, err = os.Stat(parent)
+			return err
+		}
 		if err != nil {
 			return err
 		}
-		if !filepath.IsAbs(link) {
-			link = filepath.Join(filepath.Dir(f.path), link)
+		if hops >= 40 {
+			return fmt.Errorf("too many symlinks resolving %s", f.path)
+		}
+		// Keep every path component for the host OS to resolve, including
+		// ".." after a directory link and a trailing directory separator.
+		if filepath.VolumeName(link) == "" {
+			base, _ := filepath.Split(f.path)
+			if len(link) > 0 && os.IsPathSeparator(link[0]) {
+				base = filepath.VolumeName(f.path)
+			}
+			link = base + link
 		}
 		f.path = link
 	}
