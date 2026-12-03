@@ -59,6 +59,9 @@ func main() {
 		if compat.ResolveCostumeIndex(resolver, "3") != 2 || compat.ResolveCostumeIndex(resolver, 3) != 2 {
 			panic("native and interpreted costume resolvers")
 		}
+		if compat.ResolveCostumeIndex(resolver, " 2.5 ") != 2 || compat.ResolveCostumeIndex(resolver, "next costume") != 1 {
+			panic("dynamic costume selectors")
+		}
 	}
 	var game spx.Game
 	var backdrop compat.BackdropResolver = &game
@@ -184,7 +187,8 @@ setBackdrop scratchcompat.ResolveBackdropIndex(this, selector)
 		"Actor.spx": []byte(`import "github.com/goplus/spx/v4/pkg/scratchcompat"
 selector := "2"
 setCostume scratchcompat.ResolveCostumeIndex(this, selector)
-setCostume scratchcompat.ResolveCostumeIndex(this, costumeIndex)
+costumeNumber := costumeIndex + 1
+setCostume scratchcompat.ResolveCostumeIndex(this, costumeNumber)
 setBackdrop scratchcompat.ResolveBackdropIndex(this.Game, selector)
 `),
 	}); err != nil {

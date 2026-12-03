@@ -16,6 +16,13 @@
 
 package scratch
 
+import (
+	"math"
+	"strconv"
+
+	"github.com/goplus/spx/v4/internal/base/numeric"
+)
+
 // WrapCostumeNumber converts a 1-based costume number to a zero-based index.
 // With no costumes, it returns the unwrapped index.
 func WrapCostumeNumber(number, count int) int {
@@ -27,4 +34,40 @@ func WrapCostumeNumber(number, count int) int {
 		}
 	}
 	return number - 1
+}
+
+// ParseCostumeIndex resolves an action or numeric string after exact name lookup.
+func ParseCostumeIndex(selector string, current, count int) int {
+	switch selector {
+	case "next costume":
+		return WrapCostumeNumber(current+2, count)
+	case "previous costume":
+		return WrapCostumeNumber(current, count)
+	}
+
+	// Keep the full precision of native integer selectors.
+	if n, err := strconv.Atoi(selector); err == nil {
+		return WrapCostumeNumber(n, count)
+	}
+	if trimNumberSpace(selector) == "" {
+		return -1
+	}
+	n, ok := parseNumber(selector)
+	if !ok {
+		return -1
+	}
+	if math.IsInf(n, 0) {
+		return 0
+	}
+	index := Round(n - 1)
+	if count > 0 {
+		width := float64(count)
+		// Scratch's wrapClamp rounds the product before subtracting it.
+		// The explicit conversion prevents a fused multiply-subtract.
+		index -= float64(math.Floor(index/width) * width)
+	}
+	if i, ok := numeric.Int(index); ok {
+		return i
+	}
+	return -1
 }

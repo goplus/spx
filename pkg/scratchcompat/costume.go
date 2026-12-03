@@ -28,9 +28,10 @@ type CostumeResolver interface {
 	ResolveCostumeIndex(costume string) int
 }
 
-// ResolveCostumeIndex resolves strings by exact name first. Numeric selectors use
-// the sprite's optional ResolveCostumeNumber(int) int method and wrap as 1-based
-// costume numbers. Unsupported selectors return -1.
+// ResolveCostumeIndex returns a zero-based index for use with setCostume.
+// Strings are resolved by exact costume name first. Whole numeric values are
+// one-based Scratch costume numbers and wrap via the sprite's optional
+// ResolveCostumeNumber(int) int method. Unsupported selectors return -1.
 func ResolveCostumeIndex(sprite CostumeResolver, selector any) int {
 	selector = scratch.UnwrapValue(selector)
 	if name, ok := selector.(string); ok {

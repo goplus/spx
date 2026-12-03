@@ -293,7 +293,7 @@ type Sprite interface {
 	CostumeName() SpriteCostumeName
 	CostumeIndex() int
 
-	// ResolveCostumeIndex resolves a costume name or 1-based integer string to an index.
+	// ResolveCostumeIndex resolves a Scratch costume name, action, or numeric string to an index.
 	//
 	// Deprecated: Use [github.com/goplus/spx/v4/pkg/scratchcompat.ResolveCostumeIndex] instead.
 	ResolveCostumeIndex(costume string) int
