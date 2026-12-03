@@ -41,6 +41,9 @@ TEST_CASE("[SceneTree][SPX] Cloud background exposes bounded contour settings") 
 	SpxCloudBackground *cloud = memnew(SpxCloudBackground);
 	SceneTree::get_singleton()->get_root()->add_child(cloud);
 	cloud->set_size(Size2(240, 100));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
 
 	CHECK(cloud->get_mouse_filter() == Control::MOUSE_FILTER_IGNORE);
 	CHECK(cloud->get_fill_color() == Color(1.0, 1.0, 1.0, 1.0));
@@ -50,6 +53,20 @@ TEST_CASE("[SceneTree][SPX] Cloud background exposes bounded contour settings") 
 	CHECK(cloud->get_bump_height() == 7.0);
 	CHECK(cloud->get_bump_spacing() == 46.0);
 	CHECK(cloud->get_hand_drawn_strength() == doctest::Approx(0.16));
+	cloud->set_fill_color(cloud->get_fill_color());
+	cloud->set_outline_color(cloud->get_outline_color());
+	cloud->set_outline_width(cloud->get_outline_width());
+	cloud->set_corner_radius(cloud->get_corner_radius());
+	cloud->set_bump_height(cloud->get_bump_height());
+	cloud->set_bump_spacing(cloud->get_bump_spacing());
+	cloud->set_hand_drawn_strength(cloud->get_hand_drawn_strength());
+
+	const Color fill(0.8, 0.9, 1.0, 1.0);
+	const Color outline(0.1, 0.2, 0.3, 1.0);
+	cloud->set_fill_color(fill);
+	cloud->set_outline_color(outline);
+	CHECK(cloud->get_fill_color() == fill);
+	CHECK(cloud->get_outline_color() == outline);
 
 	cloud->set_outline_width(-2.0);
 	cloud->set_corner_radius(0.0);
@@ -61,6 +78,18 @@ TEST_CASE("[SceneTree][SPX] Cloud background exposes bounded contour settings") 
 	CHECK(cloud->get_bump_height() == 0.0);
 	CHECK(cloud->get_bump_spacing() == 8.0);
 	CHECK(cloud->get_hand_drawn_strength() == doctest::Approx(0.6));
+
+	cloud->set_size(Size2(10, 0));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	cloud->set_size(Size2(1200, 300));
+	cloud->set_size(Size2(240, 100));
+	cloud->set_size(Size2(40, 30));
+	cloud->set_size(Size2(1, 1));
+	for (int i = 0; i < 3; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
 
 	memdelete(cloud);
 }

@@ -109,6 +109,16 @@ TEST_CASE("[SceneTree][SPX] UI manager configures a say bubble through its root 
 	ui->set_say_bubble_text(id, 0, "  exact text  ", 1);
 	CHECK(bubble->is_fit_text_to_viewport());
 	CHECK(label->get_text() == "  exact text  ");
+
+	const GdObj non_bubble = ui->create_label("", "unchanged");
+	ERR_PRINT_OFF;
+	ui->set_say_bubble_text(NULL_OBJECT_ID, 0, "ignored", 2);
+	ui->set_say_bubble_text(id, -1, "ignored", 3);
+	ui->set_say_bubble_text(id, 4, "ignored", 4);
+	ui->set_say_bubble_text(non_bubble, 0, "ignored", 5);
+	ERR_PRINT_ON;
+	CHECK(label->get_text() == "  exact text  ");
+	CHECK(TestSpx::take_string(ui->get_text(non_bubble)) == "unchanged");
 }
 
 TEST_CASE("[SceneTree][SPX] UI transforms styling and image flips reach the control") {

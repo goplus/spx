@@ -58,7 +58,7 @@ bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubbl
 
 	Node *parent = p_bubble->get_parent();
 	Control *active_variant = find_visible_variant(p_bubble);
-	if (parent == nullptr || active_variant == nullptr) {
+	if (active_variant == nullptr) {
 		return false;
 	}
 
@@ -116,7 +116,6 @@ bool SpxSayBubbleOverlapManager::has_bubble_in_front(SpxSayBubble *p_bubble) con
 }
 
 Control *SpxSayBubbleOverlapManager::find_visible_variant(SpxSayBubble *p_bubble) const {
-	ERR_FAIL_NULL_V(p_bubble, nullptr);
 	for (int index = 0; index < p_bubble->get_child_count(); ++index) {
 		Control *child = Object::cast_to<Control>(p_bubble->get_child(index));
 		if (child != nullptr && child->is_visible_in_tree()) {

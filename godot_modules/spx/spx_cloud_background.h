@@ -46,38 +46,15 @@ class SpxCloudBackground : public MarginContainer {
 	real_t hand_drawn_strength = 0.16;
 	int lobe_count = 0;
 
-	/*
-	 * @brief 根据当前控件尺寸重新生成闭合的手绘云朵轮廓
-	 */
 	void rebuild_contour();
-
-	/*
-	 * @brief 根据目标间距和滞回范围更新轮廓凸起数量
-	 * @param p_perimeter 基础圆角矩形的周长
-	 */
 	void update_lobe_count(real_t p_perimeter);
 
 protected:
-	/*
-	 * @brief 向 Godot ClassDB 注册云朵背景的可配置属性
-	 */
 	static void _bind_methods();
-
-	/*
-	 * @brief 响应尺寸变化和绘制通知
-	 * @param p_what Godot 发送的通知类型
-	 */
 	void _notification(int p_what);
 
 public:
-	/*
-	 * @brief 创建程序化矢量云朵背景
-	 */
 	SpxCloudBackground();
-
-	/*
-	 * @brief 销毁程序化矢量云朵背景
-	 */
 	~SpxCloudBackground();
 
 	void set_fill_color(const Color &p_color);

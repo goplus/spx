@@ -2325,13 +2325,15 @@ func (m *askTestUiMgr) newID() pkgengine.Object {
 
 type bubbleRenderTestUiMgr struct {
 	*askTestUiMgr
-	positions map[pkgengine.Object]mathf.Vec2
-	sizes     map[pkgengine.Object]mathf.Vec2
+	positions  map[pkgengine.Object]mathf.Vec2
+	sizes      map[pkgengine.Object]mathf.Vec2
+	sayUpdates int
 }
 
 func (*bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {}
 
 func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string, _ int64) {
+	m.sayUpdates++
 	m.SetText(id, text)
 }
 
@@ -3024,6 +3026,11 @@ func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatalf("text bubble was not rendered: dirty=%v text=%v", bubble.isDirty, mgr.text)
+	}
+	updates := mgr.sayUpdates
+	bubble.onUpdate()
+	if mgr.sayUpdates != updates {
+		t.Fatal("unchanged bubble was rendered again")
 	}
 	bubble.msg = "planned"
 	bubble.style = ui.StyleThink
