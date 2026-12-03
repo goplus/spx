@@ -159,16 +159,20 @@ func (b *bubbleComponent) upsertQuote(message, description string) bubbleToken {
 }
 
 func (b *bubbleComponent) stopText() {
+	b.stopTextIf(bubbleToken{})
+}
+
+// A zero token stops any text; an Ask only retires its own displayed generation.
+func (b *bubbleComponent) stopTextIf(token bubbleToken) {
 	b.mu.Lock()
 	textObj := b.textObj
-	b.textObj = nil
-	if textObj != nil {
-		textObj.timedRemovalPending = false
-	}
-	b.mu.Unlock()
-	if textObj == nil {
+	if textObj == nil || (token.bubble != nil && !textObj.matches(token)) {
+		b.mu.Unlock()
 		return
 	}
+	b.textObj = nil
+	textObj.timedRemovalPending = false
+	b.mu.Unlock()
 	b.stopBubble(textObj)
 }
 
@@ -260,9 +264,13 @@ func (b *bubbleBase) renew() bubbleToken {
 	return bubbleToken{bubble: b, generation: b.generation}
 }
 
+func (b *bubbleBase) matches(token bubbleToken) bool {
+	return token.bubble == b && token.generation == b.generation
+}
+
 // scheduleRemoval validates the token against the component's current bubble.
 func (b *bubbleBase) scheduleRemoval(token bubbleToken, frame int64) bool {
-	if token.bubble != b || token.generation != b.generation {
+	if !b.matches(token) {
 		return false
 	}
 	b.timedRemovalPending = true
