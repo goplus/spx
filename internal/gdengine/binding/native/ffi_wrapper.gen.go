@@ -356,6 +356,8 @@ type GDExtensionSpxUiDestroyNode C.GDExtensionSpxUiDestroyNode
 type GDExtensionSpxUiGetType C.GDExtensionSpxUiGetType
 type GDExtensionSpxUiSetText C.GDExtensionSpxUiSetText
 type GDExtensionSpxUiSetTextMaxWidth C.GDExtensionSpxUiSetTextMaxWidth
+type GDExtensionSpxUiSetSayBubbleText C.GDExtensionSpxUiSetSayBubbleText
+type GDExtensionSpxUiSetSayBubbleFitTextToViewport C.GDExtensionSpxUiSetSayBubbleFitTextToViewport
 type GDExtensionSpxUiSetListItems C.GDExtensionSpxUiSetListItems
 type GDExtensionSpxUiSetRange C.GDExtensionSpxUiSetRange
 type GDExtensionSpxUiGetRangeValue C.GDExtensionSpxUiGetRangeValue
@@ -3573,6 +3575,30 @@ func CallUiSetTextMaxWidth(
 	C.cgo_callfn_GDExtensionSpxUiSetTextMaxWidth(arg0, arg1, arg2, arg3, &ret_val)
 
 	return (GdFloat)(ret_val)
+}
+func CallUiSetSayBubbleText(
+	obj GdObj,
+	bubble_type GdInt,
+	text GdString,
+) {
+	arg0 := (C.GDExtensionSpxUiSetSayBubbleText)(api.SpxUiSetSayBubbleText)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdInt)(bubble_type)
+	arg3 := (C.GdString)(text)
+
+	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleText(arg0, arg1, arg2, arg3)
+
+}
+func CallUiSetSayBubbleFitTextToViewport(
+	obj GdObj,
+	enabled GdBool,
+) {
+	arg0 := (C.GDExtensionSpxUiSetSayBubbleFitTextToViewport)(api.SpxUiSetSayBubbleFitTextToViewport)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdBool)(enabled)
+
+	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleFitTextToViewport(arg0, arg1, arg2)
+
 }
 func CallUiSetListItems(
 	obj GdObj,

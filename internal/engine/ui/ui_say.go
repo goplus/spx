@@ -27,17 +27,9 @@ const (
 	StyleThink = 2
 )
 
-// sayNodes holds the UI nodes for a specific style and direction
-type sayNodes struct {
-	vbox  *UiNode
-	label *UiNode
-}
-
 // UiSay represents the UI component for displaying say and think bubbles
 type UiSay struct {
 	UiNode
-	// Ordered by style, then direction: say left/right, think left/right.
-	variants [4]sayNodes
 }
 
 // NewUiSay creates a new UiSay instance
@@ -45,50 +37,27 @@ func NewUiSay() *UiSay {
 	return engine.NewUiNode[UiSay]()
 }
 
-// OnStart binds UI nodes in the engine callback context.
-func (s *UiSay) OnStart() {
-	for i, paths := range [4]struct{ vbox, label string }{
-		{"VL", "VL/BG/Label"},
-		{"VR", "VR/BG/Label"},
-		{"VLThink", "VLThink/BG/MC/Label"},
-		{"VRThink", "VRThink/BG/MC/Label"},
-	} {
-		s.variants[i] = sayNodes{
-			vbox:  engine.BindUIForType[UiNode](s.GetId(), paths.vbox),
-			label: engine.BindUIForType[UiNode](s.GetId(), paths.label),
-		}
-	}
-
-	// Think nodes are visible by default in UiSay.tscn. Keep every variant
-	// hidden until the first layout is applied so a newly-created bubble cannot
-	// briefly render both clouds at the scene origin.
-	for _, nodes := range s.variants {
-		engine.Managers().UiMgr.SetVisible(nodes.vbox.GetId(), false)
-	}
-}
-
-// SetTextLayout places the tail anchor and lets Godot measure and wrap the text.
+// SetTextLayout passes only the anchor, direction, style, and original text.
+// SpxSayBubble owns variant selection, font measurement, wrapping, and sizing.
 func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
-	selected := sayBubbleTemplateIndex(layout.content.style, layout.isLeft)
-	selectedNodes := s.variants[selected]
-	for i, nodes := range s.variants {
-		engine.Managers().UiMgr.SetVisible(nodes.vbox.GetId(), i == selected)
-	}
-	label := selectedNodes.label.GetId()
 	engine.Managers().UiMgr.SetScale(s.GetId(), layout.renderScale)
 	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(layout.position))
-	engine.Managers().UiMgr.SetTextMaxWidth(label, layout.content.message, layout.maxTextWidth)
+	engine.Managers().UiMgr.SetSayBubbleFitTextToViewport(s.GetId(), layout.fitTextToViewport)
+	engine.Managers().UiMgr.SetSayBubbleText(
+		s.GetId(),
+		sayBubbleType(layout.content.style, layout.isLeft),
+		layout.content.message,
+	)
 }
 
-// sayBubbleTemplateIndex returns the matching VLSay, VRSay, VLThink, or
-// VRThink node index.
-func sayBubbleTemplateIndex(style int, tailOnLeft bool) int {
-	index := 0
+// sayBubbleType maps the Go layout decision to SpxSayBubbleType.
+func sayBubbleType(style int, tailOnLeft bool) int64 {
+	var bubbleType int64
 	if !tailOnLeft {
-		index++
+		bubbleType++
 	}
 	if style == StyleThink {
-		index += 2
+		bubbleType += 2
 	}
-	return index
+	return bubbleType
 }

@@ -33,7 +33,11 @@
 
 #include "../spx_list_monitor.h"
 #include "../spx_res_mgr.h"
+#include "../spx_say_bubble.h"
 #include "../spx_ui_mgr.h"
+#include "scene/gui/box_container.h"
+#include "scene/gui/label.h"
+#include "scene/gui/panel_container.h"
 #include "scene/resources/packed_scene.h"
 #include "scene/resources/theme.h"
 #include "spx_test_data.h"
@@ -82,6 +86,30 @@ TEST_CASE("[SceneTree][SPX] UI manager creates typed controls and preserves text
 	for (GdObj id : ids) {
 		CHECK(ui->get_node(id) == nullptr);
 	}
+}
+
+TEST_CASE("[SceneTree][SPX] UI manager configures a say bubble through its root node") {
+	TestSpx::EngineScene scene;
+	SpxUiMgr *ui = scene.engine->get_ui();
+	SpxSayBubble *bubble = memnew(SpxSayBubble);
+	VBoxContainer *variant = memnew(VBoxContainer);
+	variant->set_name("VL");
+	bubble->add_child(variant);
+	PanelContainer *background = memnew(PanelContainer);
+	background->set_name("BG");
+	variant->add_child(background);
+	Label *label = memnew(Label);
+	label->set_name("Label");
+	background->add_child(label);
+
+	SpxUi *wrapper = ui->on_create_node(bubble, (GdInt)ESpxUiType::Control);
+	REQUIRE(wrapper != nullptr);
+	const GdObj id = wrapper->get_gid();
+	CHECK(ui->get_node_type(bubble) == ESpxUiType::Control);
+	ui->set_say_bubble_fit_text_to_viewport(id, false);
+	ui->set_say_bubble_text(id, 0, "  exact text  ");
+	CHECK_FALSE(bubble->is_fit_text_to_viewport());
+	CHECK(label->get_text() == "  exact text  ");
 }
 
 TEST_CASE("[SceneTree][SPX] UI transforms styling and image flips reach the control") {

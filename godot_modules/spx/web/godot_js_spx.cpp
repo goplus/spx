@@ -1722,6 +1722,18 @@ void gdspx_ui_set_text_max_width(GdObj obj, GdString *text, GdFloat max_width, G
 	*ret_val = uiMgr->set_text_max_width(obj, gdspx_string_arg_1, max_width);
 }
 EMSCRIPTEN_KEEPALIVE
+void gdspx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString *text) {
+	GdString gdspx_string_arg_2 = nullptr;
+	if (!gdspx_get_string_value(text, &gdspx_string_arg_2)) {
+		return;
+	}
+	 uiMgr->set_say_bubble_text(obj, bubble_type, gdspx_string_arg_2);
+}
+EMSCRIPTEN_KEEPALIVE
+void gdspx_ui_set_say_bubble_fit_text_to_viewport(GdObj obj, GdBool enabled) {
+	 uiMgr->set_say_bubble_fit_text_to_viewport(obj, enabled);
+}
+EMSCRIPTEN_KEEPALIVE
 void gdspx_ui_set_list_items(GdObj obj, GdString *label, GdArray *items, GdColor *color) {
 	GdString gdspx_string_arg_1 = nullptr;
 	if (!gdspx_get_string_value(label, &gdspx_string_arg_1)) {
