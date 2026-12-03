@@ -213,23 +213,16 @@ func (cmd *CmdTool) adaptGoMod() error {
 		return nil
 	}
 
-	return cmd.createDefaultGoMod(cmd.TargetDir, false)
-}
-
-// createDefaultGoMod writes the default go.mod.
-func (cmd *CmdTool) createDefaultGoMod(dir string, forceWrite bool) error {
-	goModPath := filepath.Join(dir, "go.mod")
-	if !forceWrite {
-		info, err := os.Stat(goModPath)
-		if err == nil {
-			if !info.Mode().IsRegular() {
-				return fmt.Errorf("project module %q is not a regular file", goModPath)
-			}
-			return nil
+	goModPath := filepath.Join(cmd.TargetDir, "go.mod")
+	info, err := os.Stat(goModPath)
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("project module %q is not a regular file", goModPath)
 		}
-		if !os.IsNotExist(err) {
-			return err
-		}
+		return nil
+	}
+	if !os.IsNotExist(err) {
+		return err
 	}
 	return os.WriteFile(goModPath, []byte(cmd.GoModTemplate), 0o644)
 }

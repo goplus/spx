@@ -166,6 +166,34 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 	if *help {
 		cmd.Args.CmdName = "help"
 	}
+	switch cmd.Args.CmdName {
+	case "init", "clear", "clearbuild":
+		return cmd.parseProjectPath(flag.CommandLine)
+	}
+	return nil
+}
 
+func (cmd *CmdTool) parseProjectPath(flags *flag.FlagSet) error {
+	if n := flags.NArg(); n > 0 {
+		if cmd.Args.CmdName != "init" {
+			return fmt.Errorf("%s: unexpected arguments %q (use --path to select a project)", cmd.Args.CmdName, flags.Args())
+		}
+		if n > 1 {
+			return fmt.Errorf("init: expected at most one project path, got %d arguments", n)
+		}
+		var pathFlag bool
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "path" {
+				pathFlag = true
+			}
+		})
+		if pathFlag {
+			return fmt.Errorf("init: specify a project path either as an argument or with --path")
+		}
+		cmd.Args.Path = flags.Arg(0)
+	}
+	if cmd.Args.Path == "" {
+		return fmt.Errorf("%s: project path is empty", cmd.Args.CmdName)
+	}
 	return nil
 }

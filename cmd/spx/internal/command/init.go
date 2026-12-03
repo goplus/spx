@@ -17,53 +17,25 @@
 package command
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
-// Init creates a project in the target path.
-func (cmd *CmdTool) Init() error {
-	targetPath := cmd.Args.Path
-	if targetPath == "." {
-		var err error
-		targetPath, err = os.Getwd()
-		if err != nil {
-			return fmt.Errorf("failed to get current directory: %w", err)
-		}
-	} else {
-		var err error
-		targetPath, err = filepath.Abs(targetPath)
-		if err != nil {
-			return fmt.Errorf("failed to resolve target path: %w", err)
-		}
-
-		if err := os.MkdirAll(targetPath, 0755); err != nil {
-			return fmt.Errorf("failed to create target directory: %w", err)
-		}
-	}
-
-	logInfof("Initializing SPX project in: %s", targetPath)
-
-	assetsDir := filepath.Join(targetPath, "assets")
-	if err := os.MkdirAll(assetsDir, 0755); err != nil {
-		return fmt.Errorf("failed to create assets directory: %w", err)
-	}
-
-	indexJsonPath := filepath.Join(assetsDir, "index.json")
-	indexJsonContent := `
+const initIndex = `
 {
 	"map":	{
 		"width":480,
 		"height":360
 	}
 }`
-	if err := os.WriteFile(indexJsonPath, []byte(indexJsonContent), 0644); err != nil {
-		return fmt.Errorf("failed to create assets/index.json: %w", err)
-	}
 
-	mainSpxPath := filepath.Join(targetPath, "main.spx")
-	mainSpxContent := `// SPX Project Main File
+const initSource = `// SPX Project Main File
 // This is the entry point for your SPX project
 
 onStart => {
@@ -71,16 +43,79 @@ onStart => {
 	println("Project started successfully!")
 }
 `
-	if err := os.WriteFile(mainSpxPath, []byte(mainSpxContent), 0644); err != nil {
-		return fmt.Errorf("failed to create main.spx: %w", err)
+
+// Init creates a project in the target path.
+func (cmd *CmdTool) Init() (err error) {
+	target, err := filepath.Abs(cmd.Args.Path)
+	if err != nil {
+		return fmt.Errorf("failed to resolve target path: %w", err)
+	}
+	lease, err := acquireInitLock(context.Background())
+	if err != nil {
+		return fmt.Errorf("lock project initialization: %w", err)
+	}
+	defer lease.Close()
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return fmt.Errorf("failed to create target directory: %w", err)
+	}
+	logInfof("Initializing SPX project in: %s", target)
+	assets := filepath.Join(target, "assets")
+	mkdirErr := os.Mkdir(assets, 0o755)
+	if mkdirErr == nil {
+		created, statErr := initDirectoryInfo(assets)
+		if statErr != nil {
+			return statErr
+		}
+		defer func() {
+			if err != nil {
+				err = errors.Join(err, removeInitPath(assets, created))
+			}
+		}()
+	} else if info, statErr := os.Stat(assets); statErr != nil || !info.IsDir() {
+		return fmt.Errorf("failed to create assets directory: %w", mkdirErr)
 	}
 
-	if err := cmd.createDefaultGoMod(targetPath, true); err != nil {
-		return fmt.Errorf("failed to create go.mod: %w", err)
+	files := []initFile{
+		{name: "assets/index.json", contents: strings.NewReader(initIndex)},
+		{name: "main.spx", contents: strings.NewReader(initSource)},
+		{name: "go.mod", contents: strings.NewReader(cmd.GoModTemplate)},
 	}
-
+	for i := range files {
+		f := &files[i]
+		defer f.cleanup()
+		if err := f.prepare(target); err != nil {
+			return fmt.Errorf("failed to create %s: %w", f.name, err)
+		}
+	}
+	if err := publishInitFiles(files); err != nil {
+		return err
+	}
 	logInfof("Initialized SPX project successfully")
 	logInfof("Run 'spx run' to start your project")
-
 	return nil
+}
+
+// Stat the open directory to capture its file ID immediately. On Windows
+// Lstat defers that lookup until os.SameFile.
+func initDirectoryInfo(path string) (os.FileInfo, error) {
+	dir, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.Stat()
+}
+
+// Share one gate across project aliases and scaffold links for each user.
+// Init already uses the temp directory for backups and needs no runtime cache.
+func acquireInitLock(ctx context.Context) (runtimebundle.LockLease, error) {
+	temp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		return nil, err
+	}
+	dir, err := initLockDir(temp)
+	if err != nil {
+		return nil, err
+	}
+	return (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(ctx, filepath.Join(dir, "scaffold"))
 }

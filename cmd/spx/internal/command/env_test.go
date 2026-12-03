@@ -376,7 +376,7 @@ func TestProjectImportTimeout(t *testing.T) {
 
 func TestRunCmdRejectsInvalidTargetBeforeClearing(t *testing.T) {
 	for _, command := range []string{"clear", "clearbuild"} {
-		for _, targetKind := range []string{"missing", "file"} {
+		for _, targetKind := range []string{"missing", "file", "positional", "empty"} {
 			t.Run(command+"/"+targetKind, func(t *testing.T) {
 				root := t.TempDir()
 				t.Chdir(root)
@@ -389,10 +389,16 @@ func TestRunCmdRejectsInvalidTargetBeforeClearing(t *testing.T) {
 					writeCommandTestFile(t, name, "keep")
 				}
 				target := filepath.Join(root, "invalid-target")
-				if targetKind == "file" {
+				args := []string{"--path", target}
+				switch targetKind {
+				case "file":
 					writeCommandTestFile(t, target, "file")
+				case "positional":
+					args = []string{target}
+				case "empty":
+					args = []string{"--path="}
 				}
-				setTestCommandLine(t, "spx", command, "--path", target)
+				setTestCommandLine(t, append([]string{"spx", command}, args...)...)
 
 				err := (&CmdTool{}).RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
 				if err == nil {
@@ -793,6 +799,9 @@ func TestCommandsReportDeletedWorkingDirectory(t *testing.T) {
 		t.Fatalf("Getwd in removed working directory = %v", err)
 	}
 	cmd := CmdTool{Args: ExtraArgs{Path: "."}}
+	if err := cmd.Init(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init from deleted working directory: got %v, want not found", err)
+	}
 	if err := cmd.setupPaths("project"); err == nil || !strings.Contains(err.Error(), "failed to resolve target directory") {
 		t.Fatalf("deleted working directory error = %v", err)
 	}
