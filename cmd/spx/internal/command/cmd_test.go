@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/command/builderai"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
@@ -628,6 +629,110 @@ func TestRunCmdInitRejectsInvalidTargetBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestRunCmdInitPreservesFilesOnFailure(t *testing.T) {
+	for _, blocked := range []string{"read-only module", "module is a directory"} {
+		t.Run(blocked, func(t *testing.T) {
+			target := t.TempDir()
+			for _, name := range []string{"main.spx", "assets/index.json"} {
+				writeCommandTestFile(t, filepath.Join(target, name), "original "+name)
+			}
+			module := filepath.Join(target, "go.mod")
+			if blocked == "read-only module" {
+				writeCommandTestFile(t, module, "existing module")
+				if err := os.Chmod(module, 0o444); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.Chmod(module, 0o644) })
+				if file, err := os.OpenFile(module, os.O_WRONLY, 0); err == nil {
+					file.Close()
+					t.Skip("current account can write a read-only file")
+				}
+			} else if err := os.Mkdir(module, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			setTestCommandLine(t, "spx", "init", target)
+			if err := (&CmdTool{}).RunCmd("spx", ".spx", "test", embed.FS{}, "", "project"); err == nil {
+				t.Fatal("init succeeded with an unwritable module")
+			}
+			for _, name := range []string{"main.spx", "assets/index.json"} {
+				if got := readTestFile(t, filepath.Join(target, name)); got != "original "+name {
+					t.Errorf("failed init changed %s", name)
+				}
+			}
+		})
+	}
+}
+
+func TestInitRestoresPublishedFilesAfterCommitFailure(t *testing.T) {
+	for _, failure := range []string{"new path occupied", "partial write"} {
+		t.Run(failure, func(t *testing.T) {
+			target := t.TempDir()
+			files := []initFile{
+				{name: "main.spx", contents: strings.NewReader("replacement")},
+				{name: "new.spx", contents: strings.NewReader("new")},
+				{name: "go.mod", contents: strings.NewReader("new module")},
+			}
+			writeCommandTestFile(t, filepath.Join(target, "main.spx"), "original script")
+			module := filepath.Join(target, "go.mod")
+			if failure == "partial write" {
+				writeCommandTestFile(t, module, "original module")
+				files[2].contents = io.MultiReader(strings.NewReader("partial"), iotest.ErrReader(io.ErrUnexpectedEOF))
+			}
+			for i := range files {
+				t.Cleanup(files[i].cleanup)
+				if err := files[i].prepare(target); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wantModule := "original module"
+			if failure == "new path occupied" {
+				// A different creator wins the final path after preflight.
+				wantModule = "competing module"
+				writeCommandTestFile(t, module, wantModule)
+			}
+			if err := publishInitFiles(files); err == nil || !strings.Contains(err.Error(), "go.mod") {
+				t.Fatalf("publish = %v, want final file failure", err)
+			}
+			if got := readTestFile(t, files[0].path); got != "original script" {
+				t.Errorf("rollback left main.spx as %q", got)
+			}
+			if _, err := os.Lstat(files[1].path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("new file after rollback: %v", err)
+			}
+			if got := readTestFile(t, module); got != wantModule {
+				t.Errorf("after rollback go.mod = %q, want %q", got, wantModule)
+			}
+		})
+	}
+}
+
+func TestInitPreservesScaffoldLinks(t *testing.T) {
+	target := t.TempDir()
+	source := filepath.Join(target, "main.spx")
+	if err := os.Symlink("script", source); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	module := filepath.Join(target, "go.mod")
+	writeCommandTestFile(t, module, "old module")
+	alias := filepath.Join(target, "module-copy")
+	if err := os.Link(module, alias); err != nil {
+		t.Skipf("hard links unavailable: %v", err)
+	}
+	cmd := &CmdTool{Args: ExtraArgs{Path: target}, GoModTemplate: "new module"}
+	if err := cmd.Init(); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := os.Readlink(source); err != nil || link != "script" {
+		t.Fatalf("source symlink = %q, %v", link, err)
+	}
+	if got := readTestFile(t, filepath.Join(target, "script")); got != initSource {
+		t.Fatal("init did not create the source behind the link")
+	}
+	if got := readTestFile(t, alias); got != cmd.GoModTemplate {
+		t.Fatal("init broke the module hard link")
+	}
+}
+
 func TestInitReportsScaffoldWriteFailures(t *testing.T) {
 	for _, tt := range []struct {
 		name, blocked, want string
@@ -653,6 +758,11 @@ func TestInitReportsScaffoldWriteFailures(t *testing.T) {
 			}
 			if tt.file && readTestFile(t, blocked) != "occupied" {
 				t.Fatal("initialization overwrote the blocking file")
+			}
+			if tt.name == "module file" {
+				if _, err := os.Stat(filepath.Join(target, "assets")); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("failed init left new assets directory: %v", err)
+				}
 			}
 		})
 	}
