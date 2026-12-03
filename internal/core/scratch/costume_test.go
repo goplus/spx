@@ -34,3 +34,19 @@ func TestWrapCostumeNumberIntegerLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestParseCostumeIndexLargeNumbers(t *testing.T) {
+	for _, tt := range []struct {
+		selector string
+		count    int
+		want     int
+	}{
+		{"1e30", 3, 0},
+		{"-1e30", 3, 0},
+		{"1e30", 0, -1},
+	} {
+		if got := ParseCostumeIndex(tt.selector, 0, tt.count); got != tt.want {
+			t.Errorf("ParseCostumeIndex(%q, 0, %d) = %d, want %d", tt.selector, tt.count, got, tt.want)
+		}
+	}
+}

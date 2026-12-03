@@ -61,7 +61,10 @@ func ParseCostumeIndex(selector string, current, count int) int {
 	}
 	index := Round(n - 1)
 	if count > 0 {
-		index = FloorMod(index, float64(count))
+		width := float64(count)
+		// Scratch's wrapClamp rounds the product before subtracting it.
+		// The explicit conversion prevents a fused multiply-subtract.
+		index -= float64(math.Floor(index/width) * width)
 	}
 	if i, ok := numeric.Int(index); ok {
 		return i
