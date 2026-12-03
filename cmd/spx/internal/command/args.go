@@ -166,10 +166,6 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 	if *help {
 		cmd.Args.CmdName = "help"
 	}
-	switch cmd.Args.CmdName {
-	case "init", "clear", "clearbuild":
-		return cmd.parseProjectPath(flag.CommandLine)
-	}
 	return nil
 }
 
