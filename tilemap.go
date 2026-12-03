@@ -47,10 +47,15 @@ type tilemapManager struct {
 //   - A directory path (new format): "tilemaps/map1" -> uses C++ TileMapParser
 //   - A file path (old format): "tilemaps/map1.json" -> uses Go loader
 //
-// This will unload any currently loaded tilemap before loading the new one.
+// The required JSON is read and decoded before unloading the current map.
+// An empty path unloads it without selecting a replacement.
 func (p *Game) LoadTilemap(mapDir string) {
+	loaded, err := tm.Load(p.tilemapMgr.fs, mapDir)
+	if err != nil {
+		spxlog.Panicf("Failed to load tilemap JSON file %s: %v", mapDir, err)
+	}
 	p.tilemapMgr.unloadMap()
-	p.tilemapMgr.loadMap(mapDir)
+	p.tilemapMgr.applyLoadedMap(loaded)
 	p.applyTilemap()
 }
 
@@ -114,21 +119,6 @@ func (p *Game) createStaticSprite(texturePath string, pos mathf.Vec2, rot float6
 }
 
 // Loading.
-// loadMap loads a tilemap from the specified path.
-// mapDir can be either:
-//   - A directory path (new format): "tilemaps/map1" -> uses C++ TileMapParser
-//   - A file path (old format): "tilemaps/map1.json" -> uses Go loader
-func (p *tilemapManager) loadMap(mapDir string) {
-	if mapDir == "" {
-		return
-	}
-	loaded, err := tm.Load(p.fs, mapDir)
-	if err != nil {
-		spxlog.Panicf("Failed to load tilemap JSON file %s: %v", mapDir, err)
-	}
-	p.applyLoadedMap(loaded)
-}
-
 func (p *tilemapManager) applyLoadedMap(loaded tm.LoadResult) {
 	p.mapData = loaded.Data
 	p.decoratorData = loaded.DecoratorData
