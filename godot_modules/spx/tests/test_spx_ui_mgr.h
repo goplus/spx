@@ -106,7 +106,7 @@ TEST_CASE("[SceneTree][SPX] UI manager configures a say bubble through its root 
 	REQUIRE(wrapper != nullptr);
 	const GdObj id = wrapper->get_gid();
 	CHECK(ui->get_node_type(bubble) == ESpxUiType::Control);
-	ui->set_say_bubble_text(id, 0, "  exact text  ");
+	ui->set_say_bubble_text(id, 0, "  exact text  ", 1);
 	CHECK(bubble->is_fit_text_to_viewport());
 	CHECK(label->get_text() == "  exact text  ");
 }

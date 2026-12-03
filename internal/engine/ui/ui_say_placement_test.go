@@ -35,6 +35,7 @@ type uiRenderSpy struct {
 	rotations    map[gdx.Object]float64
 	maxTextWidth map[gdx.Object]float64
 	bubbleTypes  map[gdx.Object]int64
+	speechSeqs   map[gdx.Object]int64
 }
 
 type uiRenderCamera struct{ gdx.ICameraMgr }
@@ -156,9 +157,9 @@ func TestSayBubbleRenderingDelegatesTextMeasurementToGodot(t *testing.T) {
 		renderScale: mathf.NewVec2(2, 3),
 	}
 
-	say.Update(placement, message, StyleSay)
-	if mgr.text[1] != message || mgr.bubbleTypes[1] != 1 {
-		t.Fatalf("Godot bubble input = text %q, type %d", mgr.text[1], mgr.bubbleTypes[1])
+	say.Update(placement, message, StyleSay, 42)
+	if mgr.text[1] != message || mgr.bubbleTypes[1] != 1 || mgr.speechSeqs[1] != 42 {
+		t.Fatalf("Godot bubble input = text %q, type %d, sequence %d", mgr.text[1], mgr.bubbleTypes[1], mgr.speechSeqs[1])
 	}
 	if got := mgr.positions[1]; got != mathf.NewVec2(240, 146) {
 		t.Fatalf("rendered anchor = %v, want (240, 146)", got)
@@ -200,9 +201,10 @@ func (m *uiRenderSpy) SetTextMaxWidth(id gdx.Object, text string, maxWidth float
 	return maxWidth
 }
 
-func (m *uiRenderSpy) SetSayBubbleText(id gdx.Object, bubbleType int64, text string) {
+func (m *uiRenderSpy) SetSayBubbleText(id gdx.Object, bubbleType int64, text string, speechSequence int64) {
 	m.SetText(id, text)
 	m.bubbleTypes[id] = bubbleType
+	m.speechSeqs[id] = speechSequence
 }
 
 func (m *uiRenderSpy) SetPosition(id gdx.Object, v mathf.Vec2) { m.positions[id] = v }
@@ -244,7 +246,7 @@ func setupUIRendering(t *testing.T) *uiRenderSpy {
 		positions:    map[gdx.Object]mathf.Vec2{}, scales: map[gdx.Object]mathf.Vec2{},
 		sizes: map[gdx.Object]mathf.Vec2{}, colors: map[gdx.Object]mathf.Color{},
 		rotations: map[gdx.Object]float64{}, maxTextWidth: map[gdx.Object]float64{},
-		bubbleTypes: map[gdx.Object]int64{},
+		bubbleTypes: map[gdx.Object]int64{}, speechSeqs: map[gdx.Object]int64{},
 	}
 	gdx.UiMgr, gdx.CameraMgr = mgr, uiRenderCamera{}
 	engine.SetWindowScale(2)

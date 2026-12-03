@@ -34,7 +34,9 @@
 
 #include "spx_say_bubble.h"
 
-void SpxSayBubbleOverlapManager::request_promotion(SpxSayBubble *p_bubble) {
+void SpxSayBubbleOverlapManager::request_promotion(SpxSayBubble *p_bubble,
+		int64_t p_speech_sequence) {
+	requested_speech_sequence = p_speech_sequence;
 	promotion_requested = has_bubble_in_front(p_bubble);
 	wait_for_stable_layout = promotion_requested;
 }
@@ -80,6 +82,10 @@ bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubbl
 		}
 		const Rect2 candidate_rect = candidate_variant->get_global_rect().abs();
 		if (bubble_rect.intersects(candidate_rect)) {
+			// A deferred request must not overtake a bubble that spoke later.
+			if (candidate->get_speech_sequence() > requested_speech_sequence) {
+				break;
+			}
 			highest_blocking_index = index;
 		}
 	}

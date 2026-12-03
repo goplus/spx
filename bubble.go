@@ -62,10 +62,11 @@ type bubbleToken struct {
 }
 
 type textBubble struct {
-	bubbleBase // Embedded common bubble functionality
-	msg        string
-	style      int // styleSay, styleThink
-	panel      *ui.UiSay
+	bubbleBase     // Embedded common bubble functionality
+	msg            string
+	style          int // styleSay, styleThink
+	speechSequence int64
+	panel          *ui.UiSay
 
 	placement    ui.SayBubblePlacement
 	hasPlacement bool
@@ -89,20 +90,23 @@ func (b *bubbleComponent) onDestroy() {
 
 func (b *bubbleComponent) upsertText(msg string, style int) bubbleToken {
 	b.sprite.requestRedrawIfVisible()
+	speechSequence := b.sprite.g.sayBubbleSequence.Add(1)
 	b.mu.Lock()
 	textObj := b.textObj
 	created := textObj == nil
 	if created {
 		textObj = &textBubble{
-			bubbleBase: b.sprite.newBubbleBase(),
-			msg:        msg,
-			style:      style,
-			panel:      ui.NewUiSay(),
+			bubbleBase:     b.sprite.newBubbleBase(),
+			msg:            msg,
+			style:          style,
+			speechSequence: speechSequence,
+			panel:          ui.NewUiSay(),
 		}
 		b.textObj = textObj
 	} else {
 		textObj.msg = msg
 		textObj.style = style
+		textObj.speechSequence = speechSequence
 		textObj.markDirty()
 	}
 	token := textObj.renew()
@@ -323,7 +327,7 @@ func (p *textBubble) onUpdate() {
 	if !p.needsUpdate() {
 		return
 	}
-	p.panel.Update(p.placement, p.msg, p.style)
+	p.panel.Update(p.placement, p.msg, p.style, p.speechSequence)
 	p.markClean()
 }
 

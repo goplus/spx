@@ -353,12 +353,14 @@ GdFloat SpxUiMgr::set_text_max_width(GdObj obj, GdString text, GdFloat max_width
 	return node->set_text_max_width(text, max_width);
 }
 
-void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text) {
+void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text,
+		GdInt speech_sequence) {
 	SPX_REQUIRE_UI_VOID()
 	ERR_FAIL_INDEX(bubble_type, 4);
 	SpxSayBubble *bubble = Object::cast_to<SpxSayBubble>(node->get_control_item());
 	ERR_FAIL_NULL_MSG(bubble, "The UI node is not an SpxSayBubble.");
-	bubble->set_label_text(static_cast<SpxSayBubbleType>(bubble_type), SpxStr(text));
+	bubble->set_label_text(static_cast<SpxSayBubbleType>(bubble_type), SpxStr(text),
+			speech_sequence);
 }
 
 void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {

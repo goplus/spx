@@ -1836,11 +1836,11 @@ void cgo_callfn_GDExtensionSpxUiSetTextMaxWidth(const GDExtensionSpxUiSetTextMax
 	}
 	fn(obj, text, max_width, ret_val);
 }
-void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBubbleText fn, GdObj obj, GdInt bubble_type, GdString text) {
+void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBubbleText fn, GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence) {
 	if (!fn) {
 		return;
 	}
-	fn(obj, bubble_type, text);
+	fn(obj, bubble_type, text, speech_sequence);
 }
 void cgo_callfn_GDExtensionSpxUiSetListItems(const GDExtensionSpxUiSetListItems fn, GdObj obj, GdString label, GdArray items, GdColor color) {
 	if (!fn) {

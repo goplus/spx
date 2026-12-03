@@ -2331,7 +2331,7 @@ type bubbleRenderTestUiMgr struct {
 
 func (*bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {}
 
-func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string) {
+func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string, _ int64) {
 	m.SetText(id, text)
 }
 
@@ -2413,6 +2413,9 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 	}
 	component.expireText(renewedText)
 	sameText := component.upsertText("renewed", ui.StyleThink)
+	if component.textObj.speechSequence != 3 {
+		t.Fatalf("identical text speech sequence = %d, want 3", component.textObj.speechSequence)
+	}
 	component.expireText(renewedText)
 	component.textObj.flushPendingRemoval(clock.Frame() + 1)
 	if component.textObj == nil || sameText.bubble != renewedText.bubble || sameText.generation != renewedText.generation+1 || component.textObj.timedRemovalPending || component.textObj.msg != "renewed" || component.textObj.style != ui.StyleThink {
@@ -2464,6 +2467,24 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 	sprite.Quote__3("quote", "description", 0)
 	sprite.QuoteMsg("", 0)
 	component.stopAll()
+}
+
+func TestTextBubbleSpeechSequenceIsSharedByTheGame(t *testing.T) {
+	installAskTestUiMgr(t)
+	game, _, first := newBubbleTestSprite()
+	secondSprite := &SpriteImpl{g: game}
+	secondSprite.spriteState.isVisible = true
+	second := &bubbleComponent{sprite: secondSprite}
+	secondSprite.components.bubble = second
+
+	first.upsertText("first", ui.StyleSay)
+	second.upsertText("second", ui.StyleSay)
+	first.upsertText("first again", ui.StyleSay)
+
+	if first.textObj.speechSequence != 3 || second.textObj.speechSequence != 2 {
+		t.Fatalf("speech sequences = first %d, second %d; want 3 and 2",
+			first.textObj.speechSequence, second.textObj.speechSequence)
+	}
 }
 
 func TestBubbleDurationOverloadsDistinguishExplicitZero(t *testing.T) {

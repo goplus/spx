@@ -3579,13 +3579,15 @@ func CallUiSetSayBubbleText(
 	obj GdObj,
 	bubble_type GdInt,
 	text GdString,
+	speech_sequence GdInt,
 ) {
 	arg0 := (C.GDExtensionSpxUiSetSayBubbleText)(api.SpxUiSetSayBubbleText)
 	arg1 := (C.GdObj)(obj)
 	arg2 := (C.GdInt)(bubble_type)
 	arg3 := (C.GdString)(text)
+	arg4 := (C.GdInt)(speech_sequence)
 
-	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleText(arg0, arg1, arg2, arg3)
+	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleText(arg0, arg1, arg2, arg3, arg4)
 
 }
 func CallUiSetListItems(

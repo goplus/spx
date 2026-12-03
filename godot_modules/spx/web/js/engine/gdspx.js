@@ -2995,12 +2995,12 @@ gdspx_ui_set_text_max_width(obj_low,obj_high,text,max_width) {
 		if (_resultPtr) FreeGdFloat(_resultPtr);
 	}
 }
-gdspx_ui_set_say_bubble_text(obj_low,obj_high,bubble_type_low,bubble_type_high,text) {
+gdspx_ui_set_say_bubble_text(obj_low,obj_high,bubble_type_low,bubble_type_high,text,speech_sequence_low,speech_sequence_high) {
 	var _call = Module['_gdspx_ui_set_say_bubble_text'];
 	var _arg2;
 	try {
 		_arg2 = ToGdString(text);
-		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(bubble_type_low, bubble_type_high), _arg2);
+		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(bubble_type_low, bubble_type_high), _arg2, GdInt64FromParts(speech_sequence_low, speech_sequence_high));
 	} finally {
 		if (_arg2) FreeGdString(_arg2);
 	}

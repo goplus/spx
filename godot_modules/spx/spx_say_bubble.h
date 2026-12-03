@@ -32,6 +32,7 @@
 
 #include "scene/gui/control.h"
 
+#include <cstdint>
 #include <memory>
 
 enum class SpxSayBubbleType {
@@ -59,8 +60,14 @@ public:
 	 * @brief 设置气泡类型和文本内容，并请求重新布局
 	 * @param type 需要显示的气泡类型
 	 * @param text 需要显示的文本内容
+	 * @param speech_sequence 当前 Say/Think 调用在游戏中的全局顺序
 	 */
-	void set_label_text(SpxSayBubbleType type, const String &text);
+	void set_label_text(SpxSayBubbleType type, const String &text, int64_t speech_sequence);
+
+	/*
+	 * @brief Return the sequence of the latest Say/Think call represented by this bubble
+	 */
+	int64_t get_speech_sequence() const;
 
 	/*
 	 * @brief 设置是否根据 Viewport 可见区域约束气泡文本

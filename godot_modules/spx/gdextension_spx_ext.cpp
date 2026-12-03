@@ -1280,8 +1280,8 @@ static void gdextension_spx_ui_set_text_max_width(GdObj obj, GdString text, GdFl
 	*ret_val = uiMgr->set_text_max_width(obj, text, max_width);
 }
 
-static void gdextension_spx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text) {
-	uiMgr->set_say_bubble_text(obj, bubble_type, text);
+static void gdextension_spx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence) {
+	uiMgr->set_say_bubble_text(obj, bubble_type, text, speech_sequence);
 }
 
 static void gdextension_spx_ui_set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {

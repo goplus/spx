@@ -238,7 +238,8 @@ namespace spx_say_bubble_detail
 					return 0;
 				}
 
-				int max_lines = 1;
+					// Keep one line as an intentional fallback even when no complete line fits.
+					int max_lines = 1;
 				for (int lines = 2; lines <= line_count; ++lines)
 				{
 					if (get_text_height(p_label, lines) > p_available_height + CMP_EPSILON)
@@ -533,7 +534,9 @@ public:
 	explicit Internal(SpxSayBubble *p_owner) : owner(p_owner) {}
 
 	void notification(int p_what);
-	void set_label_text(SpxSayBubbleType p_type, const String &p_text);
+	void set_label_text(SpxSayBubbleType p_type, const String &p_text,
+			int64_t p_speech_sequence);
+	int64_t get_speech_sequence() const;
 	void set_fit_text_to_viewport(bool p_enabled);
 	bool is_fit_text_to_viewport() const;
 	void set_auto_expand_to_fit(bool p_enabled);
@@ -563,6 +566,7 @@ private:
 
 	SpxSayBubbleType current_type;
 	String current_text;
+	int64_t current_speech_sequence = 0;
 	bool has_content = false;
 };
 
@@ -1375,25 +1379,40 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 	return true;
 }
 
-void SpxSayBubble::set_label_text(SpxSayBubbleType p_type, const String &p_text)
+void SpxSayBubble::set_label_text(SpxSayBubbleType p_type, const String &p_text,
+		int64_t p_speech_sequence)
 {
-	data->set_label_text(p_type, p_text);
+	data->set_label_text(p_type, p_text, p_speech_sequence);
 }
 
 void SpxSayBubble::Internal::set_label_text(SpxSayBubbleType p_type,
-											const String &p_text)
+		const String &p_text, int64_t p_speech_sequence)
 {
-	if (has_content &&
-		current_type == p_type &&
-		current_text == p_text)
+	const bool is_new_speech =
+			!has_content || current_speech_sequence != p_speech_sequence;
+	const bool content_changed =
+			!has_content ||
+			current_type != p_type ||
+			current_text != p_text;
+
+	if (is_new_speech)
 	{
+		current_speech_sequence = p_speech_sequence;
+		overlap_manager.request_promotion(owner, p_speech_sequence);
+	}
+
+	if (!content_changed)
+	{
+		if (overlap_manager.is_promotion_pending())
+		{
+			queue_layout();
+		}
 		return;
 	}
 
 	current_type = p_type;
 	current_text = p_text;
 	has_content = true;
-	overlap_manager.request_promotion(owner);
 
 	Label *label = get_label(p_type);
 	ERR_FAIL_NULL_MSG(label, "The selected SpxSayBubble variant has no Label node.");
@@ -1410,6 +1429,16 @@ void SpxSayBubble::Internal::set_label_text(SpxSayBubbleType p_type,
 	label->set_text(current_text);
 	// 新文本必须从理想宽度和完整高度重新测量，不能继承上一段文本的收窄或省略状态。
 	queue_preferred_layout_refit();
+}
+
+int64_t SpxSayBubble::get_speech_sequence() const
+{
+	return data->get_speech_sequence();
+}
+
+int64_t SpxSayBubble::Internal::get_speech_sequence() const
+{
+	return current_speech_sequence;
 }
 
 Control *SpxSayBubble::Internal::get_variant(SpxSayBubbleType p_type) const
