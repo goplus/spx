@@ -1284,10 +1284,6 @@ static void gdextension_spx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type,
 	uiMgr->set_say_bubble_text(obj, bubble_type, text);
 }
 
-static void gdextension_spx_ui_set_say_bubble_fit_text_to_viewport(GdObj obj, GdBool enabled) {
-	uiMgr->set_say_bubble_fit_text_to_viewport(obj, enabled);
-}
-
 static void gdextension_spx_ui_set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {
 	uiMgr->set_list_items(obj, label, items, color);
 }
@@ -1741,7 +1737,6 @@ void gdextension_spx_setup_interface() {
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_text);
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_text_max_width);
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_say_bubble_text);
-	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_say_bubble_fit_text_to_viewport);
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_list_items);
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_set_range);
 	REGISTER_SPX_INTERFACE_FUNC(spx_ui_get_range_value);

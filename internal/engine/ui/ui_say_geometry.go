@@ -43,10 +43,3 @@ func calculateSayRenderScale(
 	}
 	return cameraZoom.Divf(windowScale).Mulf(uniformScale)
 }
-
-func clampFloat64(value, minimum, maximum float64) float64 {
-	if maximum < minimum {
-		return minimum
-	}
-	return math.Max(minimum, math.Min(value, maximum))
-}

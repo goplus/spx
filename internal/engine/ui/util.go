@@ -25,9 +25,8 @@ import (
 )
 
 var (
-	baseScreenWidth         int
-	baseScreenHeight        int
-	clampUIPositionInScreen bool
+	baseScreenWidth  int
+	baseScreenHeight int
 )
 
 type UiNode struct {
@@ -37,10 +36,6 @@ type UiNode struct {
 func SetBaseScreenSize(width, height int) {
 	baseScreenWidth = width
 	baseScreenHeight = height
-}
-
-func ClampUIPositionInScreen(isClamp bool) {
-	clampUIPositionInScreen = isClamp
 }
 
 // ViewToUI converts centered view coordinates to UI coordinates.

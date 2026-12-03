@@ -35,12 +35,11 @@ type uiRenderSpy struct {
 	rotations    map[gdx.Object]float64
 	maxTextWidth map[gdx.Object]float64
 	bubbleTypes  map[gdx.Object]int64
-	bubbleFit    map[gdx.Object]bool
 }
 
 type uiRenderCamera struct{ gdx.ICameraMgr }
 
-func TestUiSaySceneOnlyChangesTheRootType(t *testing.T) {
+func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 	parsed := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
 	if got := parsed.nodeTypes["."]; got != "SpxSayBubble" {
 		t.Fatalf("UiSay root type = %q, want SpxSayBubble", got)
@@ -53,9 +52,14 @@ func TestUiSaySceneOnlyChangesTheRootType(t *testing.T) {
 	if _, ok := parsed.nodeTypes["LayoutClamp"]; ok {
 		t.Fatal("UiSay scene must not add a LayoutClamp node")
 	}
-	for _, path := range []string{"VL/BG", "VR/BG", "VLThink/BG", "VRThink/BG"} {
+	for _, path := range []string{"VL/BG", "VR/BG"} {
 		if got := parsed.nodeTypes[path]; got != "PanelContainer" {
 			t.Errorf("%s type = %q, want PanelContainer", path, got)
+		}
+	}
+	for _, path := range []string{"VLThink/BG", "VRThink/BG"} {
+		if got := parsed.nodeTypes[path]; got != "SpxCloudBackground" {
+			t.Errorf("%s type = %q, want SpxCloudBackground", path, got)
 		}
 	}
 	for _, path := range []string{"VLThink/HC", "VRThink/HC"} {
@@ -70,98 +74,73 @@ func TestUiSaySceneOnlyChangesTheRootType(t *testing.T) {
 	}
 }
 
-func TestSayBubbleContentIsPreservedForGodot(t *testing.T) {
-	message := "  Ahhhhhhhh!!!!  \nsecond line"
-	content := NewSayBubbleContent(message, StyleSay)
-	if content.message != message || content.style != StyleSay {
-		t.Fatalf("content = %+v, want exact message and style", content)
-	}
-}
-
-func TestSayBubbleLayoutResolvesAnchorDirectionAndFitPolicy(t *testing.T) {
-	context := newSayBubbleLayoutContext(
+func TestSayBubblePlacementResolvesAnchorDirectionAndScale(t *testing.T) {
+	say := newSayBubblePlacement(
 		mathf.NewVec2(480, 360),
 		mathf.NewVec2(480, 360),
+		mathf.NewVec2(30, 40),
+		mathf.NewVec2(20, 30),
+		StyleSay,
 		mathf.NewVec2(10, 20),
 		mathf.NewVec2(2, 2),
 		2,
-		true,
-	)
-
-	say := context.NewLayout(
-		mathf.NewVec2(30, 40),
-		mathf.NewVec2(20, 30),
-		NewSayBubbleContent("hello", StyleSay),
 	)
 	assertVec2Near(t, "tail anchor", say.position, mathf.NewVec2(20, 35))
 	assertVec2Near(t, "say scale", say.renderScale, mathf.NewVec2(1, 1))
 	if say.isLeft {
 		t.Fatal("an anchor on the right half must use the right-tail template")
 	}
-	if !say.fitTextToViewport {
-		t.Fatal("clamped bubbles must fit text to the viewport")
-	}
-
-	think := context.NewLayout(
+	think := newSayBubblePlacement(
+		mathf.NewVec2(480, 360),
+		mathf.NewVec2(480, 360),
 		mathf.NewVec2(-30, 40),
 		mathf.NewVec2(20, 30),
-		NewSayBubbleContent("hello", StyleThink),
+		StyleThink,
+		mathf.NewVec2(10, 20),
+		mathf.NewVec2(2, 2),
+		2,
 	)
 	assertVec2Near(t, "think scale", think.renderScale, mathf.NewVec2(0.8, 0.8))
 	if !think.isLeft {
 		t.Fatal("an anchor on the left half must use the left-tail template")
 	}
-	if !think.fitTextToViewport {
-		t.Fatal("clamped think bubbles must fit text to the viewport")
-	}
 }
 
-func TestSayBubbleLayoutClampsOnlyTheTailAnchor(t *testing.T) {
-	context := newSayBubbleLayoutContext(
+func TestSayBubblePlacementDoesNotClampTheTailAnchor(t *testing.T) {
+	placement := newSayBubblePlacement(
 		mathf.NewVec2(100, 80),
 		mathf.NewVec2(100, 80),
+		mathf.NewVec2(200, 300),
+		mathf.NewVec2(20, 20),
+		StyleSay,
 		mathf.Vec2{},
 		mathf.NewVec2(1, 1),
 		1,
-		true,
 	)
-	layout := context.NewLayout(
-		mathf.NewVec2(200, 300),
-		mathf.NewVec2(20, 20),
-		NewSayBubbleContent("hello", StyleSay),
-	)
-	if layout.position != mathf.NewVec2(46, 310) {
-		t.Fatalf("clamped anchor = %v, want (46, 310)", layout.position)
-	}
-	if !layout.fitTextToViewport {
-		t.Fatal("clamped layout must enable Godot viewport fitting")
+	if placement.position != mathf.NewVec2(200, 310) {
+		t.Fatalf("tail anchor = %v, want the unclamped sprite anchor (200, 310)", placement.position)
 	}
 }
 
-func TestSayBubbleLayoutEqualityTracksRenderedInputs(t *testing.T) {
-	base := SayBubbleLayout{
-		position:          mathf.NewVec2(1, 2),
-		isLeft:            true,
-		content:           NewSayBubbleContent("hello", StyleSay),
-		renderScale:       mathf.NewVec2(1, 1),
-		fitTextToViewport: true,
+func TestSayBubblePlacementEqualityTracksPlacementInputs(t *testing.T) {
+	base := SayBubblePlacement{
+		position:    mathf.NewVec2(1, 2),
+		isLeft:      true,
+		renderScale: mathf.NewVec2(1, 1),
 	}
-	changes := []func(*SayBubbleLayout){
-		func(l *SayBubbleLayout) { l.position.X++ },
-		func(l *SayBubbleLayout) { l.isLeft = false },
-		func(l *SayBubbleLayout) { l.content.message = "other" },
-		func(l *SayBubbleLayout) { l.content.style = StyleThink },
-		func(l *SayBubbleLayout) { l.renderScale.X++ },
-		func(l *SayBubbleLayout) { l.fitTextToViewport = false },
+	changes := []func(*SayBubblePlacement){
+		func(p *SayBubblePlacement) { p.position.X++ },
+		func(p *SayBubblePlacement) { p.isLeft = false },
+		func(p *SayBubblePlacement) { p.renderScale.X++ },
 	}
 	if !base.Equal(base) {
-		t.Fatal("identical layouts must compare equal")
+		t.Fatal("identical placements must compare equal")
 	}
 	for _, change := range changes {
 		other := base
 		change(&other)
 		if base.Equal(other) {
-			t.Fatalf("changed layout compared equal: %+v", other)
+			t.Fatalf("changed placement compared equal: %+v", other)
 		}
 	}
 }
@@ -171,26 +150,21 @@ func TestSayBubbleRenderingDelegatesTextMeasurementToGodot(t *testing.T) {
 	say := &UiSay{}
 	say.SetId(1)
 	message := "Ahhhhhhhh!!!!  keep spaces"
-	layout := SayBubbleLayout{
-		position:          mathf.NewVec2(5, 7),
-		isLeft:            false,
-		content:           NewSayBubbleContent(message, StyleSay),
-		renderScale:       mathf.NewVec2(2, 3),
-		fitTextToViewport: true,
+	placement := SayBubblePlacement{
+		position:    mathf.NewVec2(5, 7),
+		isLeft:      false,
+		renderScale: mathf.NewVec2(2, 3),
 	}
 
-	say.SetTextLayout(layout)
+	say.Update(placement, message, StyleSay)
 	if mgr.text[1] != message || mgr.bubbleTypes[1] != 1 {
 		t.Fatalf("Godot bubble input = text %q, type %d", mgr.text[1], mgr.bubbleTypes[1])
-	}
-	if !mgr.bubbleFit[1] {
-		t.Fatal("Godot bubble did not receive the viewport fitting policy")
 	}
 	if got := mgr.positions[1]; got != mathf.NewVec2(240, 146) {
 		t.Fatalf("rendered anchor = %v, want (240, 146)", got)
 	}
-	if mgr.scales[1] != layout.renderScale {
-		t.Fatalf("rendered scale = %v, want %v", mgr.scales[1], layout.renderScale)
+	if mgr.scales[1] != placement.renderScale {
+		t.Fatalf("rendered scale = %v, want %v", mgr.scales[1], placement.renderScale)
 	}
 }
 
@@ -231,10 +205,6 @@ func (m *uiRenderSpy) SetSayBubbleText(id gdx.Object, bubbleType int64, text str
 	m.bubbleTypes[id] = bubbleType
 }
 
-func (m *uiRenderSpy) SetSayBubbleFitTextToViewport(id gdx.Object, enabled bool) {
-	m.bubbleFit[id] = enabled
-}
-
 func (m *uiRenderSpy) SetPosition(id gdx.Object, v mathf.Vec2) { m.positions[id] = v }
 
 func (m *uiRenderSpy) SetScale(id gdx.Object, v mathf.Vec2) { m.scales[id] = v }
@@ -267,24 +237,22 @@ func setupUIRendering(t *testing.T) *uiRenderSpy {
 	t.Helper()
 	oldUI, oldCamera := gdx.UiMgr, gdx.CameraMgr
 	oldScale := engine.WindowScale()
-	oldWidth, oldHeight, oldClamp := baseScreenWidth, baseScreenHeight, clampUIPositionInScreen
+	oldWidth, oldHeight := baseScreenWidth, baseScreenHeight
 	wrap.Init(func(f func()) { f() })
 	mgr := &uiRenderSpy{
 		askShowUiMgr: askShowUiMgr{visible: map[gdx.Object]bool{}, text: map[gdx.Object]string{}},
 		positions:    map[gdx.Object]mathf.Vec2{}, scales: map[gdx.Object]mathf.Vec2{},
 		sizes: map[gdx.Object]mathf.Vec2{}, colors: map[gdx.Object]mathf.Color{},
 		rotations: map[gdx.Object]float64{}, maxTextWidth: map[gdx.Object]float64{},
-		bubbleTypes: map[gdx.Object]int64{}, bubbleFit: map[gdx.Object]bool{},
+		bubbleTypes: map[gdx.Object]int64{},
 	}
 	gdx.UiMgr, gdx.CameraMgr = mgr, uiRenderCamera{}
 	engine.SetWindowScale(2)
 	SetBaseScreenSize(480, 360)
-	ClampUIPositionInScreen(true)
 	t.Cleanup(func() {
 		gdx.UiMgr, gdx.CameraMgr = oldUI, oldCamera
 		engine.SetWindowScale(oldScale)
 		SetBaseScreenSize(oldWidth, oldHeight)
-		ClampUIPositionInScreen(oldClamp)
 		wrap.Init(engine.WaitMainThread)
 	})
 	return mgr

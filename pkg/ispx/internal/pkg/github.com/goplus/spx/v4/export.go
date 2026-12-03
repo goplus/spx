@@ -44,7 +44,6 @@ func init() {
 		Name: "spx",
 		Path: "github.com/goplus/spx/v4",
 		Deps: map[string]string{
-			"cmp":                                    "cmp",
 			"context":                                "context",
 			"encoding/json":                          "json",
 			"errors":                                 "errors",

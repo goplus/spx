@@ -1954,12 +1954,6 @@ func (u *UiMgrImpl) SetSayBubbleText(obj gdx.Object, bubble_type int64, text str
 		binding.target().SetSayBubbleText(obj, bubble_type, text)
 	})
 }
-func (u *UiMgrImpl) SetSayBubbleFitTextToViewport(obj gdx.Object, enabled bool) {
-	binding := u.resolve()
-	CallInMainThread(func() {
-		binding.target().SetSayBubbleFitTextToViewport(obj, enabled)
-	})
-}
 func (u *UiMgrImpl) SetListItems(obj gdx.Object, label string, items gdx.Array, color Color) {
 	binding := u.resolve()
 	CallInMainThread(func() {

@@ -1925,11 +1925,6 @@ func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string) {
 	defer C.free(unsafe.Pointer(arg2Str))
 	CallUiSetSayBubbleText(arg0, arg1, arg2)
 }
-func (u *uiMgr) SetSayBubbleFitTextToViewport(obj Object, enabled bool) {
-	arg0 := ToGdObj(obj)
-	arg1 := ToGdBool(enabled)
-	CallUiSetSayBubbleFitTextToViewport(arg0, arg1)
-}
 func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color) {
 	arg0 := ToGdObj(obj)
 	arg1Str := C.CString(label)

@@ -1842,12 +1842,6 @@ void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBub
 	}
 	fn(obj, bubble_type, text);
 }
-void cgo_callfn_GDExtensionSpxUiSetSayBubbleFitTextToViewport(const GDExtensionSpxUiSetSayBubbleFitTextToViewport fn, GdObj obj, GdBool enabled) {
-	if (!fn) {
-		return;
-	}
-	fn(obj, enabled);
-}
 void cgo_callfn_GDExtensionSpxUiSetListItems(const GDExtensionSpxUiSetListItems fn, GdObj obj, GdString label, GdArray items, GdColor color) {
 	if (!fn) {
 		return;
