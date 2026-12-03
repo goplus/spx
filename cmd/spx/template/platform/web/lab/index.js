@@ -57,7 +57,7 @@ document.getElementById('resumeGameBtn').addEventListener('click', () => runUIAc
 document.getElementById('stepNextFrameBtn').addEventListener('click', () => runUIAction('step frame', stepNextFrame))
 document.getElementById('toggleSizeBtn').addEventListener('click', () => runUIAction('resize game', toggleSizeFrame))
 document.getElementById('selectCaptureDirBtn').addEventListener('click', () => runUIAction('select capture directory', selectCaptureDirectory))
-document.getElementById('refreshCompareBtn').addEventListener('click', () => runUIAction('refresh capture comparison', refreshCaptureCompare))
+document.getElementById('refreshCompareBtn').addEventListener('click', refreshCaptureCompare)
 
 function runUIAction(name, action) {
 	void Promise.resolve().then(action).catch((error) => {
@@ -203,6 +203,7 @@ const captureState = {
 	session: null,
 	sessionCounter: 0,
 	refreshTimer: 0,
+	refreshVersion: 0,
 	previewUrls: [],
 }
 const inputReplayBaselineFilename = LAB_CONFIG.replay.baselineFilename
@@ -225,16 +226,9 @@ function setCaptureCompareEmpty(message, summary = message) {
 }
 
 function scheduleCaptureCompareRefresh() {
-	if (captureState.refreshTimer) {
-		clearTimeout(captureState.refreshTimer)
-	}
-	captureState.refreshTimer = window.setTimeout(() => {
-		captureState.refreshTimer = 0
-		refreshCaptureCompare().catch((error) => {
-			console.error('Failed to refresh capture compare', error)
-			setCaptureCompareEmpty('Failed to read capture files. Check browser console for details.')
-		})
-	}, LAB_CONFIG.capture.refreshDelayMs)
+	captureState.refreshVersion++
+	clearTimeout(captureState.refreshTimer)
+	captureState.refreshTimer = window.setTimeout(refreshCaptureCompare, LAB_CONFIG.capture.refreshDelayMs)
 }
 
 function browserSupportsCaptureDirectory() {
@@ -525,35 +519,18 @@ function formatCaptureFileMeta(file) {
 }
 
 async function listCaptureFiles(directoryHandle) {
-	if (!directoryHandle) {
-		return new Map()
-	}
-	const entries = []
-	for await (const entry of directoryHandle.values()) {
-		if (entry.kind !== 'file' || !entry.name.toLowerCase().endsWith('.png')) {
-			continue
-		}
-		entries.push(entry)
-	}
-	entries.sort((left, right) => left.name.localeCompare(right.name))
-
 	const files = new Map()
-	for (const entry of entries) {
-		const file = await entry.getFile()
-		const url = URL.createObjectURL(file)
-		captureState.previewUrls.push(url)
-		files.set(entry.name, {
-			name: entry.name,
-			file,
-			url,
-			meta: formatCaptureFileMeta(file),
-		})
+	if (directoryHandle) {
+		for await (const entry of directoryHandle.values()) {
+			if (entry.kind === 'file' && entry.name.toLowerCase().endsWith('.png')) {
+				files.set(entry.name, await entry.getFile())
+			}
+		}
 	}
 	return files
 }
 
-async function findLatestRunDirectory(projectDir) {
-	const runsDir = await getOptionalDirectoryHandle(projectDir, 'runs')
+async function findLatestRunDirectory(runsDir) {
 	if (!runsDir) {
 		return null
 	}
@@ -665,13 +642,13 @@ function buildCaptureSimilarityResult(score, detail) {
 	}
 }
 
-async function computeCaptureSimilarity(leftRecord, rightRecord) {
-	if (!leftRecord || !rightRecord) {
-		if (leftRecord || rightRecord) {
+async function computeCaptureSimilarity(leftFile, rightFile) {
+	if (!leftFile || !rightFile) {
+		if (leftFile || rightFile) {
 			return {
 				status: 'missing',
 				badgeClass: 'capture-compare-score capture-compare-score-missing',
-				badgeText: leftRecord ? 'Missing run' : 'Missing baseline',
+				badgeText: leftFile ? 'Missing run' : 'Missing baseline',
 				detail: '',
 				score: null,
 			}
@@ -685,8 +662,8 @@ async function computeCaptureSimilarity(leftRecord, rightRecord) {
 		}
 	}
 
-	const leftBitmap = await loadCaptureBitmap(leftRecord.file)
-	const rightBitmap = await loadCaptureBitmap(rightRecord.file)
+	const leftBitmap = await loadCaptureBitmap(leftFile)
+	const rightBitmap = await loadCaptureBitmap(rightFile)
 	try {
 		const leftSize = formatCaptureBitmapSize(leftBitmap.width, leftBitmap.height)
 		const rightSize = formatCaptureBitmapSize(rightBitmap.width, rightBitmap.height)
@@ -768,7 +745,7 @@ function createCaptureCompareFileCell(name, similarity) {
 	return cell
 }
 
-function createCaptureCompareCell(label, imageRecord) {
+function createCaptureCompareCell(label, file) {
 	const cell = document.createElement('div')
 	cell.className = 'capture-compare-cell'
 
@@ -777,7 +754,7 @@ function createCaptureCompareCell(label, imageRecord) {
 	title.textContent = label
 	cell.appendChild(title)
 
-	if (!imageRecord) {
+	if (!file) {
 		const missing = document.createElement('div')
 		missing.className = 'capture-compare-missing'
 		missing.textContent = 'No image'
@@ -785,16 +762,18 @@ function createCaptureCompareCell(label, imageRecord) {
 		return cell
 	}
 
+	const url = URL.createObjectURL(file)
+	captureState.previewUrls.push(url)
 	const link = document.createElement('a')
 	link.className = 'capture-compare-link'
-	link.href = imageRecord.url
+	link.href = url
 	link.target = '_blank'
 	link.rel = 'noopener noreferrer'
 
 	const image = document.createElement('img')
 	image.className = 'capture-compare-image'
-	image.src = imageRecord.url
-	image.alt = imageRecord.name
+	image.src = url
+	image.alt = file.name
 	image.loading = 'lazy'
 
 	link.appendChild(image)
@@ -802,7 +781,7 @@ function createCaptureCompareCell(label, imageRecord) {
 
 	const meta = document.createElement('div')
 	meta.className = 'capture-compare-meta'
-	meta.textContent = imageRecord.meta
+	meta.textContent = formatCaptureFileMeta(file)
 	cell.appendChild(meta)
 
 	return cell
@@ -811,13 +790,13 @@ function createCaptureCompareCell(label, imageRecord) {
 function renderCaptureCompare(projectKey, runLabel, comparisons) {
 	const grid = document.getElementById('captureCompareGrid')
 	const summary = document.getElementById('captureCompareSummary')
-	grid.innerHTML = ''
-
 	if (comparisons.length === 0) {
 		setCaptureCompareEmpty('No capture images found yet.', `${projectKey} · waiting for baseline or run`)
 		return
 	}
 
+	revokeCapturePreviewUrls()
+	grid.innerHTML = ''
 	const matchedComparisons = comparisons.filter((item) => item.similarity.status === 'ready')
 	const incompleteCount = comparisons.length - matchedComparisons.length
 	const averageSimilarity = matchedComparisons.length > 0
@@ -849,48 +828,50 @@ function renderCaptureCompare(projectKey, runLabel, comparisons) {
 }
 
 async function refreshCaptureCompare() {
-	if (!captureState.rootHandle) {
-		setCaptureCompareEmpty('Choose a capture folder to browse baseline and run images.')
-		return
+	clearTimeout(captureState.refreshTimer)
+	captureState.refreshTimer = 0
+	const version = ++captureState.refreshVersion
+	try {
+		const { rootHandle, project, session } = captureState
+		const result = await readCaptureCompare(rootHandle, project, session)
+		if (version !== captureState.refreshVersion) return
+		if (result.message) {
+			setCaptureCompareEmpty(result.message, result.summary)
+		} else {
+			renderCaptureCompare(project.projectKey, result.runLabel, result.comparisons)
+		}
+	} catch (error) {
+		if (version !== captureState.refreshVersion) return
+		console.error('Failed to refresh capture compare', error)
+		setCaptureCompareEmpty('Failed to read capture files. Check browser console for details.')
 	}
-	if (!captureState.project) {
-		setCaptureCompareEmpty('Start a project to load capture metadata.')
-		return
+}
+
+async function readCaptureCompare(rootHandle, project, session) {
+	if (!rootHandle) {
+		return { message: 'Choose a capture folder to browse baseline and run images.' }
+	}
+	if (!project) {
+		return { message: 'Start a project to load capture metadata.' }
 	}
 
-	const snapshotsDir = await getOptionalDirectoryHandle(captureState.rootHandle, 'spx-snapshots')
+	const snapshotsDir = await getOptionalDirectoryHandle(rootHandle, 'spx-snapshots')
 	if (!snapshotsDir) {
-		setCaptureCompareEmpty('No spx-snapshots folder found in the selected directory.', `${captureState.project.projectKey} · no snapshots yet`)
-		return
+		return { message: 'No spx-snapshots folder found in the selected directory.', summary: `${project.projectKey} · no snapshots yet` }
 	}
 
-	const projectDir = await getOptionalDirectoryHandle(snapshotsDir, captureState.project.projectKey)
+	const projectDir = await getOptionalDirectoryHandle(snapshotsDir, project.projectKey)
 	if (!projectDir) {
-		setCaptureCompareEmpty(`No snapshots yet for ${captureState.project.projectKey}.`, `${captureState.project.projectKey} · waiting for first capture`)
-		return
+		return { message: `No snapshots yet for ${project.projectKey}.`, summary: `${project.projectKey} · waiting for first capture` }
 	}
 
 	const baselineMarker = await readBaselineMarker(projectDir)
 	const baselineDir = baselineMarker ? await getOptionalDirectoryHandle(projectDir, 'baseline') : null
-	let runLabel = 'latest run'
-	let runDir = null
-
 	const runsDir = await getOptionalDirectoryHandle(projectDir, 'runs')
-	if (runsDir && captureState.session) {
-		runDir = await getOptionalDirectoryHandle(runsDir, captureState.session.runTimestamp)
-		if (runDir) {
-			runLabel = `run ${captureState.session.runTimestamp}`
-		}
-	}
-	if (!runDir) {
-		const latestRunDir = await findLatestRunDirectory(projectDir)
-		if (latestRunDir) {
-			runDir = latestRunDir
-			runLabel = `run ${latestRunDir.name}`
-		}
-	}
+	const currentRun = runsDir && session ? await getOptionalDirectoryHandle(runsDir, session.runTimestamp) : null
+	const runDir = currentRun || await findLatestRunDirectory(runsDir)
+	const runLabel = runDir ? `run ${runDir.name}` : 'latest run'
 
-	revokeCapturePreviewUrls()
 	const baselineFiles = await listCaptureFiles(baselineDir)
 	const runFiles = await listCaptureFiles(runDir)
 	const names = Array.from(new Set([
@@ -898,7 +879,7 @@ async function refreshCaptureCompare() {
 		...runFiles.keys(),
 	])).sort((left, right) => left.localeCompare(right))
 	const comparisons = await buildCaptureComparisons(names, baselineFiles, runFiles)
-	renderCaptureCompare(captureState.project.projectKey, runLabel, comparisons)
+	return { runLabel, comparisons }
 }
 
 function createFileSystemCaptureHost(rootHandle, session, preparedTargetPromise = null) {
