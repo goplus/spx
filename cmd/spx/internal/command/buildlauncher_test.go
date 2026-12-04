@@ -33,15 +33,25 @@ import (
 
 func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 	t.Setenv("GOFLAGS", "")
-	projectDir := t.TempDir()
+	moduleDir := t.TempDir()
+	projectDir := filepath.Join(moduleDir, "game")
 	otherModule := t.TempDir()
 	repoRoot := findSPXRoot(t)
-	writeCommandTestFile(t, filepath.Join(projectDir, "go.mod"), "module example.com/game\n\ngo 1.25.0\n\nrequire github.com/goplus/spx/v4 v4.0.0\n\nreplace github.com/goplus/spx/v4 => "+filepath.ToSlash(repoRoot)+"\n")
+	writeCommandTestFile(t, filepath.Join(moduleDir, "go.mod"), "module example.com/game\n\ngo 1.25.0\n\nrequire github.com/goplus/spx/v4 v4.0.0\n\nreplace github.com/goplus/spx/v4 => "+filepath.ToSlash(repoRoot)+"\n")
 	writeCommandTestFile(t, filepath.Join(otherModule, "go.mod"), "module example.com/other\n\ngo 1.25.0\n")
 	goWork := filepath.Join(t.TempDir(), "go.work")
-	writeCommandTestFile(t, goWork, "go 1.25.0\n\nuse (\n\t"+filepath.ToSlash(projectDir)+"\n\t"+filepath.ToSlash(otherModule)+"\n)\n")
+	writeCommandTestFile(t, goWork, "go 1.25.0\n\nuse (\n\t"+filepath.ToSlash(moduleDir)+"\n\t"+filepath.ToSlash(otherModule)+"\n)\n")
 	t.Setenv("GOWORK", goWork)
-	writeCommandTestFile(t, filepath.Join(projectDir, "gox.mod"), "xgo 1.8.0\n\nproject main.spx Game github.com/goplus/spx/v4 math\n\nclass -embed *.spx SpriteImpl\n\npack assets index.json\n")
+	const metadata = `xgo 1.8.0
+
+project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.spx SpriteImpl
+import scratchcompat github.com/goplus/spx/v4/pkg/scratchcompat
+
+pack assets index.json
+`
+	writeCommandTestFile(t, filepath.Join(moduleDir, "gox.mod"), metadata)
 	writeCommandTestFile(t, filepath.Join(projectDir, "main.spx"), "onStart => {}\n")
 	writeCommandTestFile(t, filepath.Join(projectDir, "Hero.spx"), "when green flag => {}\n")
 	writeCommandTestFile(t, filepath.Join(projectDir, "assets", "index.json"), "{}\n")
@@ -59,6 +69,12 @@ func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 		called = true
 		if cfg.ProjectDir != canonicalProjectDir || cfg.ProjectFile != filepath.Join(canonicalProjectDir, "main.spx") || cfg.PackDir != "assets" || cfg.PackIndex != "index.json" {
 			t.Fatalf("launcher config = %#v", cfg)
+		}
+		if cfg.Metadata == nil {
+			t.Fatal("launcher metadata is nil")
+		}
+		if cfg.Metadata.Name != "gox.mod" || string(cfg.Metadata.Data) != metadata {
+			t.Fatalf("launcher metadata = %q with contents %q", cfg.Metadata.Name, cfg.Metadata.Data)
 		}
 		if len(cfg.BuildFlags) != 1 || cfg.BuildFlags[0] != "-v=true" {
 			t.Fatalf("launcher build flags = %#v, want [-v=true]", cfg.BuildFlags)
@@ -151,6 +167,7 @@ func TestLoadLauncherProject(t *testing.T) {
 		{"single candidate", wildcard + pack, "gox.mod", []string{"Game.spx"}, "Game.spx", ""},
 		{"ignores other project kinds", "project *.gmx Game example.com/other\n" + project + pack, "gox.mod", []string{"main.spx"}, "main.spx", ""},
 		{"invalid metadata", "unknown directive\n", "gox.mod", nil, "", "parse project metadata"},
+		{"invalid auto lambda", project + "autolambda (\n\tonStart(\n)\n", "gox.mod", nil, "", "parse project metadata"},
 		{"no SPX project", "xgo 1.8.0\n", "gox.mod", nil, "", "no .spx project"},
 		{"multiple projects", project + pack + wildcard + pack, "gox.mod", nil, "", "multiple .spx projects"},
 		{"missing pack", project, "gox.mod", nil, "", "must declare 'pack assets index.json'"},

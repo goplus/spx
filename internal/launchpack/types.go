@@ -22,6 +22,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 	"github.com/goplus/spx/v4/internal/release"
 	"github.com/goplus/spx/v4/internal/runtimepayload"
@@ -46,6 +47,9 @@ type Config struct {
 	ProjectExt  string
 	PackDir     string
 	PackIndex   string
+
+	// Metadata is the optional project metadata to include at the archive root.
+	Metadata *projectarchive.Metadata
 
 	PortableConfig portableconfig.PortableConfigSnapshot
 

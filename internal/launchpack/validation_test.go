@@ -17,7 +17,10 @@
 package launchpack
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -26,6 +29,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -233,6 +237,51 @@ func TestProjectArchiveIncludesSortedSourcesAndPackDir(t *testing.T) {
 	}
 	if archiveConfig.PackDir != "assets" || !slices.Equal(archiveConfig.ProjectFiles, []string{"Hero.spx", "main.spx"}) {
 		t.Fatalf("archive inputs = %q and %q", archiveConfig.PackDir, archiveConfig.ProjectFiles)
+	}
+}
+
+func TestProjectArchiveIncludesClassFramework(t *testing.T) {
+	const metadata = `project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.spx SpriteImpl
+import words strings
+
+pack assets index.json
+`
+	for _, tt := range []struct {
+		name string
+		file string
+	}{
+		{name: "GoxMod", file: "gox.mod"},
+		{name: "GopMod", file: "gop.mod"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := validLaunchpackConfig(t)
+			cfg.Metadata = &projectarchive.Metadata{
+				Name: tt.file,
+				Data: []byte(metadata),
+			}
+
+			archive, err := prepareProjectArchiveConfig(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			if _, err := projectarchive.WriteArchive(&buf, archive); err != nil {
+				t.Fatal(err)
+			}
+			zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, err := fs.ReadFile(zr, tt.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(data) != metadata {
+				t.Fatalf("archived %s = %q, want %q", tt.file, data, metadata)
+			}
+		})
 	}
 }
 

@@ -14,17 +14,47 @@
  * limitations under the License.
  */
 
+// Package spxproject loads class framework declarations for spx.
 package spxproject
 
-import "github.com/goplus/mod/modfile"
+import (
+	"fmt"
+	"sync"
 
-// New returns an independent SPX project configuration for the interpreter.
-func New() *modfile.Project {
-	// Keep in sync with the configuration in SPX's gox.mod.
-	return &modfile.Project{
-		Ext:      ".spx",
-		Class:    "Game",
-		Works:    []*modfile.Class{{Ext: ".spx", Class: "SpriteImpl", Embedded: true}},
-		PkgPaths: []string{"github.com/goplus/spx/v4", "math"},
+	"github.com/goplus/mod/modfile"
+)
+
+// goxMod holds the configuration embedded by the root package.
+var goxMod string
+
+// defaultProject parses the embedded class framework on its first use.
+var defaultProject = sync.OnceValue(func() *modfile.Project {
+	file, err := Parse("gox.mod", []byte(goxMod), modfile.Parse)
+	if err != nil {
+		panic(fmt.Errorf("spxproject: parse embedded gox.mod: %w", err))
 	}
+	if len(file.Projects) != 1 || file.Projects[0].Ext != ".spx" {
+		panic("spxproject: embedded gox.mod must declare one .spx project")
+	}
+	return file.Projects[0]
+})
+
+// SetGoxMod installs the spx module's gox.mod during root package initialization.
+func SetGoxMod(content string) {
+	goxMod = content
+}
+
+// Default returns the spx class framework. The returned project is read-only.
+func Default() *modfile.Project {
+	return defaultProject()
+}
+
+// Parse reads class framework metadata and reports parser panics as file errors.
+func Parse(name string, data []byte, parse func(string, []byte, modfile.VersionFixer) (*modfile.File, error)) (_ *modfile.File, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("%s: %v", name, value)
+		}
+	}()
+	return parse(name, data, nil)
 }
