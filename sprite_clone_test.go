@@ -1256,18 +1256,25 @@ func TestInterruptedCloneInitializationReleasesResources(t *testing.T) {
 			source := newCloneLimitSprite(game, "Source")
 			gate := scheduler.NewLatch()
 			var clone *SpriteImpl
+			var deletions []*SpriteImpl
 			var received, returned bool
+			flush := func() {
+				deletions = append(deletions, game.scene.proxies.destroyItems...)
+				flushCloneProxyUpdates(game)
+			}
 			source.onInit = func(s *cloneLimitSprite) {
 				clone = &s.SpriteImpl
+				if stop == "delete this clone" {
+					s.DeleteThisClone()
+					gate.Wait() // Let the render pass release the proxy.
+					s.Show()
+				}
 				s.OnMsg__1("after", func() { received = true })
 				switch stop {
 				case "stop this script":
 					s.Stop(ThisScript)
 				case "cancel while waiting", "source removed":
 					gate.Wait()
-				case "delete this clone":
-					s.DeleteThisClone()
-					s.OnMsg__1("after", func() { received = true })
 				}
 			}
 			th := scheduler.Create(game, func(coroutine.Thread) {
@@ -1280,9 +1287,11 @@ func TestInterruptedCloneInitializationReleasesResources(t *testing.T) {
 				scheduler.Stop(th)
 			case "source removed":
 				source.Destroy()
-				gate.Open()
-				scheduler.Update()
+			case "delete this clone":
+				flush()
 			}
+			gate.Open()
+			scheduler.Update()
 			scheduler.Join(th)
 			if returned != (stop == "delete this clone") {
 				t.Errorf("creating script returned from Clone = %v", returned)
@@ -1295,12 +1304,15 @@ func TestInterruptedCloneInitializationReleasesResources(t *testing.T) {
 				game.scene.cloneCount != 0 || game.scene.pendingClones != 0 {
 				t.Fatal("abandoned clone is still live or holds a scene slot")
 			}
-			if !slices.Equal(game.scene.proxies.destroyItems, []*SpriteImpl{clone}) {
+			flush()
+			if !slices.Equal(deletions, []*SpriteImpl{clone}) {
 				t.Fatal("expected one native deletion for the abandoned clone")
 			}
-			flushCloneProxyUpdates(game)
-			if clone.runtimeState.proxy != nil || slices.Contains(game.scene.proxies.dirtySprites, clone) {
+			if clone.runtimeState.proxy != nil {
 				t.Fatal("abandoned clone retained its proxy after render")
+			}
+			if slices.Contains(game.scene.proxies.dirtySprites, clone) {
+				t.Fatal("abandoned clone remained in the proxy sync queue")
 			}
 		})
 	}

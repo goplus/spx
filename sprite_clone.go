@@ -60,7 +60,7 @@ func doClone(sprite Sprite, data any, onCloned func(sprite *SpriteImpl)) {
 	dest.doWhenCloned(data)
 }
 
-func createRuntimeClone(src *SpriteImpl) (clone *SpriteImpl) {
+func createRuntimeClone(src *SpriteImpl) (added *SpriteImpl) {
 	shapes := &src.g.scene
 	if !shapes.reserveClone() {
 		return nil
@@ -74,7 +74,7 @@ func createRuntimeClone(src *SpriteImpl) (clone *SpriteImpl) {
 	dest, outPtr := copySprite(out, src.sprite)
 	// Main can yield or stop the creator before the clone joins the scene.
 	defer func() {
-		if clone == nil {
+		if added == nil {
 			scheduler.CleanupMainThread(dest.discardUnpublishedClone)
 		}
 	}()
@@ -90,10 +90,7 @@ func createRuntimeClone(src *SpriteImpl) (clone *SpriteImpl) {
 	userState := snapshotSpriteUserFields(out)
 	runMain(outPtr.Main)
 	restoreSpriteUserFields(userState)
-	if !shapes.addClonedShape(src, dest) {
-		return nil
-	}
-	return dest
+	return shapes.addClonedShape(src, dest)
 }
 
 func (p *SpriteImpl) discardUnpublishedClone() {

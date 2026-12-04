@@ -118,26 +118,24 @@ func (s *sceneObjects) add(shape Shape) {
 
 // addClonedShape inserts a clone immediately behind the target it copied. This
 // matches Scratch: repeated clones of one target are ordered oldest to newest,
-// with the original target still in front of all of them.
-func (s *sceneObjects) addClonedShape(src, clone *SpriteImpl) bool {
+// with the original target still in front of all of them. It returns nil if
+// the clone was destroyed during initialization.
+func (s *sceneObjects) addClonedShape(src, clone *SpriteImpl) *SpriteImpl {
 	idx := s.findShapeIndex(src)
 	if idx < 0 {
 		spxlog.Debug("AddClonedShape: cloning a deleted sprite")
 		scheduler.StopCurrent()
-		return false
 	}
 	if clone.isDestroyed() {
-		return false
+		return nil
 	}
 
 	s.items = slices.Insert(s.items, idx, Shape(clone))
 	clear(s.named)
-	if clone.IsCloned() {
-		s.cloneCount++
-		s.proxies.trackExistingDirtySprite(clone)
-	}
+	s.cloneCount++
+	s.proxies.trackExistingDirtySprite(clone)
 	s.updateRenderLayers()
-	return true
+	return clone
 }
 
 // reserveClone includes clones still running initialization code, which can
