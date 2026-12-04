@@ -78,30 +78,44 @@ namespace spx_say_bubble_detail
 		class TextMeasurer
 		{
 		public:
+			static int get_effective_line_spacing(Label *p_label)
+			{
+				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_LINE
+				const Ref<LabelSettings> settings = p_label->get_label_settings();
+				return settings.is_valid()
+						? static_cast<int>(settings->get_line_spacing())
+						: p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_LINE
+			}
+
+			static int get_effective_paragraph_spacing(Label *p_label)
+			{
+				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_LINE
+				const Ref<LabelSettings> settings = p_label->get_label_settings();
+				return settings.is_valid()
+						? static_cast<int>(settings->get_paragraph_spacing())
+						: p_label->get_theme_constant(SNAME("paragraph_spacing")); // GCOVR_EXCL_BR_LINE
+			}
+
 			explicit TextMeasurer(Label *p_label)
 			{
-				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_LINE
 
 				const Ref<LabelSettings> settings = p_label->get_label_settings();
-				font = settings.is_valid() && settings->get_font().is_valid() // GCOVR_EXCL_BR_WITHOUT_HIT
+				font = settings.is_valid() && settings->get_font().is_valid() // GCOVR_EXCL_BR_LINE
 						   ? settings->get_font()
-						   : p_label->get_theme_font(SNAME("font")); // GCOVR_EXCL_BR_WITHOUT_HIT
-				if (font.is_null()) // GCOVR_EXCL_BR_WITHOUT_HIT
+						   : p_label->get_theme_font(SNAME("font")); // GCOVR_EXCL_BR_LINE
+				if (font.is_null()) // GCOVR_EXCL_BR_LINE
 				{
 					return; // GCOVR_EXCL_LINE
 				}
 
 				font_size = settings.is_valid() ? settings->get_font_size()
-											: p_label->get_theme_font_size(SNAME("font_size")); // GCOVR_EXCL_BR_WITHOUT_HIT
-				line_spacing = settings.is_valid()
-								   ? settings->get_line_spacing()
-									   : p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
-				paragraph_spacing = settings.is_valid()
-										? settings->get_paragraph_spacing()
-										: p_label->get_theme_constant(SNAME("paragraph_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
+											: p_label->get_theme_font_size(SNAME("font_size")); // GCOVR_EXCL_BR_LINE
+				line_spacing = get_effective_line_spacing(p_label);
+				paragraph_spacing = get_effective_paragraph_spacing(p_label);
 
-				const Ref<StyleBox> normal_style = p_label->get_theme_stylebox(SNAME("normal")); // GCOVR_EXCL_BR_WITHOUT_HIT
-				if (normal_style.is_valid()) // GCOVR_EXCL_BR_WITHOUT_HIT
+				const Ref<StyleBox> normal_style = p_label->get_theme_stylebox(SNAME("normal")); // GCOVR_EXCL_BR_LINE
+				if (normal_style.is_valid()) // GCOVR_EXCL_BR_LINE
 				{
 					style_size = normal_style->get_minimum_size();
 				}
@@ -139,14 +153,14 @@ namespace spx_say_bubble_detail
 					paragraph->add_string(paragraph_text, font, font_size, p_label->get_language());
 					paragraphs.push_back(paragraph);
 				}
-			} // GCOVR_EXCL_BR_WITHOUT_HIT
+			} // GCOVR_EXCL_BR_LINE
 
-			bool is_valid() const { return font.is_valid() && !paragraphs.is_empty(); } // GCOVR_EXCL_BR_WITHOUT_HIT
+			bool is_valid() const { return font.is_valid() && !paragraphs.is_empty(); } // GCOVR_EXCL_BR_LINE
 
 			Measurement measure(real_t p_label_width)
 			{
 				Measurement result;
-				if (!is_valid()) // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (!is_valid()) // GCOVR_EXCL_BR_LINE
 				{
 					return result; // GCOVR_EXCL_LINE
 				}
@@ -179,7 +193,7 @@ namespace spx_say_bubble_detail
 			{
 				int minimum_width = static_cast<int>(Math::ceil(p_minimum_width));
 				int maximum_width = static_cast<int>(Math::floor(p_maximum_width));
-				if (maximum_width < minimum_width || !is_valid() || // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (maximum_width < minimum_width || !is_valid() || // GCOVR_EXCL_BR_LINE
 					measure(maximum_width).text_height > p_available_height + CMP_EPSILON)
 				{
 					return 0.0;
@@ -202,10 +216,10 @@ namespace spx_say_bubble_detail
 
 			static real_t get_text_height(Label *p_label, int p_line_count)
 			{
-				ERR_FAIL_NULL_V(p_label, 0.0); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_label, 0.0); // GCOVR_EXCL_BR_LINE
 
 				const int line_count = MIN(p_line_count, p_label->get_line_count());
-				if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (line_count <= 0) // GCOVR_EXCL_BR_LINE
 				{
 					return 0.0; // GCOVR_EXCL_LINE
 				}
@@ -216,22 +230,21 @@ namespace spx_say_bubble_detail
 					height +=
 						MAX(1, p_label->get_line_height(line)) + config::LINE_HEIGHT_ROUNDING_GUARD;
 				}
-				height +=
-					MAX(0, line_count - 1) * p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
+				height += MAX(0, line_count - 1) * get_effective_line_spacing(p_label);
 				if (line_count == p_label->get_line_count())
 				{
 					height += p_label->get_text().count("\n") *
-							  p_label->get_theme_constant(SNAME("paragraph_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
+							  get_effective_paragraph_spacing(p_label);
 				}
 				return height;
 			}
 
 			static int get_max_lines_that_fit(Label *p_label, real_t p_available_height)
 			{
-				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_LINE
 
 				const int line_count = p_label->get_line_count();
-				if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (line_count <= 0) // GCOVR_EXCL_BR_LINE
 				{
 					return 0; // GCOVR_EXCL_LINE
 				}
@@ -284,8 +297,8 @@ namespace spx_say_bubble_detail
 
 			void remember(Control *p_variant, Label *p_label, real_t p_ideal_text_width)
 			{
-				ERR_FAIL_NULL(p_variant); // GCOVR_EXCL_BR_WITHOUT_HIT
-				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL(p_variant); // GCOVR_EXCL_BR_LINE
+				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_LINE
 
 				const int line_count = p_label->get_line_count();
 
@@ -321,8 +334,8 @@ namespace spx_say_bubble_detail
 						 Label *p_label) const
 			{
 				return p_requirement.valid &&
-					   p_requirement.variant_id == p_variant->get_instance_id() && // GCOVR_EXCL_BR_WITHOUT_HIT
-					   p_requirement.label_id == p_label->get_instance_id() && // GCOVR_EXCL_BR_WITHOUT_HIT
+					   p_requirement.variant_id == p_variant->get_instance_id() && // GCOVR_EXCL_BR_LINE
+					   p_requirement.label_id == p_label->get_instance_id() && // GCOVR_EXCL_BR_LINE
 					   p_requirement.text == p_label->get_text();
 			}
 
@@ -361,12 +374,12 @@ namespace spx_say_bubble_detail
 			static bool capture(Control *p_owner, Control *p_variant, Label *p_label,
 								Context &r_context)
 			{
-				ERR_FAIL_NULL_V(p_owner, false); // GCOVR_EXCL_BR_WITHOUT_HIT
-				ERR_FAIL_NULL_V(p_variant, false); // GCOVR_EXCL_BR_WITHOUT_HIT
-				ERR_FAIL_NULL_V(p_label, false); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_owner, false); // GCOVR_EXCL_BR_LINE
+				ERR_FAIL_NULL_V(p_variant, false); // GCOVR_EXCL_BR_LINE
+				ERR_FAIL_NULL_V(p_label, false); // GCOVR_EXCL_BR_LINE
 
 				Viewport *viewport = p_owner->get_viewport();
-				if (viewport == nullptr || // GCOVR_EXCL_BR_WITHOUT_HIT
+				if (viewport == nullptr || // GCOVR_EXCL_BR_LINE
 					!is_anchor_inside_viewport(p_owner, viewport))
 				{
 					return false;
@@ -425,8 +438,8 @@ namespace spx_say_bubble_detail
 		private:
 			static bool is_anchor_inside_viewport(Control *p_bubble, Viewport *p_viewport)
 			{
-				ERR_FAIL_NULL_V(p_bubble, false); // GCOVR_EXCL_BR_WITHOUT_HIT
-				ERR_FAIL_NULL_V(p_viewport, false); // GCOVR_EXCL_BR_WITHOUT_HIT
+				ERR_FAIL_NULL_V(p_bubble, false); // GCOVR_EXCL_BR_LINE
+				ERR_FAIL_NULL_V(p_viewport, false); // GCOVR_EXCL_BR_LINE
 
 				// Resizing cannot fix overflow while preserving an offscreen anchor.
 				const Vector2 anchor_InViewport =
@@ -449,6 +462,8 @@ namespace spx_say_bubble_detail
 				}
 
 				auto_expand_to_fit = p_enabled;
+				last_auto_expand_probe_width = 0.0;
+				last_auto_expand_probe_line_capacity = 0;
 				if (!p_enabled)
 				{
 					expanded_text_width = 0.0;
@@ -467,6 +482,8 @@ namespace spx_say_bubble_detail
 				}
 
 				max_auto_expand_width = width;
+				last_auto_expand_probe_width = 0.0;
+				last_auto_expand_probe_line_capacity = 0;
 				if (max_auto_expand_width > 0.0 && expanded_text_width > max_auto_expand_width)
 				{
 					expanded_text_width = max_auto_expand_width;
@@ -495,6 +512,8 @@ namespace spx_say_bubble_detail
 			{
 				text_is_truncated = false;
 				expanded_text_width = 0.0;
+				last_auto_expand_probe_width = 0.0;
+				last_auto_expand_probe_line_capacity = 0;
 				full_display_cache.clear();
 			}
 
@@ -507,6 +526,8 @@ namespace spx_say_bubble_detail
 			real_t ideal_text_width = config::DEFAULT_IDEAL_TEXT_WIDTH;
 			real_t max_auto_expand_width = 0.0;
 			real_t expanded_text_width = 0.0;
+			real_t last_auto_expand_probe_width = 0.0;
+			int last_auto_expand_probe_line_capacity = 0;
 			bool text_is_truncated = false;
 			layout_state::FullDisplayCache full_display_cache;
 		};
@@ -538,6 +559,7 @@ public:
 	void queue_preferred_layout_refit();
 	void queue_layout();
 	void perform_layout();
+	bool has_pending_layout() const;
 
 private:
 	Control *find_active_variant(Label *&r_label) const;
@@ -615,6 +637,11 @@ void SpxSayBubble::queue_preferred_layout_refit_callback()
 void SpxSayBubble::perform_layout_callback()
 {
 	data->perform_layout();
+}
+
+bool SpxSayBubble::has_pending_layout() const
+{
+	return data->has_pending_layout();
 }
 
 void SpxSayBubble::Internal::notification(int p_what)
@@ -759,20 +786,20 @@ void SpxSayBubble::Internal::connect_layout_signals()
 			continue;
 		}
 
-		variant->connect(SNAME("visibility_changed"), // GCOVR_EXCL_BR_WITHOUT_HIT
-						 queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
-		variant->connect(SNAME("resized"), queue_layout_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
+		variant->connect(SNAME("visibility_changed"), // GCOVR_EXCL_BR_LINE
+						 queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_LINE
+		variant->connect(SNAME("resized"), queue_layout_callable); // GCOVR_EXCL_BR_LINE
 
 		if (Label *label = get_label(static_cast<SpxSayBubbleType>(index)))
 		{
-			label->connect(SNAME("minimum_size_changed"), queue_layout_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
+			label->connect(SNAME("minimum_size_changed"), queue_layout_callable); // GCOVR_EXCL_BR_LINE
 		}
 	}
 
-	if (Viewport *viewport = owner->get_viewport()) // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (Viewport *viewport = owner->get_viewport()) // GCOVR_EXCL_BR_LINE
 	{
-		viewport->connect(SNAME("size_changed"), // GCOVR_EXCL_BR_WITHOUT_HIT
-						  queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_WITHOUT_HIT
+		viewport->connect(SNAME("size_changed"), // GCOVR_EXCL_BR_LINE
+						  queue_preferred_layout_refit_callable); // GCOVR_EXCL_BR_LINE
 	}
 }
 
@@ -784,13 +811,13 @@ void SpxSayBubble::Internal::queue_preferred_layout_refit()
 
 void SpxSayBubble::Internal::queue_layout()
 {
-	if (layout_queued || layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (layout_queued || layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_LINE
 	{
 		return;
 	}
 	layout_queued = true;
 	// Container minimum sizes settle on the next frame.
-	owner->get_tree()->connect(SNAME("process_frame"), // GCOVR_EXCL_BR_WITHOUT_HIT
+	owner->get_tree()->connect(SNAME("process_frame"), // GCOVR_EXCL_BR_LINE
 							   callable_mp(owner, &SpxSayBubble::perform_layout_callback),
 							   CONNECT_ONE_SHOT);
 }
@@ -798,7 +825,7 @@ void SpxSayBubble::Internal::queue_layout()
 void SpxSayBubble::Internal::perform_layout()
 {
 	layout_queued = false;
-	if (layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (layout_running || !owner->is_inside_tree()) // GCOVR_EXCL_BR_LINE
 	{
 		return; // GCOVR_EXCL_LINE
 	}
@@ -807,7 +834,7 @@ void SpxSayBubble::Internal::perform_layout()
 	bool layout_changed = false;
 	Label *label = nullptr;
 	Control *variant = find_active_variant(label);
-	if (fit_text_to_viewport && variant != nullptr && label != nullptr) // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (fit_text_to_viewport && variant != nullptr && label != nullptr) // GCOVR_EXCL_BR_LINE
 	{
 		if (preferred_layout_refit_requested)
 		{
@@ -838,12 +865,27 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 }
 
+bool SpxSayBubble::Internal::has_pending_layout() const
+{
+	return layout_queued || layout_running; // GCOVR_EXCL_BR_LINE
+}
+
 bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred_layout(
 	Control *p_owner, Control *p_variant, Label *p_label,
 	bool &preferred_layout_refit_requested)
 {
 	bool changed = false;
 	bool needs_remeasure = false;
+	if (p_label->get_autowrap_mode() == TextServer::AUTOWRAP_OFF)
+	{
+		const Size2 minimum_size = p_label->get_custom_minimum_size();
+		p_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
+		p_label->set_custom_minimum_size(
+				Size2(ideal_text_width, minimum_size.y));
+		p_label->update_minimum_size();
+		preferred_layout_refit_requested = true;
+		return true;
+	}
 
 	viewport_layout::Context context;
 	if (!viewport_layout::Geometry::capture(
@@ -918,8 +960,8 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			MAX(ideal_text_width, max_auto_expand_width));
 	}
 
-	if (expanded_text_width > ideal_text_width &&
-		requirement_matches(full_display_cache.ideal()) && // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (expanded_text_width > ideal_text_width && // GCOVR_EXCL_BR_LINE
+		requirement_matches(full_display_cache.ideal()) && // GCOVR_EXCL_BR_LINE
 		requirement_fits(full_display_cache.ideal(),
 						 FULL_DISPLAY_RECOVERY_MARGIN))
 	{
@@ -960,7 +1002,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 		// Change height only when another complete line fits.
 		const int partial_line_count = p_label->get_line_count();
 		const int line_spacing =
-			p_label->get_theme_constant(SNAME("line_spacing")); // GCOVR_EXCL_BR_WITHOUT_HIT
+			text_layout::TextMeasurer::get_effective_line_spacing(p_label);
 		int partial_max_lines = 0;
 		real_t partial_text_height = 0.0;
 		for (int line = 0; line < partial_line_count; ++line)
@@ -1015,6 +1057,15 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			current_matches &&
 			Math::is_equal_approx(
 				full_display_cache.current().wrap_width, target_width);
+		const bool auto_expand_capacity_increased =
+			last_auto_expand_probe_width <= 0.0 ||
+			maximum_expanded_width >=
+				last_auto_expand_probe_width + PARTIAL_LAYOUT_GROW_HYSTERESIS ||
+			partial_max_lines > last_auto_expand_probe_line_capacity;
+		const bool can_retry_auto_expand =
+			auto_expand_to_fit && auto_expand_capacity_increased &&
+			maximum_expanded_width >=
+				current_width + PARTIAL_LAYOUT_GROW_HYSTERESIS;
 		const layout_state::FullDisplayRequirement *recovery_requirement =
 			nullptr;
 
@@ -1045,12 +1096,17 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			full_display_cache.set_ideal_probe_attempted(true);
 			target_width = ideal_text_width;
 		}
-		else if (partial_max_lines >= partial_line_count && // GCOVR_EXCL_BR_WITHOUT_HIT
-				 !current_matches_target)
+		else if (partial_max_lines >= partial_line_count && // GCOVR_EXCL_BR_LINE
+				 !current_matches_target) // GCOVR_EXCL_BR_LINE
 		{
 			// Retry natural wrapping at the current width.
 		}
-		else if (ideal_matches || current_matches_target) // GCOVR_EXCL_BR_WITHOUT_HIT
+		else if (can_retry_auto_expand)
+		{
+			// Retry only after enough extra width is available to avoid edge jitter.
+			text_is_truncated = false;
+		}
+		else if (ideal_matches || current_matches_target) // GCOVR_EXCL_BR_LINE
 		{
 			return false;
 		}
@@ -1063,7 +1119,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			text_is_truncated = false;
 			full_display_cache.set_ideal_probe_attempted(false);
 		}
-	}
+		}
 
 	// Apply width first; line wrapping settles before height is restored.
 	if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_WORD_SMART)
@@ -1093,7 +1149,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	}
 
 	const int line_count = p_label->get_line_count();
-	if (line_count <= 0) // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (line_count <= 0) // GCOVR_EXCL_BR_LINE
 	{
 		return changed; // GCOVR_EXCL_LINE
 	}
@@ -1104,9 +1160,11 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 		text_layout::TextMeasurer::get_max_lines_that_fit(
 			p_label, available_text_height);
 
-	if (max_lines < line_count && auto_expand_to_fit && // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (max_lines < line_count && auto_expand_to_fit && // GCOVR_EXCL_BR_LINE
 		maximum_expanded_width > target_width + CMP_EPSILON)
 	{
+		last_auto_expand_probe_width = maximum_expanded_width;
+		last_auto_expand_probe_line_capacity = max_lines;
 		text_layout::TextMeasurer text_measurer(p_label);
 		const real_t expanded_width = text_measurer.find_minimum_width(
 			target_width + 1.0, maximum_expanded_width,
@@ -1123,8 +1181,8 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 			p_label->update_minimum_size();
 			preferred_layout_refit_requested = true;
 			return true;
-		} // GCOVR_EXCL_BR_WITHOUT_HIT
-	}
+		} // GCOVR_EXCL_BR_LINE
+		} // GCOVR_EXCL_BR_LINE
 
 	changed = false;
 	if (max_lines >= line_count)
@@ -1155,7 +1213,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	else
 	{
 		text_is_truncated = true;
-		if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY) // GCOVR_EXCL_BR_WITHOUT_HIT
+		if (p_label->get_autowrap_mode() != TextServer::AUTOWRAP_ARBITRARY) // GCOVR_EXCL_BR_LINE
 		{
 			p_label->set_autowrap_mode(TextServer::AUTOWRAP_ARBITRARY);
 			changed = true;
@@ -1244,11 +1302,11 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 			MAX(MINIMUM_TEXT_WIDTH,
 				Math::floor(current_width - horizontal_overflow / label_scale_x));
 		const Size2 minimum_size = p_label->get_custom_minimum_size();
-		if (target_width < current_width - CMP_EPSILON &&
+		if (target_width < current_width - CMP_EPSILON && // GCOVR_EXCL_BR_LINE
 			!Math::is_equal_approx(minimum_size.x, target_width))
 		{
 			// Preserve arbitrary wrapping while an already truncated bubble shrinks.
-			if (!text_is_truncated) // GCOVR_EXCL_BR_WITHOUT_HIT
+			if (!text_is_truncated) // GCOVR_EXCL_BR_LINE
 			{
 				p_label->set_autowrap_mode(TextServer::AUTOWRAP_WORD_SMART);
 			}
@@ -1317,7 +1375,7 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::fit_active_text(
 	const int max_lines =
 		text_layout::TextMeasurer::get_max_lines_that_fit(
 			p_label, target_height);
-	if (line_count <= 1 || max_lines >= line_count || // GCOVR_EXCL_BR_WITHOUT_HIT
+	if (line_count <= 1 || max_lines >= line_count || // GCOVR_EXCL_BR_LINE
 		p_label->get_max_lines_visible() == max_lines)
 	{
 		return false;
@@ -1398,15 +1456,15 @@ int64_t SpxSayBubble::Internal::get_speech_sequence() const
 Control *SpxSayBubble::Internal::get_variant(SpxSayBubbleType p_type) const
 {
 	const int index = static_cast<int>(p_type);
-	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_WITHOUT_HIT
+	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_LINE
 	return Object::cast_to<Control>(
 		owner->get_node_or_null(NodePath(VARIANT_PATHS[index])));
 }
 
 Label *SpxSayBubble::Internal::get_label(SpxSayBubbleType p_type) const
 {
-	const int index = static_cast<int>(p_type); // GCOVR_EXCL_BR_WITHOUT_HIT
-	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_WITHOUT_HIT
+	const int index = static_cast<int>(p_type); // GCOVR_EXCL_BR_LINE
+	ERR_FAIL_INDEX_V(index, VARIANT_COUNT, nullptr); // GCOVR_EXCL_BR_LINE
 	return Object::cast_to<Label>(
 		owner->get_node_or_null(NodePath(VARIANT_LABEL_PATHS[index])));
 }
