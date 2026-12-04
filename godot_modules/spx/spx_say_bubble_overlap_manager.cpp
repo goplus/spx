@@ -34,11 +34,24 @@
 
 #include "spx_say_bubble.h"
 
+namespace {
+// Allow normal content reflow to settle without letting continuous updates
+// keep an older promotion request pending forever.
+constexpr int MAX_PENDING_CONTENT_LAYOUT_WAITS = 4;
+}
+
 void SpxSayBubbleOverlapManager::request_promotion(SpxSayBubble *p_bubble,
 		int64_t p_speech_sequence) {
 	requested_speech_sequence = p_speech_sequence;
+	const bool request_was_pending = promotion_requested;
 	promotion_requested = has_bubble_in_front(p_bubble);
-	wait_for_stable_layout = promotion_requested;
+	if (!promotion_requested) {
+		wait_for_stable_layout = false;
+		pending_content_layout_waits = 0;
+	} else if (!request_was_pending) {
+		wait_for_stable_layout = true;
+		pending_content_layout_waits = 0;
+	}
 }
 
 bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubble) {
@@ -76,7 +89,9 @@ bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubbl
 		wait_for_stable_layout = false;
 		return false;
 	}
-	if (has_pending_layout_in_front(p_bubble)) {
+	if (pending_content_layout_waits < MAX_PENDING_CONTENT_LAYOUT_WAITS &&
+			has_pending_content_layout_in_front(p_bubble)) {
+		++pending_content_layout_waits;
 		return false;
 	}
 
@@ -130,7 +145,7 @@ bool SpxSayBubbleOverlapManager::has_bubble_in_front(SpxSayBubble *p_bubble) con
 	return false;
 }
 
-bool SpxSayBubbleOverlapManager::has_pending_layout_in_front(
+bool SpxSayBubbleOverlapManager::has_pending_content_layout_in_front(
 		SpxSayBubble *p_bubble) const {
 	Node *parent = p_bubble->get_parent();
 	if (parent == nullptr) { // GCOVR_EXCL_BR_LINE
@@ -140,8 +155,10 @@ bool SpxSayBubbleOverlapManager::has_pending_layout_in_front(
 		SpxSayBubble *candidate = Object::cast_to<SpxSayBubble>(parent->get_child(index));
 		if (candidate != nullptr && candidate->is_visible_in_tree() &&
 				candidate->get_z_index() == p_bubble->get_z_index() &&
-				candidate->has_pending_layout()) {
-			return true;
+				candidate->has_pending_content_layout()) {
+			if (find_visible_variant(candidate) != nullptr) {
+				return true;
+			}
 		}
 	}
 	return false;
