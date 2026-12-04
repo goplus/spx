@@ -318,7 +318,8 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 		"buffer.bin": source.Get("buffer"),
 		"empty.bin":  jsTypeUint8Array.New(0),
 	})
-	files, err := filesFromJS(input)
+	files := make(map[string][]byte)
+	err := copyFilesFromJS(files, input, nil)
 	want := map[string][]byte{"view.bin": {0, 255}, "buffer.bin": {9, 0, 255, 8}, "empty.bin": {}}
 	if err != nil || !reflect.DeepEqual(files, want) {
 		t.Fatalf("files = %v, %v; want %v", files, err, want)
@@ -337,10 +338,11 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 		args []any
 		want string
 	}{
-		{"missing files", nil, "missing files argument"},
-		{"null", []any{nil}, "invalid files argument type"},
-		{"array", []any{[]any{}}, "invalid files argument type"},
-		{"text file", []any{map[string]any{"main.go": "package main"}}, `failed to convert files: unsupported file value type for "main.go"`},
+		{"MissingFiles", nil, "missing files argument"},
+		{"NullFiles", []any{nil}, "invalid files argument type"},
+		{"ArrayFiles", []any{[]any{}}, "invalid files argument type"},
+		{"TextFile", []any{map[string]any{"main.go": "package main"}}, `failed to convert files: unsupported file value type for "main.go"`},
+		{"InvalidCandidates", []any{map[string]any{}, true}, "invalid source candidates"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if message := assertJSError(t, build.Invoke(test.args...)); !strings.Contains(message, test.want) {
@@ -354,8 +356,34 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 	if err, ok := ispxBuild([]js.Value{invalid}).(error); !ok || !strings.Contains(err.Error(), "failed to build: failed to build XGo source") {
 		t.Fatalf("invalid source error = %v", err)
 	}
-	files := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))})
-	if result := ispxBuild([]js.Value{files}); result != nil {
+	files := js.ValueOf(map[string]any{
+		"main.spx": copyBytesToJS([]byte(`var (
+	_ *Hero
+	_ *Info
+	_ *Other
+	items = scratchcompat.NewList("coin")
+)
+onStart => { println(legacyScore()) }`)),
+		"gox.mod": copyBytesToJS([]byte(`project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.actor SpriteImpl
+import scratchcompat github.com/goplus/spx/v4/pkg/scratchcompat
+`)),
+	})
+	candidates := js.ValueOf(map[string]any{
+		"Hero.actor":     copyBytesToJS([]byte("onStart => {}\n")),
+		"Info.gox":       copyBytesToJS([]byte("var Name string\n")),
+		"Other_tool.gox": copyBytesToJS([]byte("var Name string\n")),
+		"helper.gop":     copyBytesToJS([]byte("func legacyScore() int { return 42 }\n")),
+		// Unrelated files must be skipped before conversion.
+		"cover.png": true,
+		"go.mod":    true,
+	})
+	invalidClass := js.ValueOf(map[string]any{"Hero.actor": true})
+	if err, ok := ispxBuild([]js.Value{files, invalidClass}).(error); !ok || !strings.Contains(err.Error(), "Hero.actor") {
+		t.Fatalf("invalid classfile error = %v", err)
+	}
+	if result := ispxBuild([]js.Value{files, candidates}); result != nil {
 		t.Fatalf("successful build = %v, want nil", result)
 	}
 	mu.Lock()

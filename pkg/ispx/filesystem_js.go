@@ -26,9 +26,9 @@ import (
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
-// VerifyFile implements spxfs.FileVerifier for Web previews. The runner sends
-// source and JSON to the interpreter, but mounts binaries under their original
-// project paths. Never retry a missing file in Godot's res:// namespace.
+// VerifyFile checks the interpreter's files first. The Web runner mounts
+// binary assets under their original project paths. Never retry a missing
+// file in Godot's res:// namespace.
 func (d *resourceDir) VerifyFile(name string) error {
 	resolved, err := d.resolve(name)
 	if err != nil {

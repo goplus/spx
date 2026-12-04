@@ -511,18 +511,37 @@ func TestBuildLauncherEndToEnd(t *testing.T) {
 	var buildLog bytes.Buffer
 	graphChecks := 0
 	result, err := BuildLauncher(context.Background(), Config{
-		ProjectDir: projectDir, ProjectFile: projectFile, ProjectExt: ".spx",
-		PackDir: "assets", PackIndex: "index.json", PortableConfig: snapshot,
-		RuntimeManifestPath: manifest, RuntimeCacheRoot: filepath.Join(moduleRoot, "cache"),
-		RuntimeLock: lock,
-		Source:      SourceIdentity{SelectedPath: "github.com/goplus/spx/v4", SelectedVersion: "v4.0.0", EffectivePath: repoRoot, SourceMode: true},
-		GoCommand:   goCommand, WorkDir: moduleRoot, GoWork: "off", GraphFlags: []string{"-mod=mod"},
-		BuildFlags: []string{"-trimpath=true", "-buildvcs=false"},
-		Output:     output, BridgePackage: "./bridge", VerifyGraph: func(context.Context) error {
+		ProjectDir:          projectDir,
+		ProjectFile:         projectFile,
+		PackDir:             "assets",
+		PackIndex:           "index.json",
+		SourceFiles:         []string{projectFile},
+		PortableConfig:      snapshot,
+		RuntimeManifestPath: manifest,
+		RuntimeCacheRoot:    filepath.Join(moduleRoot, "cache"),
+		RuntimeLock:         lock,
+		Source: SourceIdentity{
+			SelectedPath:    "github.com/goplus/spx/v4",
+			SelectedVersion: "v4.0.0",
+			EffectivePath:   repoRoot,
+			SourceMode:      true,
+		},
+		GoCommand:     goCommand,
+		WorkDir:       moduleRoot,
+		GoWork:        "off",
+		GraphFlags:    []string{"-mod=mod"},
+		BuildFlags:    []string{"-trimpath=true", "-buildvcs=false"},
+		Output:        output,
+		BridgePackage: "./bridge",
+		VerifyGraph: func(context.Context) error {
 			graphChecks++
 			return nil
 		},
-		IO: IO{Stdout: &buildLog, Stderr: &buildLog, Env: os.Environ()},
+		IO: IO{
+			Stdout: &buildLog,
+			Stderr: &buildLog,
+			Env:    os.Environ(),
+		},
 	})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, buildLog.String())

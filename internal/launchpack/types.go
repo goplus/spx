@@ -22,6 +22,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 	"github.com/goplus/spx/v4/internal/release"
 	"github.com/goplus/spx/v4/internal/runtimepayload"
@@ -43,9 +44,14 @@ type SourceIdentity = runtimepayload.SourceIdentity
 type Config struct {
 	ProjectDir  string
 	ProjectFile string
-	ProjectExt  string
 	PackDir     string
 	PackIndex   string
+
+	// SourceFiles lists the absolute paths of the selected top-level sources, including ProjectFile.
+	SourceFiles []string
+
+	// Metadata is the optional project metadata to include at the archive root.
+	Metadata *projectarchive.Metadata
 
 	PortableConfig portableconfig.PortableConfigSnapshot
 

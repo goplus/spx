@@ -17,6 +17,7 @@
 package ispx
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"sync"
@@ -138,13 +139,26 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 }
 
 // Build builds the spx code from the provided files into the interpreter.
+// It selects the class framework as described in [BuildFS].
 func Build(files map[string][]byte) error {
 	return BuildFS(memfs.FS(files))
 }
 
 // BuildFS builds from a borrowed file system that must remain usable while the
 // Engine can load project resources.
+//
+// BuildFS uses the last project that declares .spx as a project or work
+// class in the root gox.mod. It reads gop.mod only if gox.mod is absent.
+// Without a .spx declaration it uses the spx module's embedded framework.
+// Global xgobuild registrations do not apply. Hosts that customize the
+// framework must supply the complete declaration, including automatic imports.
 func BuildFS(fsys fs.FS) error {
+	return buildFS(fsys, nil)
+}
+
+// buildFS lets the Web bridge copy additional sources after resolving the
+// framework, without parsing the project metadata twice.
+func buildFS(fsys fs.FS, loadSources func(spxproject.Classes) error) error {
 	stopRunAndLock()
 	defer mu.Unlock()
 
@@ -158,7 +172,17 @@ func BuildFS(fsys fs.FS) error {
 		ixgoInterp = nil
 	}
 
-	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
+	classes, err := loadProject(fsys)
+	if err != nil {
+		return fmt.Errorf("failed to load XGo project metadata: %w", err)
+	}
+	if loadSources != nil {
+		if err := loadSources(classes); err != nil {
+			return fmt.Errorf("failed to load source files: %w", err)
+		}
+	}
+
+	source, err := buildSource(ixgoCtx, fsys, classes)
 	if err != nil {
 		return fmt.Errorf("failed to build XGo source: %w", err)
 	}
@@ -186,6 +210,32 @@ func BuildFS(fsys fs.FS) error {
 	})
 	ixgoInterp = interp
 	return nil
+}
+
+// loadProject selects the .spx class framework for a build.
+func loadProject(fsys fs.FS) (spxproject.Classes, error) {
+	for _, name := range []string{"gox.mod", "gop.mod"} {
+		data, err := fs.ReadFile(fsys, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		classes, err := spxproject.Parse(name, data)
+		if err != nil || classes != nil {
+			return classes, err
+		}
+		break
+	}
+	return spxproject.Default(), nil
+}
+
+// buildSource scopes classfile lookup to one compilation.
+func buildSource(ctx *ixgo.Context, fsys fs.FS, classes spxproject.Classes) ([]byte, error) {
+	compiler := xgobuild.NewContext(ctx)
+	compiler.LookupClass = classes.LookupClass
+	return compiler.BuildFSDir(parserFS{fsys}, ".")
 }
 
 // Run runs the interpreter. It blocks until the interpreter exits. After it
@@ -233,8 +283,4 @@ func stopRunAndLock() {
 
 		mu.Lock()
 	}
-}
-
-func init() {
-	xgobuild.RegisterProject(spxproject.New())
 }

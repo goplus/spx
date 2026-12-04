@@ -54,9 +54,8 @@ func (d *resourceDir) Close() error {
 	return nil
 }
 
-// ReadDir implements [spxfs.ReadDirer]. The web interpreter only receives
-// source and JSON files, but their paths are sufficient to discover resource
-// collection directories such as assets/fonts/*.
+// ReadDir implements [spxfs.ReadDirer]. The Web interpreter can discover
+// resource directories such as assets/fonts/* from their JSON files alone.
 func (d *resourceDir) ReadDir(name string) ([]spxfs.DirEntry, error) {
 	dir, err := d.resolve(name)
 	if err != nil {
@@ -84,7 +83,7 @@ func (d *resourceDir) resolve(name string) (string, error) {
 }
 
 // ValidateResourcePath checks the logical name before looking for symlinks
-// in a physical source. The Web interpreter only receives source and JSON.
+// in a physical source.
 func (d *resourceDir) ValidateResourcePath(name string) error {
 	clean, ok := assetpath.CleanLookup(name)
 	if !ok {

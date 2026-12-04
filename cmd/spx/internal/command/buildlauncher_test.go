@@ -34,19 +34,36 @@ import (
 	"github.com/goplus/spx/v4/internal/release"
 )
 
+const (
+	launcherTestProject  = "project main.spx Game " + spxModulePath + " math\n"
+	launcherTestPack     = "pack assets index.json\n"
+	launcherTestMetadata = launcherTestProject + "class -embed *.spx SpriteImpl\n" + launcherTestPack
+)
+
 func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 	t.Setenv("GOFLAGS", "")
-	projectDir := t.TempDir()
+	moduleDir := t.TempDir()
+	projectDir := filepath.Join(moduleDir, "game")
 	otherModule := t.TempDir()
 	repoRoot := findSPXRoot(t)
-	writeCommandTestFile(t, filepath.Join(projectDir, "go.mod"), "module example.com/game\n\ngo 1.25.0\n\nrequire github.com/goplus/spx/v4 v4.0.0\n\nreplace github.com/goplus/spx/v4 => "+filepath.ToSlash(repoRoot)+"\n")
+	writeCommandTestFile(t, filepath.Join(moduleDir, "go.mod"), "module example.com/game\n\ngo 1.25.0\n\nrequire github.com/goplus/spx/v4 v4.0.0\n\nreplace github.com/goplus/spx/v4 => "+filepath.ToSlash(repoRoot)+"\n")
 	writeCommandTestFile(t, filepath.Join(otherModule, "go.mod"), "module example.com/other\n\ngo 1.25.0\n")
 	goWork := filepath.Join(t.TempDir(), "go.work")
-	writeCommandTestFile(t, goWork, "go 1.25.0\n\nuse (\n\t"+filepath.ToSlash(projectDir)+"\n\t"+filepath.ToSlash(otherModule)+"\n)\n")
+	writeCommandTestFile(t, goWork, "go 1.25.0\n\nuse (\n\t"+filepath.ToSlash(moduleDir)+"\n\t"+filepath.ToSlash(otherModule)+"\n)\n")
 	t.Setenv("GOWORK", goWork)
-	writeCommandTestFile(t, filepath.Join(projectDir, "gox.mod"), "xgo 1.8.0\n\nproject main.spx Game github.com/goplus/spx/v4 math\n\nclass -embed *.spx SpriteImpl\n\npack assets index.json\n")
+	const metadata = `xgo 1.8.0
+
+project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.actor SpriteImpl
+import scratchcompat github.com/goplus/spx/v4/pkg/scratchcompat
+
+pack assets index.json
+`
+	writeCommandTestFile(t, filepath.Join(moduleDir, "gox.mod"), metadata)
+	writeCommandTestFile(t, filepath.Join(moduleDir, "gop.mod"), "unknown directive\n")
 	writeCommandTestFile(t, filepath.Join(projectDir, "main.spx"), "onStart => {}\n")
-	writeCommandTestFile(t, filepath.Join(projectDir, "Hero.spx"), "when green flag => {}\n")
+	writeCommandTestFile(t, filepath.Join(projectDir, "Hero.actor"), "onStart => {}\n")
 	writeCommandTestFile(t, filepath.Join(projectDir, "assets", "index.json"), "{}\n")
 	writeCommandTestFile(t, filepath.Join(projectDir, "assets", "hero.png"), "asset")
 	output := filepath.Join(projectDir, "bin", "game"+executableSuffix(runtime.GOOS))
@@ -62,6 +79,15 @@ func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 		called = true
 		if cfg.ProjectDir != canonicalProjectDir || cfg.ProjectFile != filepath.Join(canonicalProjectDir, "main.spx") || cfg.PackDir != "assets" || cfg.PackIndex != "index.json" {
 			t.Fatalf("launcher config = %#v", cfg)
+		}
+		if want := []string{filepath.Join(canonicalProjectDir, "Hero.actor"), cfg.ProjectFile}; !slices.Equal(cfg.SourceFiles, want) {
+			t.Fatalf("launcher source files = %q, want %q", cfg.SourceFiles, want)
+		}
+		if cfg.Metadata == nil {
+			t.Fatal("launcher metadata is nil")
+		}
+		if cfg.Metadata.Name != "gox.mod" || string(cfg.Metadata.Data) != metadata {
+			t.Fatalf("launcher metadata = %q with contents %q", cfg.Metadata.Name, cfg.Metadata.Data)
 		}
 		if len(cfg.BuildFlags) != 1 || cfg.BuildFlags[0] != "-v=true" {
 			t.Fatalf("launcher build flags = %#v, want [-v=true]", cfg.BuildFlags)
@@ -140,53 +166,69 @@ func TestBuildLauncherBuildFlags(t *testing.T) {
 }
 
 func TestLoadLauncherProject(t *testing.T) {
-	const project = "project main.spx Game github.com/goplus/spx/v4 math\n"
-	const wildcard = "project *.spx Game github.com/goplus/spx/v4 math\n"
-	const pack = "pack assets index.json\n"
-	for _, test := range []struct {
-		name, metadata, filename string
-		sources                  []string
-		wantFile, wantError      string
+	const (
+		sprite   = "class -embed *.spx SpriteImpl\n" + launcherTestPack
+		actor    = "class -embed *.actor SpriteImpl\n" + launcherTestPack
+		wildcard = "project *.spx Game " + spxModulePath + " math\n"
+		world    = "project main.world Game " + spxModulePath + " math\n"
+		tagged   = "project main_game.gox Game " + spxModulePath + " math\n"
+		other    = "project *.gmx App example.com/other\n"
+	)
+	for _, tt := range []struct {
+		name, metadata      string
+		sources             []string
+		wantFile, wantError string
 	}{
-		{"explicit entry", project + pack, "gox.mod", []string{"main.spx", "Hero.spx", "notes.txt"}, "main.spx", ""},
-		{"legacy metadata", project + pack, "gop.mod", []string{"main.spx"}, "main.spx", ""},
-		{"wildcard prefers main", wildcard + pack, "gox.mod", []string{"main.spx", "Hero.spx"}, "main.spx", ""},
-		{"single candidate", wildcard + pack, "gox.mod", []string{"Game.spx"}, "Game.spx", ""},
-		{"ignores other project kinds", "project *.gmx Game example.com/other\n" + project + pack, "gox.mod", []string{"main.spx"}, "main.spx", ""},
-		{"invalid metadata", "unknown directive\n", "gox.mod", nil, "", "parse project metadata"},
-		{"no SPX project", "xgo 1.8.0\n", "gox.mod", nil, "", "no .spx project"},
-		{"multiple projects", project + pack + wildcard + pack, "gox.mod", nil, "", "multiple .spx projects"},
-		{"missing pack", project, "gox.mod", nil, "", "must declare 'pack assets index.json'"},
-		{"missing entry", project + pack, "gox.mod", nil, "", "no project file matching"},
-		{"class files are not entrypoints", project + "class -embed *.spx SpriteImpl\n" + pack, "gox.mod", []string{"Hero.spx"}, "", "no project file matching"},
-		{"ambiguous entry", wildcard + pack, "gox.mod", []string{"First.spx", "Second.spx"}, "", "multiple project files"},
+		{"ExplicitEntry", launcherTestMetadata, []string{"Hero.spx", "main.spx"}, "main.spx", ""},
+		{"WildcardEntry", wildcard + actor, []string{"Game.spx", "Hero.actor"}, "Game.spx", ""},
+		{"SharedExtension", wildcard + sprite, []string{"Hero.spx", "main.spx"}, "main.spx", ""},
+		{"SpxWorkClass", world + sprite, []string{"Hero.spx", "main.world"}, "main.world", ""},
+		{"TaggedEntry", tagged + sprite, []string{"Hero.spx", "main_game.gox"}, "main_game.gox", ""},
+		{"SourceExtensions", launcherTestProject + actor, []string{"Hero.actor", "Info.gox", "Other_tool.gox", "helper.gop", "helper.xgo", "main.spx"}, "main.spx", ""},
+		{"OtherProject", other + launcherTestMetadata, []string{"main.spx"}, "main.spx", ""},
+		{"LastProjectWins", launcherTestMetadata + wildcard + actor, []string{"Game.spx"}, "Game.spx", ""},
+		{"UnknownDirective", launcherTestMetadata + "unknown directive\n", []string{"main.spx"}, "main.spx", ""},
+
+		{"InvalidMetadata", "class\n", nil, "", "parse project metadata"},
+		{"InvalidAutoLambda", launcherTestMetadata + "autolambda (\n\tonStart(\n)\n", nil, "", "parse project metadata"},
+		{"NoSpxProject", "xgo 1.8.0\n", nil, "", "no .spx project"},
+		{"ReassignedEntry", tagged + sprite + other + "class *_game.gox Other\n", []string{"main_game.gox"}, "", "no .spx project"},
+		{"MissingPack", launcherTestProject + "class -embed *.spx SpriteImpl\n", []string{"main.spx"}, "", "must declare 'pack <directory> <indexfile>'"},
+
+		{"MissingEntry", launcherTestMetadata, nil, "", "no project file matching"},
+		{"MissingExplicitEntry", launcherTestProject + actor, []string{"Game.spx"}, "", "no project file matching \"main.spx\""},
+		{"IgnoredEntry", wildcard + actor, []string{"_ignored.spx"}, "", "no project file matching"},
+		{"WorkClassOnly", launcherTestMetadata, []string{"Hero.spx"}, "", "no project file matching"},
+		{"MultipleEntries", wildcard + actor, []string{"First.spx", "Second.spx"}, "", "multiple project files"},
+		{"MultipleWithMain", wildcard + actor, []string{"Extra.spx", "main.spx"}, "", "multiple project files"},
+		{"MultipleWithExplicitEntry", launcherTestProject + actor, []string{"Extra.spx", "main.spx"}, "", "multiple project files"},
 	} {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeCommandTestFile(t, filepath.Join(root, test.filename), test.metadata)
-			for _, name := range test.sources {
-				writeCommandTestFile(t, filepath.Join(root, name), "onStart => {}\n")
+			metadataFile := filepath.Join(root, "gox.mod")
+			writeCommandTestFile(t, metadataFile, tt.metadata)
+			writeCommandTestFile(t, filepath.Join(root, "notes.txt"), "notes")
+			writeCommandTestFile(t, filepath.Join(root, "Other.gmx"), "other framework")
+			var wantSources []string
+			for _, name := range tt.sources {
+				path := filepath.Join(root, name)
+				writeCommandTestFile(t, path, "onStart => {}\n")
+				wantSources = append(wantSources, path)
 			}
 			got, err := loadLauncherProject(root, root)
-			if test.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), test.wantError) {
-					t.Fatalf("loadLauncherProject error = %v, want %q", err, test.wantError)
+			if tt.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+					t.Fatalf("loadLauncherProject error = %v, want %q", err, tt.wantError)
 				}
 				return
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.dir != root || got.file != filepath.Join(root, test.wantFile) || got.metadataFile != filepath.Join(root, test.filename) || got.extension != ".spx" || got.packDir != "assets" || got.packIndex != "index.json" {
+			if got.dir != root || got.file != filepath.Join(root, tt.wantFile) || got.metadataFile != metadataFile ||
+				got.packDir != "assets" || got.packIndex != "index.json" {
 				t.Fatalf("launcher project = %+v", got)
 			}
-			var wantSources []string
-			for _, name := range test.sources {
-				if filepath.Ext(name) == ".spx" {
-					wantSources = append(wantSources, filepath.Join(root, name))
-				}
-			}
-			slices.Sort(wantSources)
 			if !slices.Equal(got.sourceFiles, wantSources) {
 				t.Fatalf("source files = %q, want %q", got.sourceFiles, wantSources)
 			}
@@ -195,47 +237,55 @@ func TestLoadLauncherProject(t *testing.T) {
 }
 
 func TestLoadLauncherProjectRejectsInvalidFiles(t *testing.T) {
-	const metadata = "project main.spx Game github.com/goplus/spx/v4 math\npack assets index.json\n"
-	for _, kind := range []string{"missing metadata", "both metadata files", "metadata directory", "metadata symlink", "source directory", "source symlink", "missing source directory"} {
+	for _, kind := range []string{
+		"MissingMetadata",
+		"InvalidPreferredMetadata",
+		"MetadataDirectory",
+		"MetadataSymlink",
+		"SourceDirectory",
+		"SourceSymlink",
+		"MissingSourceDirectory",
+	} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
 			projectDir := root
 			metaPath := filepath.Join(root, "gox.mod")
-			writeCommandTestFile(t, metaPath, metadata)
+			writeCommandTestFile(t, metaPath, launcherTestMetadata)
 			writeCommandTestFile(t, filepath.Join(root, "main.spx"), "onStart => {}\n")
 			want := "not a regular non-symlink file"
 			switch kind {
-			case "missing metadata":
+			case "MissingMetadata":
 				if err := os.Remove(metaPath); err != nil {
 					t.Fatal(err)
 				}
 				want = "no gox.mod or gop.mod"
-			case "both metadata files":
-				writeCommandTestFile(t, filepath.Join(root, "gop.mod"), metadata)
-				want = "has both"
-			case "metadata directory", "metadata symlink":
+			case "InvalidPreferredMetadata":
+				writeCommandTestFile(t, metaPath, "class\n")
+				writeCommandTestFile(t, filepath.Join(root, "gop.mod"), launcherTestMetadata)
+				want = "parse project metadata"
+			case "MetadataDirectory", "MetadataSymlink":
 				if err := os.Remove(metaPath); err != nil {
 					t.Fatal(err)
 				}
-				if kind == "metadata directory" {
+				if kind == "MetadataDirectory" {
 					if err := os.Mkdir(metaPath, 0o755); err != nil {
 						t.Fatal(err)
 					}
 				} else {
-					writeCommandTestFile(t, filepath.Join(root, "metadata"), metadata)
+					writeCommandTestFile(t, filepath.Join(root, "metadata"), launcherTestMetadata)
 					if err := os.Symlink("metadata", metaPath); err != nil {
 						t.Skipf("symlinks unavailable: %v", err)
 					}
 				}
-			case "source directory":
+			case "SourceDirectory":
 				if err := os.Mkdir(filepath.Join(root, "Hero.spx"), 0o755); err != nil {
 					t.Fatal(err)
 				}
-			case "source symlink":
+			case "SourceSymlink":
 				if err := os.Symlink("main.spx", filepath.Join(root, "Hero.spx")); err != nil {
 					t.Skipf("symlinks unavailable: %v", err)
 				}
-			case "missing source directory":
+			case "MissingSourceDirectory":
 				projectDir = filepath.Join(root, "missing")
 				want = "read project directory"
 			}
@@ -246,12 +296,52 @@ func TestLoadLauncherProjectRejectsInvalidFiles(t *testing.T) {
 	}
 }
 
+func TestLauncherProjectVerifyMetadata(t *testing.T) {
+	root := t.TempDir()
+	legacy := filepath.Join(root, "gop.mod")
+	writeCommandTestFile(t, legacy, launcherTestMetadata)
+	writeCommandTestFile(t, filepath.Join(root, "main.spx"), "onStart => {}\n")
+	project, err := loadLauncherProject(root, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if project.metadataFile != legacy {
+		t.Fatalf("metadata file = %q, want %q", project.metadataFile, legacy)
+	}
+	if err := project.verifyMetadata(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := project.verifyMetadata(); err == nil || !strings.Contains(err.Error(), "no gox.mod or gop.mod") {
+		t.Fatalf("verifyMetadata after gop.mod disappeared = %v, want missing metadata", err)
+	}
+
+	// Identical contents isolate the change in file precedence.
+	writeCommandTestFile(t, legacy, launcherTestMetadata)
+	writeCommandTestFile(t, filepath.Join(root, "gox.mod"), launcherTestMetadata)
+	if err := project.verifyMetadata(); err == nil || !strings.Contains(err.Error(), "project metadata changed") {
+		t.Fatalf("verifyMetadata after gox.mod appeared = %v, want metadata change", err)
+	}
+}
+
 func TestBuildLauncherFailureDoesNotPublishOutput(t *testing.T) {
-	for _, scenario := range []string{"builder failure", "missing stage", "portable config", "protected output", "invalid project", "missing Go"} {
+	for _, scenario := range []string{
+		"BuilderFailure",
+		"MetadataChanged",
+		"MissingStage",
+		"PortableConfig",
+		"ProtectedOutput",
+		"ProtectedLegacyMetadata",
+		"InvalidProject",
+		"MissingGo",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			writeCommandTestFile(t, filepath.Join(root, "go.mod"), "module example.com/game\n\ngo 1.25.0\n\nrequire github.com/goplus/spx/v4 v4.0.0\nreplace github.com/goplus/spx/v4 => "+filepath.ToSlash(findSPXRoot(t))+"\n")
-			writeCommandTestFile(t, filepath.Join(root, "gox.mod"), "project main.spx Game github.com/goplus/spx/v4 math\npack assets index.json\n")
+			writeCommandTestFile(t, filepath.Join(root, "gox.mod"), launcherTestMetadata)
 			writeCommandTestFile(t, filepath.Join(root, "main.spx"), "onStart => {}\n")
 			output := filepath.Join(root, "launcher")
 			writeCommandTestFile(t, output, "old launcher")
@@ -263,29 +353,39 @@ func TestBuildLauncherFailureDoesNotPublishOutput(t *testing.T) {
 			}
 			cmd := &CmdTool{}
 			called := false
-			cmd.launcherBuilder = func(context.Context, launchpack.Config) (launchpack.Result, error) {
+			cmd.launcherBuilder = func(ctx context.Context, cfg launchpack.Config) (launchpack.Result, error) {
 				called = true
-				if scenario == "builder failure" {
+				switch scenario {
+				case "BuilderFailure":
 					return launchpack.Result{}, errors.New("compiler failed")
+				case "MetadataChanged":
+					writeCommandTestFile(t, filepath.Join(root, "gox.mod"), launcherTestMetadata+"import words strings\n")
+					return launchpack.Result{}, cfg.VerifyGraph(ctx)
 				}
 				return launchpack.Result{}, nil
 			}
 			want := ""
 			switch scenario {
-			case "builder failure":
+			case "BuilderFailure":
 				want = "compiler failed"
-			case "missing stage":
+			case "MetadataChanged":
+				want = "project metadata changed"
+			case "MissingStage":
 				want = "inspect staged output"
-			case "portable config":
+			case "PortableConfig":
 				writeCommandTestFile(t, filepath.Join(root, ".config"), "{")
 				want = "portable config"
-			case "protected output":
+			case "ProtectedOutput":
 				output = filepath.Join(root, "main.spx")
 				want = "source extension"
-			case "invalid project":
+			case "ProtectedLegacyMetadata":
+				output = filepath.Join(root, "gop.mod")
+				writeCommandTestFile(t, output, "legacy metadata")
+				want = "must not overwrite build input"
+			case "InvalidProject":
 				root = filepath.Join(root, "missing")
 				want = "project path"
-			case "missing Go":
+			case "MissingGo":
 				t.Setenv("PATH", t.TempDir())
 				want = "Go command"
 			}
@@ -294,7 +394,7 @@ func TestBuildLauncherFailureDoesNotPublishOutput(t *testing.T) {
 			if err := cmd.runBuildLauncher(); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("buildlauncher error = %v, want %q", err, want)
 			}
-			if called != (scenario == "builder failure" || scenario == "missing stage") {
+			if called != (scenario == "BuilderFailure" || scenario == "MetadataChanged" || scenario == "MissingStage") {
 				t.Fatalf("builder called = %v for %s", called, scenario)
 			}
 			if got := readTestFile(t, output); got != before {
@@ -357,7 +457,7 @@ func TestBuildLauncherSelectsRegisteredSourceRuntime(t *testing.T) {
 	writeCommandTestFile(t, filepath.Join(source, "cmd/ispxnative/main.go"), "package main\n")
 	game := t.TempDir()
 	writeCommandTestFile(t, filepath.Join(game, "go.mod"), "module example.com/game\n\ngo 1.25.0\nrequire "+spxModulePath+" v4.0.0\nreplace "+spxModulePath+" => \""+filepath.ToSlash(source)+"\"\n")
-	writeCommandTestFile(t, filepath.Join(game, "gox.mod"), "project main.spx Game "+spxModulePath+" math\npack assets index.json\n")
+	writeCommandTestFile(t, filepath.Join(game, "gox.mod"), launcherTestMetadata)
 	writeCommandTestFile(t, filepath.Join(game, "main.spx"), "onStart => {}\n")
 
 	spec, err := release.HostRuntimeSpecFor(release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)

@@ -29,6 +29,7 @@ import (
 
 	"github.com/goplus/spx/v4/internal/base/spxlink"
 	"github.com/goplus/spx/v4/internal/launchpack"
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 )
 
@@ -70,16 +71,23 @@ func (cmd *CmdTool) runBuildLauncher() error {
 	if err != nil {
 		return err
 	}
+	moduleRoot := filepath.Dir(project.metadataFile)
 	protected := launcherOutputProtection{
-		Files: append([]string{project.file, project.metadataFile, filepath.Join(project.dir, ".config")}, project.sourceFiles...),
+		Files: append([]string{
+			filepath.Join(moduleRoot, "gox.mod"),
+			filepath.Join(moduleRoot, "gop.mod"),
+			filepath.Join(project.dir, ".config"),
+		}, project.sourceFiles...),
 	}
 	protected.Files = append(protected.Files, source.protectedFiles...)
 	if source.root != "" {
 		protected.Roots = append(protected.Roots, filepath.Join(source.root, "cmd", "ispxnative"))
 	}
 	final, err := resolveLauncherOutput(launcherOutputInputs{
-		ProjectDir: project.dir, ProjectExt: project.extension,
-		PackDir: project.packDir, Protection: protected,
+		ProjectDir: project.dir,
+		Classes:    project.classes,
+		PackDir:    project.packDir,
+		Protection: protected,
 	}, cmd.Args.Output)
 	if err != nil {
 		return err
@@ -95,18 +103,39 @@ func (cmd *CmdTool) runBuildLauncher() error {
 		return fmt.Errorf("buildlauncher: portable config: %w", err)
 	}
 	config := launchpack.Config{
-		ProjectDir: project.dir, ProjectFile: project.file, ProjectExt: project.extension,
-		PackDir: project.packDir, PackIndex: project.packIndex, PortableConfig: snapshot,
+		ProjectDir:  project.dir,
+		ProjectFile: project.file,
+		PackDir:     project.packDir,
+		PackIndex:   project.packIndex,
+		SourceFiles: project.sourceFiles,
+		Metadata: &projectarchive.Metadata{
+			Name: filepath.Base(project.metadataFile),
+			Data: project.metadataBytes,
+		},
+		PortableConfig:    snapshot,
 		RuntimeSourceRoot: source.root,
 		Source: launchpack.SourceIdentity{
-			SelectedPath: spxModulePath, SelectedVersion: source.selectedVersion,
-			EffectivePath: source.effectivePath, EffectiveVersion: source.effectiveVersion,
-			Main: source.main, SourceMode: source.sourceMode,
+			SelectedPath:     spxModulePath,
+			SelectedVersion:  source.selectedVersion,
+			EffectivePath:    source.effectivePath,
+			EffectiveVersion: source.effectiveVersion,
+			Main:             source.main,
+			SourceMode:       source.sourceMode,
 		},
-		GoCommand: source.goCommand, WorkDir: source.workDir, GoWork: source.goWork,
-		GraphFlags: source.graphFlags, BuildFlags: buildLauncherBuildFlags(cmd.Args), Output: stage,
-		BridgePackage: spxModulePath + "/cmd/ispxnative", VerifyGraph: source.verifyGraph,
-		IO: launchpack.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: source.runtimeEnv(cmd.BinDir)},
+		GoCommand:     source.goCommand,
+		WorkDir:       source.workDir,
+		GoWork:        source.goWork,
+		GraphFlags:    source.graphFlags,
+		BuildFlags:    buildLauncherBuildFlags(cmd.Args),
+		Output:        stage,
+		BridgePackage: spxModulePath + "/cmd/ispxnative",
+		VerifyGraph:   source.verifyGraph,
+		IO: launchpack.IO{
+			Stdin:  os.Stdin,
+			Stdout: os.Stdout,
+			Stderr: os.Stderr,
+			Env:    source.runtimeEnv(cmd.BinDir),
+		},
 	}
 	builder := cmd.launcherBuilder
 	if builder == nil {

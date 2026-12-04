@@ -322,17 +322,18 @@ func TestLauncherGraphQueryFailures(t *testing.T) {
 
 func TestResolveLauncherInputsRejectsIncompleteEnvironment(t *testing.T) {
 	for _, tc := range []struct{ name, want string }{
-		{"missing go command", "resolve Go module file"},
-		{"outside module", "outside a Go module"},
-		{"missing module file", "Go module file"},
-		{"outside active root", "outside the active Go module"},
-		{"missing metadata", "no gox.mod or gop.mod"},
-		{"workspace query", "resolve Go workspace"},
-		{"missing workspace", "Go workspace file"},
-		{"invalid flags", "parse GOFLAGS"},
-		{"graph query", "resolve module graph"},
-		{"invalid source", "no cmd/ispxnative package"},
-		{"empty workspace", ""},
+		{"MissingGoCommand", "resolve Go module file"},
+		{"OutsideModule", "outside a Go module"},
+		{"MissingModuleFile", "Go module file"},
+		{"OutsideActiveRoot", "outside the active Go module"},
+		{"MissingMetadata", "no gox.mod or gop.mod"},
+		{"WorkspaceQuery", "resolve Go workspace"},
+		{"MissingWorkspace", "Go workspace file"},
+		{"InvalidFlags", "parse GOFLAGS"},
+		{"GraphQuery", "resolve module graph"},
+		{"MetadataChanged", "project metadata changed"},
+		{"InvalidSource", "no cmd/ispxnative package"},
+		{"EmptyWorkspace", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -341,7 +342,7 @@ func TestResolveLauncherInputsRejectsIncompleteEnvironment(t *testing.T) {
 			}
 			mod := filepath.Join(root, "go.mod")
 			writeCommandTestFile(t, mod, "module example.com/game\ngo 1.25\n")
-			writeCommandTestFile(t, filepath.Join(root, "gox.mod"), "project main.spx Game github.com/goplus/spx/v4 math\npack assets index.json\n")
+			writeCommandTestFile(t, filepath.Join(root, "gox.mod"), launcherTestMetadata)
 			writeCommandTestFile(t, filepath.Join(root, "main.spx"), "onStart => {}\n")
 			t.Setenv("GOFLAGS", "")
 			t.Setenv("SPX_TEST_GOMOD", mod)
@@ -351,36 +352,41 @@ func TestResolveLauncherInputsRejectsIncompleteEnvironment(t *testing.T) {
 			bin := installCommandTestTools(t, map[string]string{"go": `
 case "$1 $2" in
  "env GOMOD") printf '%s\n' "$SPX_TEST_GOMOD" ;;
- "env GOWORK") [ "$SPX_TEST_FAIL" != workspace ] || exit 7; printf '%s\n' "$SPX_TEST_GOWORK" ;;
+ "env GOWORK")
+   [ "$SPX_TEST_FAIL" != workspace ] || exit 7
+   if [ "$SPX_TEST_FAIL" = metadata ]; then echo 'import words strings' >> gox.mod; fi
+   printf '%s\n' "$SPX_TEST_GOWORK" ;;
  "list -m") [ "$SPX_TEST_FAIL" != graph ] || exit 7; printf '%s\n' "$SPX_TEST_MODULE" ;;
  *) exit 9 ;;
 esac
 `})
 			goCommand := filepath.Join(bin, "go")
 			switch tc.name {
-			case "missing go command":
+			case "MissingGoCommand":
 				goCommand += "-missing"
-			case "outside module":
+			case "OutsideModule":
 				t.Setenv("SPX_TEST_GOMOD", os.DevNull)
-			case "missing module file":
+			case "MissingModuleFile":
 				t.Setenv("SPX_TEST_GOMOD", filepath.Join(root, "missing.mod"))
-			case "outside active root":
+			case "OutsideActiveRoot":
 				root = t.TempDir()
-			case "missing metadata":
+			case "MissingMetadata":
 				if err := os.Remove(filepath.Join(root, "gox.mod")); err != nil {
 					t.Fatal(err)
 				}
-			case "workspace query":
+			case "WorkspaceQuery":
 				t.Setenv("SPX_TEST_FAIL", "workspace")
-			case "missing workspace":
+			case "MissingWorkspace":
 				t.Setenv("SPX_TEST_GOWORK", filepath.Join(root, "missing.work"))
-			case "invalid flags":
+			case "InvalidFlags":
 				t.Setenv("GOFLAGS", "'unfinished")
-			case "graph query":
+			case "GraphQuery":
 				t.Setenv("SPX_TEST_FAIL", "graph")
-			case "invalid source":
+			case "MetadataChanged":
+				t.Setenv("SPX_TEST_FAIL", "metadata")
+			case "InvalidSource":
 				t.Setenv("SPX_TEST_MODULE", fmt.Sprintf(`{"Path":"github.com/goplus/spx/v4","Main":true,"Dir":%q,"GoMod":%q}`, root, mod))
-			case "empty workspace":
+			case "EmptyWorkspace":
 				t.Setenv("SPX_TEST_GOWORK", "")
 			}
 			project, source, err := resolveLauncherInputs(context.Background(), root, goCommand)

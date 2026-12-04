@@ -15,12 +15,23 @@ replaces the old file only after validation. The output cannot overwrite SPX
 project sources, project configuration, module metadata, selected bridge
 sources, or the pack directory.
 
-The target module must contain `gox.mod` or `gop.mod` with a `.spx` project and
-its `pack` declaration. Every top-level `.spx` file and every file under the
-declared pack directory is included in the launcher. The bridge is built from
-the SPX module selected by the active Go graph, whether it comes from the
-module cache, the main module, or a local replacement. No local XGo driver is
-required.
+The command reads `gox.mod` from the active Go module root, falling back to
+`gop.mod` only when `gox.mod` is absent. The last project that declares `.spx`
+as a project or work class must specify an entry point and a `pack`.
+
+The game directory must contain exactly one project file. A declaration
+naming `main.spx` requires that file. With `class -embed *.spx SpriteImpl`,
+other `.spx` files are work classes. If the project uses `*.spx` and its
+work class uses `*.actor`, two `.spx` files conflict even when one is
+named `main.spx`.
+
+The launcher includes the selected metadata file and every file under the
+pack directory. At the top level it includes the framework's classfiles
+and all `.xgo`, `.gop`, and `.gox` files.
+
+The bridge is built from the spx module selected by the active Go graph,
+whether it comes from the module cache, the main module, or a local
+replacement. No local XGo driver is required.
 The command freezes `GOWORK` and `GOFLAGS` for the invocation and verifies the
 module selection and graph metadata before and after both Go builds. The built
 bridge and payload are content-digested.

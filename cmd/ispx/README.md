@@ -10,6 +10,26 @@ the installation directory. The installer copies the build toolchain's
 again after editing the interpreter or browser files. This leaves the installed
 CLI and native library intact.
 
+The interpreter reads `gox.mod` from the root of the supplied files, falling back to `gop.mod` only when `gox.mod` is
+absent. It uses the last project that declares `.spx` as a project or work class. Without a matching declaration, it
+uses the spx module's embedded `gox.mod`.
+
+The Web runner includes the framework's classfiles and top-level `.xgo`, `.gop`, and `.gox` files. For example,
+`Hero_actor.gox` uses the `*_actor.gox` declaration if present. Otherwise, XGo treats it as an ordinary classfile.
+
+Update `game.js` and `ispx.wasm` together. Older runners omit the project metadata and custom classfiles. Hosts that used
+`xgobuild.RegisterProject` must supply the complete declaration with the files passed to `initGame`, `ispx.Build`, or
+`ispx.BuildFS`. For example, this `gox.mod` makes `words.TrimSpace` available in game scripts.
+
+```text
+project main.spx Game github.com/goplus/spx/v4 math
+class -embed *.spx SpriteImpl
+import words strings
+```
+
+The host can add this file in memory for each build. The interpreter does not resolve dependencies from `go.mod` or
+download packages. It must already have bindings for the packages in the declaration.
+
 The Web interpreter omits the ixgo bindings for `syscall/js` and `net/http` by default.
 With `syscall/js`, a game can call browser APIs directly.
 If the runner shares an origin with the page hosting it, someone else's game can read or modify that page and access data the site stores in the player's browser.

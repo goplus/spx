@@ -118,18 +118,45 @@ function newRunner(mode) {
     return { runner, context, calls, downloads, progress }
 }
 
-test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', () => {
+test('forwards spx and XGo sources, JSON and root class framework files to the interpreter', () => {
     const { runner, context } = newRunner('normal')
     let inputs
-    context.ispx_build = files => { inputs = files }
+    let candidates
+    context.ispx_build = (files, other) => {
+        inputs = files
+        candidates = other
+    }
     const source = { content: Buffer.from('func answer() int { return 42 }') }
+    const metadata = { content: Buffer.from('project main.spx Game github.com/goplus/spx/v4 math\nclass -embed *.actor SpriteImpl\n') }
+    const actor = { content: new TextEncoder().encode('onStart => {}').buffer }
     runner.buildGame({
         'helper.xgo': source, 'main.spx': { content: [] },
         'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
+        'gox.mod': metadata, 'gop.mod': metadata,
+        'nested/gox.mod': metadata, 'go.mod': { content: [] },
+        'Hero.actor': actor, 'nested/Hero.actor': actor,
     })
-    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'helper.xgo', 'main.spx'])
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'gop.mod', 'gox.mod', 'helper.xgo', 'main.spx'])
     assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
+    assert.deepEqual(Buffer.from(inputs['gox.mod']), metadata.content)
+    assert.deepEqual(Object.keys(candidates).sort(), ['Hero.actor', 'go.mod'])
+    assert.deepEqual(Buffer.from(candidates['Hero.actor']), Buffer.from(actor.content))
 })
+
+for (const [scenario, files, expected] of [
+    ['with legacy metadata', ['gop.mod', 'Hero.actor'], ['Hero.actor']],
+    ['without metadata', ['Info.gox', 'Other_tool.gox', 'helper.gop', 'Hero.actor'], ['Info.gox', 'Other_tool.gox', 'helper.gop']],
+    ['without matching files', ['Hero.actor'], null],
+    ['with metadata alone', ['gox.mod'], null],
+]) {
+    test(`selects root source candidates ${scenario}`, () => {
+        const { runner, context } = newRunner('normal')
+        let candidates
+        context.ispx_build = (_, other) => { candidates = other }
+        runner.buildGame(Object.fromEntries(['main.spx', ...files].map(name => [name, { content: [] }])))
+        assert.deepEqual(candidates === null ? null : Object.keys(candidates), expected)
+    })
+}
 
 for (const mode of ['normal', 'miniprogram', 'minigame']) {
     test(`preserves runtime bootstrap and project startup in ${mode} mode`, async () => {
