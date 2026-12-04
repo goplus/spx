@@ -539,6 +539,10 @@ func (s *proxyQueue) releaseBatch(batch *proxyBatch) {
 }
 
 func (s *proxyQueue) noteProxyDirty(sprite *SpriteImpl) {
+	if sprite.runtimeState.proxy == nil {
+		// Proxy creation queues its own initial update.
+		return
+	}
 	if s.dirtySpriteIndex == nil {
 		s.dirtySpriteIndex = make(map[*SpriteImpl]int)
 	}

@@ -43,13 +43,13 @@ func cloneInScript(source Sprite) *SpriteImpl {
 	return clone
 }
 
-func TestInstantiateRuntimeCloneRunsCloneLifecycle(t *testing.T) {
+func TestCreateRuntimeCloneRunsCloneLifecycle(t *testing.T) {
 	var game Game
 	game.scene.init()
 	setupCloneSpriteMgr(t)
 	source := newCloneAwakeOrderSprite(&game, "SpriteA")
-	out := reflect.New(reflect.TypeOf(source).Elem()).Elem()
-	dest := instantiateRuntimeClone(out, source)
+	game.scene.add(&source.SpriteImpl)
+	dest := createRuntimeClone(&source.SpriteImpl)
 
 	if !dest.IsCloned() {
 		t.Fatal("runtime clone is not marked cloned")
@@ -430,10 +430,7 @@ func TestPendingCloneProxySyncWritesStayHidden(t *testing.T) {
 	source := newCloneProxyInitSprite(&game, true, false)
 	game.scene.add(spriteOf(source))
 
-	in := reflect.ValueOf(source).Elem()
-	out := reflect.New(in.Type()).Elem()
-	clone := instantiateRuntimeClone(out, source)
-	game.scene.addClonedShape(spriteOf(source), clone)
+	clone := createRuntimeClone(&source.SpriteImpl)
 
 	clone.syncProxyForQuery()
 	mgr.assertNoVisibleWrites(t)
@@ -1249,6 +1246,75 @@ func TestCloneLimitReleasesFailedInitialization(t *testing.T) {
 	source.cloneN(300)
 	if game.scene.cloneCount != 300 || game.scene.pendingClones != 0 {
 		t.Fatalf("failed initialization leaked a slot: active %d, pending %d", game.scene.cloneCount, game.scene.pendingClones)
+	}
+}
+
+func TestInterruptedCloneInitializationReleasesResources(t *testing.T) {
+	for _, stop := range []string{"stop this script", "cancel while waiting", "source removed", "delete this clone"} {
+		t.Run(stop, func(t *testing.T) {
+			game := setupCloneLimitGame(t)
+			source := newCloneLimitSprite(game, "Source")
+			gate := scheduler.NewLatch()
+			var clone *SpriteImpl
+			var deletions []*SpriteImpl
+			var received, returned bool
+			flush := func() {
+				deletions = append(deletions, game.scene.proxies.destroyItems...)
+				flushCloneProxyUpdates(game)
+			}
+			source.onInit = func(s *cloneLimitSprite) {
+				clone = &s.SpriteImpl
+				if stop == "delete this clone" {
+					s.DeleteThisClone()
+					gate.Wait() // Let the render pass release the proxy.
+					s.Show()
+				}
+				s.OnMsg__1("after", func() { received = true })
+				switch stop {
+				case "stop this script":
+					s.Stop(ThisScript)
+				case "cancel while waiting", "source removed":
+					gate.Wait()
+				}
+			}
+			th := scheduler.Create(game, func(coroutine.Thread) {
+				source.Clone__0()
+				returned = true
+			})
+			scheduler.JoinFirstSlice(th)
+			switch stop {
+			case "cancel while waiting":
+				scheduler.Stop(th)
+			case "source removed":
+				source.Destroy()
+			case "delete this clone":
+				flush()
+			}
+			gate.Open()
+			scheduler.Update()
+			scheduler.Join(th)
+			if returned != (stop == "delete this clone") {
+				t.Errorf("creating script returned from Clone = %v", returned)
+			}
+			scheduler.RunSync(game, func(coroutine.Thread) { game.BroadcastAndWait__0("after") })
+			if received {
+				t.Error("abandoned clone received a later broadcast")
+			}
+			if clone == nil || !clone.isDestroyed() || game.scene.findShapeIndex(clone) >= 0 ||
+				game.scene.cloneCount != 0 || game.scene.pendingClones != 0 {
+				t.Fatal("abandoned clone is still live or holds a scene slot")
+			}
+			flush()
+			if !slices.Equal(deletions, []*SpriteImpl{clone}) {
+				t.Fatal("expected one native deletion for the abandoned clone")
+			}
+			if clone.runtimeState.proxy != nil {
+				t.Fatal("abandoned clone retained its proxy after render")
+			}
+			if slices.Contains(game.scene.proxies.dirtySprites, clone) {
+				t.Fatal("abandoned clone remained in the proxy sync queue")
+			}
+		})
 	}
 }
 
