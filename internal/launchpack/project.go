@@ -91,7 +91,13 @@ func prepareProjectArchiveConfig(cfg Config) (projectarchive.Config, error) {
 	if err := cfg.PortableConfig.Verify(cfg.ProjectDir); err != nil {
 		return projectarchive.Config{}, fmt.Errorf("launchpack: %w", err)
 	}
-	return projectarchive.Config{ProjectDir: cfg.ProjectDir, ProjectFiles: files,
-		IncludeConfig: cfg.PortableConfig.Present(), ConfigBytes: cfg.PortableConfig.Bytes(), PackDir: cfg.PackDir,
-		Output: cfg.Output}, nil
+	return projectarchive.Config{
+		ProjectDir:    cfg.ProjectDir,
+		ProjectFiles:  files,
+		Metadata:      cfg.Metadata,
+		IncludeConfig: cfg.PortableConfig.Present(),
+		ConfigBytes:   cfg.PortableConfig.Bytes(),
+		PackDir:       cfg.PackDir,
+		Output:        cfg.Output,
+	}, nil
 }

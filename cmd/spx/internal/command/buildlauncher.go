@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/internal/launchpack"
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 )
 
@@ -54,8 +55,14 @@ func (cmd *CmdTool) runBuildLauncher() error {
 	if err != nil {
 		return err
 	}
+	moduleRoot := filepath.Dir(project.metadataFile)
 	protected := launcherOutputProtection{
-		Files: append([]string{project.file, project.metadataFile, filepath.Join(project.dir, ".config")}, project.sourceFiles...),
+		Files: append([]string{
+			project.file,
+			filepath.Join(moduleRoot, "gox.mod"),
+			filepath.Join(moduleRoot, "gop.mod"),
+			filepath.Join(project.dir, ".config"),
+		}, project.sourceFiles...),
 	}
 	protected.Files = append(protected.Files, source.protectedFiles...)
 	if source.root != "" {
@@ -79,8 +86,16 @@ func (cmd *CmdTool) runBuildLauncher() error {
 		return fmt.Errorf("buildlauncher: portable config: %w", err)
 	}
 	config := launchpack.Config{
-		ProjectDir: project.dir, ProjectFile: project.file, ProjectExt: project.extension,
-		PackDir: project.packDir, PackIndex: project.packIndex, PortableConfig: snapshot,
+		ProjectDir:  project.dir,
+		ProjectFile: project.file,
+		ProjectExt:  project.extension,
+		PackDir:     project.packDir,
+		PackIndex:   project.packIndex,
+		Metadata: &projectarchive.Metadata{
+			Name: filepath.Base(project.metadataFile),
+			Data: project.metadataBytes,
+		},
+		PortableConfig:    snapshot,
 		RuntimeSourceRoot: source.root,
 		Source: launchpack.SourceIdentity{
 			SelectedPath: spxModulePath, SelectedVersion: source.selectedVersion,

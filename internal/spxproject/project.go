@@ -14,22 +14,22 @@
  * limitations under the License.
  */
 
-// Package spxproject provides the class framework declared by the spx module.
+// Package spxproject loads class framework declarations for spx.
 package spxproject
 
-import "github.com/goplus/mod/modfile"
+import (
+	"fmt"
+	"sync"
+
+	"github.com/goplus/mod/modfile"
+)
 
 // goxMod holds the configuration embedded by the root package.
 var goxMod string
 
-// SetGoxMod installs the spx module's gox.mod during root package initialization.
-func SetGoxMod(content string) {
-	goxMod = content
-}
-
-// New returns an independent copy of the class framework declared by the spx module.
-func New() *modfile.Project {
-	file, err := modfile.Parse("gox.mod", []byte(goxMod), nil)
+// defaultProject parses the embedded class framework on its first use.
+var defaultProject = sync.OnceValue(func() *modfile.Project {
+	file, err := Parse("gox.mod", []byte(goxMod), modfile.Parse)
 	if err != nil {
 		panic("spxproject: invalid embedded gox.mod: " + err.Error())
 	}
@@ -37,4 +37,24 @@ func New() *modfile.Project {
 		panic("spxproject: embedded gox.mod must declare exactly one project with extension .spx")
 	}
 	return file.Projects[0]
+})
+
+// SetGoxMod installs the spx module's gox.mod during root package initialization.
+func SetGoxMod(content string) {
+	goxMod = content
+}
+
+// Default returns the spx class framework. The returned project is read-only.
+func Default() *modfile.Project {
+	return defaultProject()
+}
+
+// Parse reads class framework metadata and reports parser panics as file errors.
+func Parse(name string, data []byte, parse func(string, []byte, modfile.VersionFixer) (*modfile.File, error)) (_ *modfile.File, err error) {
+	defer func() {
+		if value := recover(); value != nil {
+			err = fmt.Errorf("%s: %v", name, value)
+		}
+	}()
+	return parse(name, data, nil)
 }

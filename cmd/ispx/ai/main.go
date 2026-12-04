@@ -20,19 +20,9 @@ package main
 
 import (
 	"github.com/goplus/ixgo"
-	"github.com/goplus/ixgo/xgobuild"
-	"github.com/goplus/mod/modfile"
 	"github.com/goplus/spx/v4/cmd/ispx/ai/internal/ispxai"
-	"github.com/goplus/spx/v4/internal/spxproject"
 	"github.com/goplus/spx/v4/pkg/ispx"
 )
-
-func init() {
-	// The web interpreter exposes Builder AI as a command-scoped auto-import.
-	project := spxproject.New()
-	project.Import = append(project.Import, &modfile.Import{Name: "ai", Path: ispxai.ModulePath})
-	xgobuild.RegisterProject(project)
-}
 
 func main() {
 	ixgoCtx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)

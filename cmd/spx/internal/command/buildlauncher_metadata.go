@@ -23,16 +23,19 @@ import (
 	"strings"
 
 	"github.com/goplus/mod/modfile"
+	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 type launcherProject struct {
-	dir          string
-	file         string
-	metadataFile string
-	sourceFiles  []string
-	extension    string
-	packDir      string
-	packIndex    string
+	dir           string
+	file          string
+	metadataFile  string
+	metadataBytes []byte
+	sourceFiles   []string
+	extension     string
+	packDir       string
+	packIndex     string
 }
 
 func loadLauncherProject(moduleRoot, projectDir string) (launcherProject, error) {
@@ -40,7 +43,7 @@ func loadLauncherProject(moduleRoot, projectDir string) (launcherProject, error)
 	if err != nil {
 		return launcherProject{}, err
 	}
-	metadata, err := modfile.Parse(metadataPath, data, nil)
+	metadata, err := spxproject.Parse(metadataPath, data, modfile.Parse)
 	if err != nil {
 		return launcherProject{}, fmt.Errorf("buildlauncher: parse project metadata %q: %w", metadataPath, err)
 	}
@@ -69,36 +72,38 @@ func loadLauncherProject(moduleRoot, projectDir string) (launcherProject, error)
 		return launcherProject{}, err
 	}
 	return launcherProject{
-		dir: projectDir, file: projectFile, metadataFile: metadataPath,
-		sourceFiles: sourceFiles, extension: project.Ext,
-		packDir: project.Pack.Directory, packIndex: project.Pack.IndexFile,
+		dir:           projectDir,
+		file:          projectFile,
+		metadataFile:  metadataPath,
+		metadataBytes: data,
+		sourceFiles:   sourceFiles,
+		extension:     project.Ext,
+		packDir:       project.Pack.Directory,
+		packIndex:     project.Pack.IndexFile,
 	}, nil
 }
 
 func readLauncherMetadata(moduleRoot string) (string, []byte, error) {
-	var found string
 	for _, name := range []string{"gox.mod", "gop.mod"} {
 		path := filepath.Join(moduleRoot, name)
-		if info, err := os.Lstat(path); err == nil {
-			if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-				return "", nil, fmt.Errorf("buildlauncher: project metadata %q is not a regular non-symlink file", path)
-			}
-			if found != "" {
-				return "", nil, fmt.Errorf("buildlauncher: module has both %q and %q", filepath.Base(found), name)
-			}
-			found = path
-		} else if !os.IsNotExist(err) {
+		info, err := os.Lstat(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
 			return "", nil, fmt.Errorf("buildlauncher: inspect project metadata %q: %w", path, err)
 		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", nil, fmt.Errorf("buildlauncher: project metadata %q is not a regular non-symlink file", path)
+		}
+		reader := fileutil.StableReader{Expected: info}
+		data, _, err := reader.Read(path)
+		if err != nil {
+			return "", nil, fmt.Errorf("buildlauncher: read project metadata %q: %w", path, err)
+		}
+		return path, data, nil
 	}
-	if found == "" {
-		return "", nil, fmt.Errorf("buildlauncher: no gox.mod or gop.mod in active module %q", moduleRoot)
-	}
-	data, err := os.ReadFile(found)
-	if err != nil {
-		return "", nil, fmt.Errorf("buildlauncher: read project metadata %q: %w", found, err)
-	}
-	return found, data, nil
+	return "", nil, fmt.Errorf("buildlauncher: no gox.mod or gop.mod in active module %q", moduleRoot)
 }
 
 func listLauncherProjectFiles(projectDir, extension string) ([]string, error) {

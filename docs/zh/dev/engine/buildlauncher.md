@@ -13,8 +13,8 @@ spx buildlauncher --path ./game -o ./bin/game
 替换旧文件；构建失败不会破坏旧产物。输出不能覆盖 `.spx` 源码、项目配置、
 module 元数据、选中的 bridge 源码或 pack 目录。
 
-目标 module 必须包含 `gox.mod` 或 `gop.mod`，其中声明 `.spx` project 和
-`pack`。所有顶层 `.spx` 文件以及 pack 目录下的文件都会进入 launcher。
+目标 module 的 `gox.mod` 必须声明 `.spx` project 和 `pack`。没有 `gox.mod` 时读取 `gop.mod`。所有顶层 `.spx` 文件以及 pack 目录下的文件都会进入 launcher。
+
 bridge 使用当前 Go graph 选中的 SPX module 构建，支持 module cache、main
 module 和 local replacement，不依赖本地 XGo driver。
 命令固定本次调用的 `GOWORK` 和 `GOFLAGS`，并在 bridge 与 launcher 构建前后

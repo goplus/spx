@@ -42,10 +42,20 @@ var (
 	ErrLimit = errors.New("projectarchive: limit exceeded")
 )
 
+// Metadata holds the selected gox.mod or gop.mod and its captured contents.
+type Metadata struct {
+	// Name is the filename at the archive root.
+	Name string
+
+	// Data is the project metadata read by the caller.
+	Data []byte
+}
+
 // Config defines the complete allowlist and limits for one project archive.
 type Config struct {
 	ProjectDir    string
 	ProjectFiles  []string
+	Metadata      *Metadata
 	IncludeConfig bool
 	ConfigBytes   []byte
 	PackDir       string
@@ -124,6 +134,11 @@ func collect(cfg Config) (*snapshot, error) {
 	collector := newCollector(limits)
 	for _, name := range projectFiles {
 		if err := collector.addFile(projectRoot, name, name); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Metadata != nil {
+		if err := collector.addData(cfg.Metadata.Name, cfg.Metadata.Data); err != nil {
 			return nil, err
 		}
 	}

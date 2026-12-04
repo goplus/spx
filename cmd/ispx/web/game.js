@@ -326,7 +326,7 @@ class GameRunner {
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
         for (const [path, file] of Object.entries(files)) {
-            if (path.endsWith(".spx") || path.endsWith('.json')) {
+            if (path.endsWith(".spx") || path.endsWith('.json') || path === 'gox.mod' || path === 'gop.mod') {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }

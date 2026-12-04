@@ -354,7 +354,14 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 	if err, ok := ispxBuild([]js.Value{invalid}).(error); !ok || !strings.Contains(err.Error(), "failed to build: failed to build XGo source") {
 		t.Fatalf("invalid source error = %v", err)
 	}
-	files := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))})
+	files := js.ValueOf(map[string]any{
+		"main.spx": copyBytesToJS([]byte(`var items = scratchcompat.NewList("coin")`)),
+		"gox.mod": copyBytesToJS([]byte(`project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.spx SpriteImpl
+import scratchcompat github.com/goplus/spx/v4/pkg/scratchcompat
+`)),
+	})
 	if result := ispxBuild([]js.Value{files}); result != nil {
 		t.Fatalf("successful build = %v, want nil", result)
 	}

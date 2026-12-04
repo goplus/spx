@@ -32,6 +32,7 @@ import (
 	"github.com/goplus/spx/v4"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/fs/asset"
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 type interpreterImportFailure struct {
@@ -241,6 +242,89 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 	}
 }
 
+func TestBuildFSClassFramework(t *testing.T) {
+	initTestInterpreter(t)
+	const config = `project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.spx SpriteImpl
+`
+	const stringsSource = `onStart => { println(words.TrimSpace(" text ")) }`
+	const bytesSource = `onStart => { println(words.TrimSpace([]byte(" text "))) }`
+	for _, tt := range []struct {
+		name   string
+		goxMod string
+		gopMod string
+		source string
+		sprite string
+		want   string
+	}{
+		{name: "Custom", goxMod: config + "import words strings\n", source: stringsSource},
+		{name: "DifferentProject", goxMod: config + "import words bytes\n", source: bytesSource},
+		{name: "GoxModTakesPrecedence", goxMod: config + "import words strings\n", gopMod: "class\n", source: stringsSource},
+		{name: "LegacyFile", gopMod: config + "import words strings\n", source: stringsSource},
+		{
+			name:   "UsesProjectClassRules",
+			goxMod: strings.Replace(config, "*.spx", "*.actor", 1) + "autolambda onStart(0)\nimport words strings\n",
+			source: `var _ *Hero
+
+onStart { println(words.TrimSpace(" text ")) }`,
+			sprite: "Hero.actor",
+		},
+		{
+			name:   "LastSpxDeclarationWins",
+			goxMod: config + "import words bytes\n\n" + config + "import words strings\n",
+			source: stringsSource,
+		},
+		{
+			name:   "ScratchCompat",
+			goxMod: config + "import scratchcompat github.com/goplus/spx/v4/pkg/scratchcompat\n",
+			source: `var items = scratchcompat.NewList("coin")`,
+		},
+		{
+			name:   "UnrelatedDeclarationUsesDefault",
+			goxMod: "project main.other Game example.com/other\n",
+			source: `onStart => { println("default") }`,
+		},
+		{
+			name:   "PackageOnlyDeclarationDoesNotAddImports",
+			goxMod: "project github.com/goplus/spx/v4\nimport words strings\n",
+			source: stringsSource,
+			want:   "undefined: words",
+		},
+		{name: "NoProjectConfiguration", source: `onStart => { println("default") }`},
+		{name: "AutoImportDoesNotLeak", source: `var word = words.TrimSpace(" text ")`, want: "undefined: words"},
+		{name: "InvalidProjectConfiguration", goxMod: "class\n", source: `onStart => { println("default") }`, want: "gox.mod:1:"},
+		{name: "InvalidAutoLambda", goxMod: config + "autolambda (\n\tonStart(\n)\n", want: "failed to load XGo project metadata: gox.mod:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sprite := tt.sprite
+			if sprite == "" {
+				sprite = "Hero.spx"
+			}
+			files := map[string][]byte{
+				"main.spx": []byte(tt.source + "\n"),
+				sprite:     []byte(`onStart => { println("hello") }` + "\n"),
+			}
+			if tt.goxMod != "" {
+				files["gox.mod"] = []byte(tt.goxMod)
+			}
+			if tt.gopMod != "" {
+				files["gop.mod"] = []byte(tt.gopMod)
+			}
+			err := Build(files)
+			if tt.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("Build = %v, want error containing %q", err, tt.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestProjectTutorials(t *testing.T) {
 	for _, name := range []string{"01-Weather", "02-Dragon", "03-Clone"} {
 		t.Run(name, func(t *testing.T) {
@@ -301,7 +385,9 @@ func TestBuildAutoClosureConditions(t *testing.T) {
 		}
 	}
 
-	source, err := xgobuild.BuildFSDir(ctx, parserFS{fstest.MapFS{
+	compiler := xgobuild.NewContext(ctx)
+	compiler.LookupClass = classLookup(spxproject.Default())
+	source, err := compiler.BuildFSDir(parserFS{fstest.MapFS{
 		"main.spx": {Data: []byte(`n := 0
 repeatUntil n > 0, => {
 	n++
