@@ -139,6 +139,18 @@ namespace spx_say_bubble_detail
 
 				const String separator = p_label->get_paragraph_separator().c_unescape();
 				const PackedStringArray source_paragraphs = text.split(separator);
+				BitField<TextServer::LineBreakFlag> break_flags =
+					TextServer::BREAK_MANDATORY;
+				if (p_label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY)
+				{
+					break_flags.set_flag(TextServer::BREAK_GRAPHEME_BOUND);
+				}
+				else
+				{
+					break_flags.set_flag(TextServer::BREAK_WORD_BOUND);
+					break_flags.set_flag(TextServer::BREAK_ADAPTIVE);
+				}
+				break_flags.set_flag(TextServer::BREAK_TRIM_EDGE_SPACES);
 				for (const String &paragraph_text : source_paragraphs)
 				{
 					Ref<TextParagraph> paragraph;
@@ -146,9 +158,7 @@ namespace spx_say_bubble_detail
 					paragraph->set_direction(direction);
 					paragraph->set_alignment(p_label->get_horizontal_alignment());
 					paragraph->set_justification_flags(p_label->get_justification_flags());
-					paragraph->set_break_flags(
-						TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE |
-						TextServer::BREAK_MANDATORY | TextServer::BREAK_TRIM_EDGE_SPACES);
+					paragraph->set_break_flags(break_flags);
 					paragraph->set_line_spacing(line_spacing);
 					paragraph->add_string(paragraph_text, font, font_size, p_label->get_language());
 					paragraphs.push_back(paragraph);
@@ -183,7 +193,8 @@ namespace spx_say_bubble_detail
 							paragraph->get_non_wrapped_size().x + style_size.x);
 				}
 
-				result.text_height += MAX(0, paragraphs.size() - 1) * paragraph_spacing;
+				const int paragraph_gaps = MAX(0, paragraphs.size() - 1);
+				result.text_height += paragraph_gaps * (line_spacing + paragraph_spacing);
 				result.line_count = MAX(1, result.line_count);
 				return result;
 			}
@@ -214,10 +225,68 @@ namespace spx_say_bubble_detail
 				return minimum_width;
 			}
 
+			int count_visible_paragraph_gaps(real_t p_label_width,
+					int p_line_count)
+			{
+				if (!is_valid() || p_line_count <= 0) // GCOVR_EXCL_BR_LINE
+				{
+					return 0; // GCOVR_EXCL_LINE
+				}
+
+				const real_t content_width =
+					MAX(config::MINIMUM_TEXT_WIDTH, p_label_width - style_size.x);
+				int visible_lines = 0;
+				int paragraph_gaps = 0;
+				for (int index = 0; index + 1 < paragraphs.size(); ++index)
+				{
+					const Ref<TextParagraph> &paragraph = paragraphs[index];
+					paragraph->set_width(content_width);
+					visible_lines += MAX(1, paragraph->get_line_count());
+					if (visible_lines >= p_line_count)
+					{
+						break;
+					}
+					++paragraph_gaps;
+				}
+				return paragraph_gaps;
+			}
+
 			static real_t get_text_height(Label *p_label, int p_line_count)
 			{
 				ERR_FAIL_NULL_V(p_label, 0.0); // GCOVR_EXCL_BR_LINE
+				TextMeasurer text_measurer(p_label);
+				return get_text_height(p_label, p_line_count, text_measurer);
+			}
 
+			static int get_max_lines_that_fit(Label *p_label, real_t p_available_height)
+			{
+				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_LINE
+
+				const int line_count = p_label->get_line_count();
+				if (line_count <= 0) // GCOVR_EXCL_BR_LINE
+				{
+					return 0; // GCOVR_EXCL_LINE
+				}
+
+				TextMeasurer text_measurer(p_label);
+				// Keep one line as an intentional fallback even when no complete line fits.
+				int max_lines = 1;
+				for (int lines = 2; lines <= line_count; ++lines)
+				{
+					if (get_text_height(p_label, lines, text_measurer) >
+						p_available_height + CMP_EPSILON)
+					{
+						break;
+					}
+					max_lines = lines;
+				}
+				return max_lines;
+			}
+
+		private:
+			static real_t get_text_height(Label *p_label, int p_line_count,
+					TextMeasurer &p_text_measurer)
+			{
 				const int line_count = MIN(p_line_count, p_label->get_line_count());
 				if (line_count <= 0) // GCOVR_EXCL_BR_LINE
 				{
@@ -231,38 +300,12 @@ namespace spx_say_bubble_detail
 						MAX(1, p_label->get_line_height(line)) + config::LINE_HEIGHT_ROUNDING_GUARD;
 				}
 				height += MAX(0, line_count - 1) * get_effective_line_spacing(p_label);
-				if (line_count == p_label->get_line_count())
-				{
-					height += p_label->get_text().count("\n") *
-							  get_effective_paragraph_spacing(p_label);
-				}
+				height += p_text_measurer.count_visible_paragraph_gaps(
+					MAX(config::MINIMUM_TEXT_WIDTH, p_label->get_size().x), line_count) *
+					get_effective_paragraph_spacing(p_label);
 				return height;
 			}
 
-			static int get_max_lines_that_fit(Label *p_label, real_t p_available_height)
-			{
-				ERR_FAIL_NULL_V(p_label, 0); // GCOVR_EXCL_BR_LINE
-
-				const int line_count = p_label->get_line_count();
-				if (line_count <= 0) // GCOVR_EXCL_BR_LINE
-				{
-					return 0; // GCOVR_EXCL_LINE
-				}
-
-				// Keep one line as an intentional fallback even when no complete line fits.
-				int max_lines = 1;
-				for (int lines = 2; lines <= line_count; ++lines)
-				{
-					if (get_text_height(p_label, lines) > p_available_height + CMP_EPSILON)
-					{
-						break;
-					}
-					max_lines = lines;
-				}
-				return max_lines;
-			}
-
-		private:
 			Ref<Font> font;
 			int font_size = Font::DEFAULT_FONT_SIZE;
 			real_t line_spacing = 0.0;
@@ -559,7 +602,7 @@ public:
 	void queue_preferred_layout_refit();
 	void queue_layout();
 	void perform_layout();
-	bool has_pending_layout() const;
+	bool has_pending_content_layout() const;
 
 private:
 	Control *find_active_variant(Label *&r_label) const;
@@ -569,6 +612,7 @@ private:
 	SpxSayBubble *owner = nullptr;
 	bool layout_queued = false;
 	bool layout_running = false;
+	bool content_layout_pending = false;
 	bool fit_text_to_viewport = true;
 	bool preferred_layout_refit_requested = false;
 	layout_engine::TextViewportFitter text_fitter;
@@ -639,9 +683,9 @@ void SpxSayBubble::perform_layout_callback()
 	data->perform_layout();
 }
 
-bool SpxSayBubble::has_pending_layout() const
+bool SpxSayBubble::has_pending_content_layout() const
 {
-	return data->has_pending_layout();
+	return data->has_pending_content_layout();
 }
 
 void SpxSayBubble::Internal::notification(int p_what)
@@ -857,6 +901,7 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 	else
 	{
+		content_layout_pending = false;
 		overlap_manager.apply_requested_promotion(owner);
 		if (overlap_manager.is_promotion_pending())
 		{
@@ -865,9 +910,9 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 }
 
-bool SpxSayBubble::Internal::has_pending_layout() const
+bool SpxSayBubble::Internal::has_pending_content_layout() const
 {
-	return layout_queued || layout_running; // GCOVR_EXCL_BR_LINE
+	return content_layout_pending;
 }
 
 bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred_layout(
@@ -1001,27 +1046,12 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 
 		// Change height only when another complete line fits.
 		const int partial_line_count = p_label->get_line_count();
-		const int line_spacing =
-			text_layout::TextMeasurer::get_effective_line_spacing(p_label);
-		int partial_max_lines = 0;
-		real_t partial_text_height = 0.0;
-		for (int line = 0; line < partial_line_count; ++line)
-		{
-			const real_t next_height =
-				partial_text_height +
-				(line > 0 ? line_spacing : 0) +
-				MAX(1, p_label->get_line_height(line)) +
-				LINE_HEIGHT_ROUNDING_GUARD;
-			if (line > 0 &&
-				next_height > available_text_height + CMP_EPSILON)
-			{
-				break;
-			}
-			partial_text_height = next_height;
-			++partial_max_lines;
-		}
-		partial_max_lines = CLAMP(partial_max_lines, 1,
-								  MAX(1, partial_line_count));
+		const int partial_max_lines =
+			text_layout::TextMeasurer::get_max_lines_that_fit(
+				p_label, available_text_height);
+		const real_t partial_text_height =
+			text_layout::TextMeasurer::get_text_height(
+				p_label, partial_max_lines);
 
 		bool partial_layout_changed = false;
 		if (p_label->get_max_lines_visible() != partial_max_lines)
@@ -1429,6 +1459,7 @@ void SpxSayBubble::Internal::set_label_text(SpxSayBubbleType p_type,
 
 	Label *label = get_label(p_type);
 	ERR_FAIL_NULL_MSG(label, "The selected SpxSayBubble variant has no Label node.");
+	content_layout_pending = true;
 
 	text_fitter.invalidate();
 	for (int index = 0; index < VARIANT_COUNT; ++index)

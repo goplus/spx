@@ -39,6 +39,7 @@
 #include "scene/gui/panel_container.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/style_box_flat.h"
 #include "tests/test_macros.h"
 
 namespace TestSpxSayBubble {
@@ -290,6 +291,78 @@ TEST_CASE("[SceneTree][SPX] Say bubble measures LabelSettings spacing") {
 	const Vector2 spaced_height = measure_height(8, 6);
 	CHECK(zero_spacing_height.x == doctest::Approx(zero_spacing_height.y));
 	CHECK(spaced_height.x == doctest::Approx(spaced_height.y));
+}
+
+TEST_CASE("[SceneTree][SPX] Truncated text includes visible paragraph spacing") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(120, 130), 160, true);
+	bubble->set_auto_expand_to_fit(false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	Ref<LabelSettings> settings;
+	settings.instantiate();
+	settings->set_font(label->get_theme_font(SNAME("font")));
+	settings->set_font_size(16);
+	settings->set_line_spacing(0);
+	settings->set_paragraph_spacing(6);
+	label->set_label_settings(settings);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	auto expected_height = [label](int p_lines) {
+		real_t height = 0.0;
+		for (int line = 0; line < p_lines; ++line) {
+			height += MAX(1, label->get_line_height(line)) + 1;
+		}
+		return height + MAX(0, p_lines - 1) * 6;
+	};
+
+	const int initial_lines = label->get_max_lines_visible();
+	REQUIRE(initial_lines > 1);
+	REQUIRE(initial_lines < label->get_line_count());
+	CHECK(label->get_custom_minimum_size().y ==
+			doctest::Approx(expected_height(initial_lines)));
+	CHECK(label->get_visible_line_count() == initial_lines);
+
+	bubble->set_position(Vector2(120, 170));
+	fixture.flush_layout();
+	const int expanded_lines = label->get_max_lines_visible();
+	REQUIRE(expanded_lines > initial_lines);
+	REQUIRE(expanded_lines < label->get_line_count());
+	CHECK(label->get_custom_minimum_size().y ==
+			doctest::Approx(expected_height(expanded_lines)));
+	CHECK(label->get_visible_line_count() == expanded_lines);
+}
+
+TEST_CASE("[SceneTree][SPX] Multiline expansion probe converges when height is insufficient") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(20, 171), 160, true);
+	Control *variant = SayBubbleFixture::variant(bubble, SpxSayBubbleType::LeftSay);
+	variant->set_position(Vector2(0, -variant->get_size().y));
+	PanelContainer *background = Object::cast_to<PanelContainer>(
+			bubble->get_node(NodePath("VL/BG")));
+	Ref<StyleBoxFlat> panel_style;
+	panel_style.instantiate();
+	panel_style->set_content_margin(SIDE_TOP, 15);
+	panel_style->set_content_margin(SIDE_BOTTOM, 27);
+	background->add_theme_style_override(SNAME("panel"), panel_style);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one\ntwo\nthree\nfour\nfive",
+			fixture.next_speech_sequence());
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	fixture.flush_layout();
+
+	REQUIRE(label->get_theme_constant(SNAME("line_spacing")) > 0);
+	REQUIRE(label->get_max_lines_visible() >= 1);
+	REQUIRE(label->get_max_lines_visible() < label->get_line_count());
+	const Size2 settled_size = label->get_custom_minimum_size();
+	CHECK(settled_size.x == doctest::Approx(160));
+
+	for (int frame = 0; frame < 200; ++frame) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(label->get_custom_minimum_size() == settled_size);
 }
 
 TEST_CASE("[SceneTree][SPX] Text fitting handles label growth after layout") {
@@ -819,6 +892,121 @@ TEST_CASE("[SceneTree][SPX] Overlap promotion waits for a front bubble layout") 
 	CHECK(manager.apply_requested_promotion(source));
 	CHECK_FALSE(manager.is_promotion_pending());
 	CHECK(source->get_index() > front->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Unrelated content layout does not block overlap promotion") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *blocking = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *unrelated = fixture.add_bubble(Vector2(350, 240), 160, false);
+	fixture.flush_layout();
+
+	const String unchanged_text = SayBubbleFixture::label(
+			source, SpxSayBubbleType::LeftSay)->get_text();
+	source->set_label_text(SpxSayBubbleType::LeftSay, unchanged_text,
+			fixture.next_speech_sequence());
+	for (int frame = 0; frame < 120 && source->get_index() < blocking->get_index(); ++frame) {
+		unrelated->set_label_text(SpxSayBubbleType::LeftSay,
+				frame % 2 == 0 ? "unrelated first width" : "unrelated second width is longer",
+				unrelated->get_speech_sequence());
+		SceneTree::get_singleton()->process(0);
+	}
+
+	CHECK(source->get_index() > blocking->get_index());
+	CHECK(source->get_index() < unrelated->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Repeated speech does not restart a pending promotion") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *blocking = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *unrelated = fixture.add_bubble(Vector2(350, 240), 160, false);
+	fixture.flush_layout();
+
+	const String unchanged_text = SayBubbleFixture::label(
+			source, SpxSayBubbleType::LeftSay)->get_text();
+	for (int frame = 0; frame < 120 && source->get_index() < blocking->get_index(); ++frame) {
+		source->set_label_text(SpxSayBubbleType::LeftSay, unchanged_text,
+				fixture.next_speech_sequence());
+		unrelated->set_label_text(SpxSayBubbleType::LeftSay,
+				frame % 2 == 0 ? "unrelated first width" : "unrelated second width is longer",
+				unrelated->get_speech_sequence());
+		SceneTree::get_singleton()->process(0);
+	}
+
+	CHECK(source->get_index() > blocking->get_index());
+	CHECK(source->get_index() < unrelated->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Promotion waits for a pending bubble that grows into overlap") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(150, 240), 160, false);
+	SpxSayBubble *front = fixture.add_bubble(Vector2(20, 240), 20, false);
+	Label *front_label = SayBubbleFixture::label(front, SpxSayBubbleType::LeftSay);
+	front_label->set_autowrap_mode(TextServer::AUTOWRAP_OFF);
+	front_label->set_custom_minimum_size(Size2(1, 20));
+	front->set_label_text(SpxSayBubbleType::LeftSay, "short",
+			front->get_speech_sequence());
+	fixture.flush_layout();
+	REQUIRE_FALSE(SayBubbleFixture::variant(source, SpxSayBubbleType::LeftSay)
+			->get_global_rect().intersects(
+					SayBubbleFixture::variant(front, SpxSayBubbleType::LeftSay)
+							->get_global_rect()));
+
+	SpxSayBubbleOverlapManager manager;
+	manager.request_promotion(source, 100);
+	CHECK_FALSE(manager.apply_requested_promotion(source));
+	front->set_label_text(SpxSayBubbleType::LeftSay,
+			"this pending bubble becomes wide enough to cover the source bubble",
+			front->get_speech_sequence());
+	CHECK_FALSE(manager.apply_requested_promotion(source));
+	CHECK(manager.is_promotion_pending());
+
+	fixture.flush_layout();
+	REQUIRE(SayBubbleFixture::variant(source, SpxSayBubbleType::LeftSay)
+			->get_global_rect().intersects(
+					SayBubbleFixture::variant(front, SpxSayBubbleType::LeftSay)
+							->get_global_rect()));
+	CHECK(manager.apply_requested_promotion(source));
+	CHECK(source->get_index() > front->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Moving blocker does not indefinitely delay overlap promotion") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *blocking = fixture.add_bubble(Vector2(120, 240), 160, false);
+	fixture.flush_layout();
+
+	const String unchanged_text = SayBubbleFixture::label(
+			source, SpxSayBubbleType::LeftSay)->get_text();
+	source->set_label_text(SpxSayBubbleType::LeftSay, unchanged_text,
+			fixture.next_speech_sequence());
+	for (int frame = 0; frame < 120 && source->get_index() < blocking->get_index(); ++frame) {
+		blocking->set_position(Vector2(120 + frame % 2, 240));
+		SceneTree::get_singleton()->process(0);
+	}
+
+	CHECK(source->get_index() > blocking->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Hidden pending content does not block overlap promotion") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 240), 160, false);
+	SpxSayBubble *front = fixture.add_bubble(Vector2(120, 240), 160, false);
+	fixture.flush_layout();
+
+	SpxSayBubbleOverlapManager manager;
+	manager.request_promotion(source, 100);
+	CHECK_FALSE(manager.apply_requested_promotion(source));
+	front->set_label_text(SpxSayBubbleType::LeftSay,
+			"pending content without a visible variant",
+			front->get_speech_sequence());
+	for (int type = 0; type < 4; ++type) {
+		SayBubbleFixture::variant(front, static_cast<SpxSayBubbleType>(type))->hide();
+	}
+
+	CHECK_FALSE(manager.apply_requested_promotion(source));
+	CHECK_FALSE(manager.is_promotion_pending());
 }
 
 TEST_CASE("[SceneTree][SPX] Overlap promotion rejects hidden and empty bubbles") {
