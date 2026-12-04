@@ -103,6 +103,9 @@ type Game struct {
 	physicsPull   physicsPullBuffer
 	penSyncBuffer *engine.PenSyncBuffer
 	triggerEvents []engine.TriggerEvent
+
+	// sayBubbleSequence orders Say/Think calls across all sprites in this game.
+	sayBubbleSequence atomic.Int64
 }
 
 type gameDisplayState struct {

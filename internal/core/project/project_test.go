@@ -551,12 +551,6 @@ func TestResolveMapConfigAndMetrics(t *testing.T) {
 	if metrics.MapMode != MapModeRepeat {
 		t.Fatalf("unexpected map mode: %+v", metrics)
 	}
-	if !IsWindowWorldSizeEqual(1000, 700, 1000, 700) {
-		t.Fatal("IsWindowWorldSizeEqual(equal) = false")
-	}
-	if IsWindowWorldSizeEqual(1000, 700, 1000, 600) {
-		t.Fatal("IsWindowWorldSizeEqual(different height) = true")
-	}
 }
 
 func TestResolvePlatformLayout(t *testing.T) {

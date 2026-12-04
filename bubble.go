@@ -17,9 +17,7 @@
 package spx
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 	"sync"
 
 	"github.com/goplus/spbase/mathf"
@@ -64,15 +62,14 @@ type bubbleToken struct {
 }
 
 type textBubble struct {
-	bubbleBase // Embedded common bubble functionality
-	msg        string
-	style      int // styleSay, styleThink
-	panel      *ui.UiSay
+	bubbleBase     // Embedded common bubble functionality
+	msg            string
+	style          int // styleSay, styleThink
+	speechSequence int64
+	panel          *ui.UiSay
 
-	layoutID  uint64
-	content   ui.SayBubbleContent
-	layout    ui.SayBubbleLayout
-	hasLayout bool
+	placement    ui.SayBubblePlacement
+	hasPlacement bool
 }
 
 type quoteBubble struct {
@@ -82,13 +79,9 @@ type quoteBubble struct {
 	panel       *ui.UiQuote
 }
 
-// bubbleLayout caches the ordered inputs and results of scene-wide layout.
-type bubbleLayout struct {
-	bubbles                []bubbleShape
-	textBubbles            []*textBubble
-	activeTextBubbles      []*textBubble
-	sayLayouts             []ui.SayBubbleLayout
-	nextTextBubbleLayoutID uint64
+// bubbleVisuals tracks the bubble shapes rendered at the end of each frame.
+type bubbleVisuals struct {
+	bubbles []bubbleShape
 }
 
 func (b *bubbleComponent) onDestroy() {
@@ -97,24 +90,23 @@ func (b *bubbleComponent) onDestroy() {
 
 func (b *bubbleComponent) upsertText(msg string, style int) bubbleToken {
 	b.sprite.requestRedrawIfVisible()
+	speechSequence := b.sprite.g.sayBubbleSequence.Add(1)
 	b.mu.Lock()
 	textObj := b.textObj
 	created := textObj == nil
 	if created {
 		textObj = &textBubble{
-			bubbleBase: b.sprite.newBubbleBase(),
-			msg:        msg,
-			style:      style,
-			panel:      ui.NewUiSay(),
-			content:    ui.NewSayBubbleContent(msg, style),
+			bubbleBase:     b.sprite.newBubbleBase(),
+			msg:            msg,
+			style:          style,
+			speechSequence: speechSequence,
+			panel:          ui.NewUiSay(),
 		}
 		b.textObj = textObj
 	} else {
-		if textObj.msg != msg || textObj.style != style {
-			textObj.content = ui.NewSayBubbleContent(msg, style)
-		}
 		textObj.msg = msg
 		textObj.style = style
+		textObj.speechSequence = speechSequence
 		textObj.markDirty()
 	}
 	token := textObj.renew()
@@ -314,19 +306,35 @@ func (p *textBubble) flushPendingRemoval(frame int64) {
 }
 
 func (p *textBubble) onUpdate() {
-	if p.needsUpdate() {
-		if p.panel != nil {
-			// The shape manager resolves visible text layouts before this update.
-			p.panel.SetTextLayout(p.layout)
-		}
-		p.markClean()
+	if !p.sprite.Visible() {
+		return
 	}
+	if p.panel == nil {
+		if p.needsUpdate() {
+			p.markClean()
+		}
+		return
+	}
+
+	width, height := p.sprite.g.windowSize()
+	center, size := p.getBounds()
+	p.setPlacement(ui.NewSayBubblePlacement(
+		mathf.NewVec2(float64(width), float64(height)),
+		center,
+		size,
+		p.style,
+	))
+	if !p.needsUpdate() {
+		return
+	}
+	p.panel.Update(p.placement, p.msg, p.style, p.speechSequence)
+	p.markClean()
 }
 
-func (p *textBubble) setLayout(layout ui.SayBubbleLayout) {
-	renderChanged := !p.hasLayout || !p.layout.Equal(layout)
-	p.layout = layout
-	p.hasLayout = true
+func (p *textBubble) setPlacement(placement ui.SayBubblePlacement) {
+	renderChanged := !p.hasPlacement || !p.placement.Equal(placement)
+	p.placement = placement
+	p.hasPlacement = true
 	if renderChanged {
 		p.markDirty()
 	}
@@ -361,93 +369,32 @@ func (p *quoteBubble) refresh() {
 	p.panel.SetText(center, size.Divf(2).Addf(extSize), p.message, p.description)
 }
 
-func (s *bubbleLayout) ensureLayoutID(bubble *textBubble) {
-	if bubble.layoutID != 0 {
-		return
-	}
-	s.nextTextBubbleLayoutID++
-	if s.nextTextBubbleLayoutID == 0 {
-		s.nextTextBubbleLayoutID++
-	}
-	bubble.layoutID = s.nextTextBubbleLayoutID
-}
-
-func (s *bubbleLayout) reset() {
+func (s *bubbleVisuals) reset() {
 	s.bubbles = base.Reset(s.bubbles, 0)
-	s.textBubbles = base.Reset(s.textBubbles, 0)
-	s.activeTextBubbles = base.Reset(s.activeTextBubbles, 0)
-	s.sayLayouts = base.Reset(s.sayLayouts, 0)
-	s.nextTextBubbleLayoutID = 0
 }
 
-func (s *bubbleLayout) flushBubbleVisuals(items []Shape) {
+func (s *bubbleVisuals) flushBubbleVisuals(items []Shape) {
 	s.collectBubbles(items)
 
 	frame := clock.Frame()
-	// Remove expired bubbles before resolving this frame's layouts.
+	// Remove expired bubbles before updating this frame's visuals.
 	for _, bubble := range s.bubbles {
 		bubble.flushPendingRemoval(frame)
 	}
-
-	s.layoutTextBubbles()
 
 	for _, bubble := range s.bubbles {
 		bubble.onUpdate()
 	}
 }
 
-func (s *bubbleLayout) collectBubbles(items []Shape) {
+func (s *bubbleVisuals) collectBubbles(items []Shape) {
 	s.bubbles = base.Reset(s.bubbles, 0)
-	s.textBubbles = base.Reset(s.textBubbles, 0)
 	for _, item := range items {
 		bubble, ok := item.(bubbleShape)
 		if !ok {
 			continue
 		}
 		s.bubbles = append(s.bubbles, bubble)
-		if textBubble, ok := bubble.(*textBubble); ok {
-			s.textBubbles = append(s.textBubbles, textBubble)
-		}
-	}
-}
-
-func (s *bubbleLayout) layoutTextBubbles() {
-	s.sayLayouts = base.Reset(s.sayLayouts, 0)
-
-	s.textBubbles = slices.DeleteFunc(s.textBubbles, func(bubble *textBubble) bool {
-		return bubble.panel == nil || !bubble.sprite.Visible()
-	})
-
-	slices.SortStableFunc(s.textBubbles, func(a, b *textBubble) int {
-		return cmp.Compare(a.layoutID, b.layoutID)
-	})
-	topologyChanged := !slices.Equal(s.textBubbles, s.activeTextBubbles)
-	if topologyChanged {
-		s.activeTextBubbles = base.CopyInto(s.activeTextBubbles, s.textBubbles, 0)
-	}
-	if len(s.textBubbles) == 0 {
-		return
-	}
-
-	width, height := s.textBubbles[0].sprite.g.windowSize()
-	context := ui.NewSayBubbleLayoutContext(mathf.NewVec2(float64(width), float64(height)))
-	needsResolve := topologyChanged
-	for _, bubble := range s.textBubbles {
-		center, size := bubble.getBounds()
-		layout := context.NewLayout(bubble.layoutID, center, size, bubble.content)
-		if bubble.hasLayout {
-			layout = layout.WithPreviousDirection(bubble.layout)
-		}
-		needsResolve = needsResolve || !bubble.hasLayout || !bubble.layout.SameInput(layout)
-		s.sayLayouts = append(s.sayLayouts, layout)
-	}
-	if !needsResolve {
-		return
-	}
-
-	ui.ResolveSayBubbleLayouts(s.sayLayouts)
-	for i, bubble := range s.textBubbles {
-		bubble.setLayout(s.sayLayouts[i])
 	}
 }
 

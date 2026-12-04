@@ -1917,6 +1917,15 @@ func (u *uiMgr) SetTextMaxWidth(obj Object, text string, max_width float64) floa
 	retValue := CallUiSetTextMaxWidth(arg0, arg1, arg2)
 	return ToFloat64(retValue)
 }
+func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string, speech_sequence int64) {
+	arg0 := ToGdObj(obj)
+	arg1 := ToGdInt(bubble_type)
+	arg2Str := C.CString(text)
+	arg2 := (GdString)(arg2Str)
+	defer C.free(unsafe.Pointer(arg2Str))
+	arg3 := ToGdInt(speech_sequence)
+	CallUiSetSayBubbleText(arg0, arg1, arg2, arg3)
+}
 func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color) {
 	arg0 := ToGdObj(obj)
 	arg1Str := C.CString(label)
