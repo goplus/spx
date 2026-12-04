@@ -18,6 +18,5 @@
 
 package ispx
 
-// defaultIXGoContextLookup is the default [ixgo.Context.Lookup] for native
-// platforms. It always returns not found.
-func defaultIXGoContextLookup(root, path string) (dir string, found bool) { return }
+// Returning false lets ixgo continue its own import directory lookup.
+func lookupImportDir(string, string) (string, bool) { return "", false }

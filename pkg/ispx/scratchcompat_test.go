@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 The XGo Authors (xgo.dev). All rights reserved.
+ * Copyright (c) 2021-2026 The XGo Authors (xgo.dev). All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -175,10 +175,7 @@ func (t *volumeTarget) ChangeSoundEffect(kind spx.SoundEffectKind, delta float64
 func (p scratchDispatchProbe) String() string { return p() }
 
 func TestBuildScratchCompatSelectors(t *testing.T) {
-	isolateInterpreter(t)
-	if err := Init(nil); err != nil {
-		t.Fatal(err)
-	}
+	initTestInterpreter(t)
 	if err := Build(map[string][]byte{
 		"main.spx": []byte(`import "github.com/goplus/spx/v4/pkg/scratchcompat"
 selector := "next backdrop"
@@ -286,6 +283,33 @@ func TestInterpreterScratchCompat(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestInterpretedScratchListIndices(t *testing.T) {
+	const source = `package main
+import (
+"github.com/goplus/spx/v4"
+"github.com/goplus/spx/v4/pkg/scratchcompat"
+)
+func Run() string {
+ list := scratchcompat.NewList("a", "b")
+ index := spx.NewValue(-2)
+ list.Delete(scratchcompat.ListIndex(index))
+ list.Insert(scratchcompat.ListIndex(-2), "x")
+ list.Insert(scratchcompat.ListIndex(999), "x")
+ list.Set(scratchcompat.ListIndex("last"), "c")
+ return list.String()
+}`
+	ctx := ixgo.NewContext(ixgo.EnableCachedReg | ixgo.SupportMultipleInterp)
+	interp, err := ctx.LoadInterp("main.go", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer interp.UnsafeRelease()
+	got, err := interp.RunFunc("Run")
+	if err != nil || got != "ac" {
+		t.Fatalf("interpreted list operations = %v, %v", got, err)
 	}
 }
 

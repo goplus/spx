@@ -24,7 +24,6 @@ import (
 	"github.com/goplus/ixgo"
 	"github.com/goplus/ixgo/transform"
 	"github.com/goplus/ixgo/xgobuild"
-	_ "github.com/goplus/spx/v4"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/spxproject"
@@ -39,16 +38,7 @@ var (
 	optimizeSSA bool
 )
 
-// InitOption configures interpreter initialization.
-type InitOption func(*initOptions)
-
-// initOptions controls optional interpreter initialization behavior.
-type initOptions struct {
-	optimizeSSA bool
-}
-
-// defaultPackagesToImport is the list of packages that are always imported by ispx.
-var defaultPackagesToImport = []string{
+var preloadImportPaths = []string{
 	"fmt",
 	"io",
 	"io/fs",
@@ -60,13 +50,36 @@ var defaultPackagesToImport = []string{
 	"sync",
 	"sync/atomic",
 	"time",
-	"github.com/goplus/spx/v4",
+	spxPackagePath,
 	"github.com/goplus/spx/v4/pkg/scratchcompat",
 	"github.com/qiniu/x/osx",
 	"github.com/qiniu/x/stringslice",
 	"github.com/qiniu/x/stringutil",
 	"github.com/qiniu/x/xgo",
 	"github.com/qiniu/x/xgo/ng",
+}
+
+// ixgo needs an interpreted version of the generic XGo widget lookup hook.
+// See https://github.com/goplus/builder/issues/765#issuecomment-2313915805.
+const widgetLookupPatch = `
+package spx
+
+import . "` + spxPackagePath + `"
+
+func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
+	widget, ok := GetWidget(sg, name).(any).(*T)
+	if !ok {
+		panic("GetWidget: type mismatch - " + name)
+	}
+	return widget
+}
+`
+
+// InitOption configures interpreter initialization.
+type InitOption func(*initOptions)
+
+type initOptions struct {
+	optimizeSSA bool
 }
 
 // WithSSAOptimization enables ixgo's default SSA transformation pipeline before
@@ -87,12 +100,10 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 	return engine.SetFilesystemRoots(projectDir, assetDir)
 }
 
-// Init initializes the interpreter with the given ctx, which must not be
-// modified after used. It can only be called once.
-//
-// If ctx is nil, a default [ixgo.Context] will be created.
-//
-// If ctx.Lookup is nil, a default lookup function will be set.
+// Init initializes the interpreter once. A nil ctx selects the defaults from
+// [NewContext]. If ctx.Lookup is nil, Init installs the platform callback
+// for locating the source directory of an import.
+// The caller must leave ctx unchanged after initialization.
 func Init(ctx *ixgo.Context, options ...InitOption) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -107,33 +118,18 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 	}
 
 	if ctx == nil {
-		ctx = ixgo.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
+		ctx = NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
 	}
 	if ctx.Lookup == nil {
-		ctx.Lookup = defaultIXGoContextLookup
+		ctx.Lookup = lookupImportDir
 	}
 	ctx.SetPanic(logRuntimePanic)
 
-	for _, pkg := range defaultPackagesToImport {
-		ctx.Loader.Import(pkg)
+	for _, path := range preloadImportPaths {
+		ctx.Loader.Import(path)
 	}
 
-	// Register patch for spx to support functions with generic type like [spx.XGot_Game_XGox_GetWidget].
-	//
-	// See https://github.com/goplus/builder/issues/765#issuecomment-2313915805.
-	if err := ctx.RegisterPatch("github.com/goplus/spx/v4", `
-package spx
-
-import . "github.com/goplus/spx/v4"
-
-func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
-	widget, ok := GetWidget(sg, name).(any).(*T)
-	if !ok {
-		panic("GetWidget: type mismatch - " + name)
-	}
-	return widget
-}
-`); err != nil {
+	if err := ctx.RegisterPatch(spxPackagePath, widgetLookupPatch); err != nil {
 		return fmt.Errorf("failed to register spx patch: %w", err)
 	}
 
@@ -144,18 +140,13 @@ func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
 
 // Build builds the spx code from the provided files into the interpreter.
 func Build(files map[string][]byte) error {
-	return BuildFS(memfs.New(files))
+	return BuildFS(memfs.FS(files))
 }
 
 // BuildFS builds from a borrowed file system that must remain usable while the
 // Engine can load project resources.
 func BuildFS(fsys fs.FS) error {
-	// Stop the game if running.
-	if err := Shutdown(); err != nil {
-		return err
-	}
-
-	mu.Lock()
+	stopRunAndLock()
 	defer mu.Unlock()
 
 	if ixgoCtx == nil {
@@ -168,7 +159,7 @@ func BuildFS(fsys fs.FS) error {
 		ixgoInterp = nil
 	}
 
-	source, err := xgobuild.BuildFSDir(ixgoCtx, newXGoParserFS(fsys), ".")
+	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
 	if err != nil {
 		return fmt.Errorf("failed to build XGo source: %w", err)
 	}
@@ -192,7 +183,7 @@ func BuildFS(fsys fs.FS) error {
 	// the new schema only after every fallible build step has succeeded. A
 	// failed rebuild must not replace a previously working resource source.
 	spxfs.RegisterSchema("", func(path string) (spxfs.Dir, error) {
-		return newSpxDir(fsys, path), nil
+		return newResourceDir(fsys, path), nil
 	})
 	ixgoInterp = interp
 	return nil
@@ -226,9 +217,14 @@ func Run() (exitCode int, err error) {
 
 // Shutdown requests the game to stop and waits for it to exit.
 func Shutdown() error {
-	mu.Lock()
+	stopRunAndLock()
+	mu.Unlock()
+	return nil
+}
 
-	// If running, wait for it to stop.
+// stopRunAndLock requests exit for any active Run and returns with mu held.
+func stopRunAndLock() {
+	mu.Lock()
 	for runDone != nil {
 		done := runDone
 		mu.Unlock()
@@ -238,9 +234,6 @@ func Shutdown() error {
 
 		mu.Lock()
 	}
-
-	mu.Unlock()
-	return nil
 }
 
 func init() {

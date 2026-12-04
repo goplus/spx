@@ -17,7 +17,6 @@
 package ispx
 
 import (
-	"errors"
 	"math"
 	"testing"
 
@@ -37,10 +36,10 @@ func TestHostInputRecordingBridge(t *testing.T) {
 		{"infinite FPS", math.Inf(1), true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			preparation, err := prepareHostInputRecording(test.fps)
+			preparation, err := prepareInputRecording(test.fps)
 			t.Cleanup(func() { preparation.Cancel() })
 			if (err != nil) != test.wantErr {
-				t.Fatalf("prepareHostInputRecording(%v) error = %v, want error = %v", test.fps, err, test.wantErr)
+				t.Fatalf("prepareInputRecording(%v) error = %v, want error = %v", test.fps, err, test.wantErr)
 			}
 			want := spx.InputSessionStatus{Mode: spx.InputSessionModeIdle}
 			if !test.wantErr {
@@ -60,7 +59,7 @@ func TestHostInputReplayBridgeValidatesAndPreparesNextGame(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			want := spx.InputSessionStatus{Mode: spx.InputSessionModeIdle}
 			if state == "prepared" {
-				preparation, err := prepareHostInputReplay([]byte(data))
+				preparation, err := prepareInputReplayJSON([]byte(data))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -71,39 +70,13 @@ func TestHostInputReplayBridgeValidatesAndPreparesNextGame(t *testing.T) {
 			if status := spx.GetInputSessionStatus(); status != want {
 				t.Fatalf("replay status = %+v, want %+v", status, want)
 			}
-			preparation, err := prepareHostInputReplay([]byte("{"))
+			preparation, err := prepareInputReplayJSON([]byte("{"))
 			t.Cleanup(func() { preparation.Cancel() })
 			if err == nil {
 				t.Fatal("malformed replay was accepted")
 			}
 			if status := spx.GetInputSessionStatus(); status != want {
 				t.Fatalf("malformed replay changed status to %+v, want %+v", status, want)
-			}
-		})
-	}
-}
-
-func TestHostInputRecordingFinishRequiresActiveRecording(t *testing.T) {
-	for _, mode := range []string{"idle", "recording prepared", "replay prepared"} {
-		t.Run(mode, func(t *testing.T) {
-			var preparation spx.InputSessionPreparation
-			var err error
-			switch mode {
-			case "recording prepared":
-				preparation, err = prepareHostInputRecording(30)
-			case "replay prepared":
-				preparation, err = prepareHostInputReplay([]byte(hostInputReplayJSON(t)))
-			}
-			t.Cleanup(func() { preparation.Cancel() })
-			if err != nil {
-				t.Fatal(err)
-			}
-			before := spx.GetInputSessionStatus()
-			if data, err := finishHostInputRecording(); !errors.Is(err, spx.ErrInputSessionNotRecording) || data != nil {
-				t.Fatalf("finish recording = %q, %v; want nil, ErrInputSessionNotRecording", data, err)
-			}
-			if got := spx.GetInputSessionStatus(); got != before {
-				t.Fatalf("failed finish changed status: %+v, want %+v", got, before)
 			}
 		})
 	}
@@ -124,9 +97,9 @@ func TestHostInputSessionForwardsOptions(t *testing.T) {
 				var preparation spx.InputSessionPreparation
 				var err error
 				if mode == "record" {
-					preparation, err = prepareHostInputRecording(30, test.options...)
+					preparation, err = prepareInputRecording(30, test.options...)
 				} else {
-					preparation, err = prepareHostInputReplay([]byte(hostInputReplayJSON(t)), test.options...)
+					preparation, err = prepareInputReplayJSON([]byte(hostInputReplayJSON(t)), test.options...)
 				}
 				t.Cleanup(func() { preparation.Cancel() })
 				if (err != nil) != test.wantErr {

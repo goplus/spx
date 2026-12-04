@@ -36,12 +36,12 @@ type literalResTestFS struct{ fs.FS }
 
 func (literalResTestFS) AllowsLiteralResPrefix() bool { return true }
 
-func TestSpxDirAllowsLiteralResPrefix(t *testing.T) {
+func TestResourceDirAllowsLiteralResPrefix(t *testing.T) {
 	base := fstest.MapFS{}
-	if got, want := spxfs.AllowsLiteralResPrefix(newSpxDir(base, "assets")), runtime.GOOS == "js"; got != want {
+	if got, want := spxfs.AllowsLiteralResPrefix(newResourceDir(base, "assets")), runtime.GOOS == "js"; got != want {
 		t.Errorf("literal res: filename with MapFS = %v, want %v", got, want)
 	}
-	if !spxfs.AllowsLiteralResPrefix(newSpxDir(literalResTestFS{base}, "assets")) {
+	if !spxfs.AllowsLiteralResPrefix(newResourceDir(literalResTestFS{base}, "assets")) {
 		t.Fatal("native filename support was not forwarded")
 	}
 }
@@ -70,7 +70,7 @@ func TestWebProjectResourcePaths(t *testing.T) {
 		},
 	} {
 		t.Run(format, func(t *testing.T) {
-			opened, err := project.OpenBuilderResources(newSpxDir(memfs.New(files), "assets"), nil)
+			opened, err := project.OpenBuilderResources(newResourceDir(memfs.FS(files), "assets"), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -94,7 +94,7 @@ func TestWebProjectResourcePaths(t *testing.T) {
 	}
 }
 
-func TestSpxDirOpen(t *testing.T) {
+func TestResourceDirOpen(t *testing.T) {
 	fsys := fstest.MapFS{
 		"file.txt":        {Data: []byte("hello")},
 		"subdir/file.txt": {Data: []byte("world")},
@@ -104,11 +104,8 @@ func TestSpxDirOpen(t *testing.T) {
 		{"WithPrefix", "subdir", "world"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			dir := newSpxDir(fsys, tt.prefix)
-			if dir == nil {
-				t.Fatal("expected non-nil dir")
-			}
-			if path := dir.(spxfs.GdDir).GetPath(); path != tt.prefix {
+			dir := newResourceDir(fsys, tt.prefix)
+			if path := dir.GetPath(); path != tt.prefix {
 				t.Fatalf("GetPath = %q, want %q", path, tt.prefix)
 			}
 			reader, err := dir.Open("file.txt")
@@ -135,25 +132,19 @@ func TestSpxDirOpen(t *testing.T) {
 	}
 }
 
-func TestSpxDirResourceCapabilities(t *testing.T) {
+func TestResourceDirReadDir(t *testing.T) {
 	fsys := fstest.MapFS{
-		"assets/fonts/Pixel/index.json": &fstest.MapFile{Data: []byte(`{}`)},
-		"assets/fonts/Serif/index.json": &fstest.MapFile{Data: []byte(`{}`)},
-		"assets/index.json":             &fstest.MapFile{Data: []byte(`{}`)},
+		"assets/fonts/Pixel/index.json": {},
+		"assets/fonts/Serif/index.json": {},
+		"assets/index.json":             {},
 	}
-	dir := newSpxDir(fsys, "assets")
+	dir := newResourceDir(fsys, "assets")
 
-	gdDir, ok := dir.(spxfs.GdDir)
-	if !ok {
-		t.Fatalf("%T does not implement GdDir", dir)
-	}
+	var gdDir spxfs.GdDir = dir
 	if got := gdDir.GetPath(); got != "assets" {
 		t.Fatalf("GetPath() = %q, want assets", got)
 	}
-	reader, ok := dir.(spxfs.ReadDirer)
-	if !ok {
-		t.Fatalf("%T does not implement ReadDirer", dir)
-	}
+	var reader spxfs.ReadDirer = dir
 	entries, err := reader.ReadDir("fonts")
 	if err != nil {
 		t.Fatal(err)
@@ -173,12 +164,9 @@ func TestSpxDirResourceCapabilities(t *testing.T) {
 }
 
 func TestXGoParserFileSystem(t *testing.T) {
-	parser := newXGoParserFS(fstest.MapFS{
+	parser := parserFS{fstest.MapFS{
 		"sources/main.spx": {Data: []byte("onStart => {}")},
-	})
-	if parser == nil {
-		t.Fatal("expected non-nil parser filesystem")
-	}
+	}}
 	data, err := parser.ReadFile("sources/main.spx")
 	if err != nil || string(data) != "onStart => {}" {
 		t.Fatalf("parser source = %q, %v", data, err)
@@ -223,7 +211,7 @@ func (caseInsensitiveMetadataFS) ReadDir(string) ([]fs.DirEntry, error) {
 	return nil, errors.ErrUnsupported
 }
 
-func TestSpxDirValidatesConfigResourceSymlinks(t *testing.T) {
+func TestResourceDirValidatesConfigResourceSymlinks(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("browser sources have no physical symlinks")
 	}
@@ -232,7 +220,7 @@ func TestSpxDirValidatesConfigResourceSymlinks(t *testing.T) {
 		"assets/link":      {Mode: fs.ModeSymlink, Data: []byte("../outside")},
 	}
 	for _, source := range []fs.FS{caseInsensitiveMetadataFS{files}, struct{ fs.FS }{files}} {
-		dir := newSpxDir(source, "assets")
+		dir := newResourceDir(source, "assets")
 		for _, name := range []string{"image.png", "missing-binary.png"} {
 			if err := spxfs.ValidateResourcePath(dir, name); err != nil {
 				t.Fatal(err)
@@ -242,39 +230,39 @@ func TestSpxDirValidatesConfigResourceSymlinks(t *testing.T) {
 			t.Fatal("accepted symlink in resource path")
 		}
 	}
-	dir := newSpxDir(caseInsensitiveMetadataFS{files}, "assets")
+	dir := newResourceDir(caseInsensitiveMetadataFS{files}, "assets")
 	if err := spxfs.ValidateResourcePath(dir, "LINK/image.png"); err == nil {
 		t.Fatal("accepted case alias of symlink")
 	}
 }
 
-func TestSpxDirDirectoryValidationWithoutLstat(t *testing.T) {
+func TestResourceDirReadDirWithoutLstat(t *testing.T) {
 	if runtime.GOOS == "js" {
 		t.Skip("browser sources have no physical directory entries to verify")
 	}
 	files := caseInsensitiveMetadataFS{fstest.MapFS{"assets/image.png": {}}}
 	// Open-only wrappers fall back to enumerating the parent directory.
-	dir := newSpxDir(struct{ fs.FS }{files}, "").(spxfs.ReadDirer)
+	dir := newResourceDir(struct{ fs.FS }{files}, "")
 	if entries, err := dir.ReadDir("."); err != nil || len(entries) != 1 || entries[0].Name != "assets" {
 		t.Fatalf("ReadDir(root) = %v, %v", entries, err)
 	}
 	if _, err := dir.ReadDir("ASSETS"); err == nil || !strings.Contains(err.Error(), "cannot identify directory entry") {
 		t.Errorf("ReadDir(case alias) = %v, want unverifiable entry", err)
 	}
-	dir = newSpxDir(struct{ fs.ReadDirFS }{files}, "assets").(spxfs.ReadDirer)
+	dir = newResourceDir(struct{ fs.ReadDirFS }{files}, "assets")
 	if _, err := dir.ReadDir("."); !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("ReadDir with unavailable parent listing = %v, want unsupported", err)
 	}
 }
 
-func BenchmarkSpxDirMemoryResourceValidation(b *testing.B) {
+func BenchmarkResourceDirValidateMemoryPath(b *testing.B) {
 	for _, count := range []int{1, 2000} {
 		b.Run(strconv.Itoa(count), func(b *testing.B) {
 			files := make(map[string][]byte, count)
 			for i := range count {
 				files["assets/sprites/Hero/"+strconv.Itoa(i)+".png"] = nil
 			}
-			dir := newSpxDir(memfs.New(files), "assets")
+			dir := newResourceDir(memfs.FS(files), "assets")
 			b.ReportAllocs()
 			for b.Loop() {
 				if err := spxfs.ValidateResourcePath(dir, "sprites/Hero/0.png"); err != nil {

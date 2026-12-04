@@ -1,7 +1,5 @@
-//go:build !llgo
+//go:build !llgo && !goplus.ifacefuncval
 
 package ispx
 
-import (
-	_ "github.com/goplus/reflectx/icall/icall512"
-)
+import _ "github.com/goplus/reflectx/icall/icall512"

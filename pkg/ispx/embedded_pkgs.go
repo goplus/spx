@@ -190,7 +190,7 @@ import (
 	// _ "github.com/goplus/ixgo/pkg/testing/quick"
 	// _ "github.com/goplus/ixgo/pkg/testing/slogtest"
 
-	// Third-party packages.
+	// SPX package bindings.
 	_ "github.com/goplus/spx/v4/pkg/ispx/internal/pkg/github.com/goplus/spx/v4"
 	_ "github.com/goplus/spx/v4/pkg/ispx/internal/pkg/github.com/goplus/spx/v4/pkg/scratchcompat"
 	_ "github.com/goplus/spx/v4/pkg/ispx/internal/pkg/github.com/goplus/spx/v4/pkg/spx"

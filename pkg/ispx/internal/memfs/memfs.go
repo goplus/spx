@@ -31,10 +31,8 @@ const (
 	dirMode  = fs.FileMode(0o444) | fs.ModeDir
 )
 
-// FS implements [fs.FS] using a map of files.
-type FS struct {
-	files map[string][]byte
-}
+// FS is a read-only filesystem backed by the caller's files.
+type FS map[string][]byte
 
 // file implements [fs.File].
 type file struct {
@@ -45,10 +43,9 @@ type file struct {
 
 // dir implements [fs.ReadDirFile].
 type dir struct {
-	fsys    *FS
+	fsys    FS
 	name    string
 	entries []fs.DirEntry
-	offset  int
 }
 
 // fileInfo implements [fs.FileInfo].
@@ -58,19 +55,14 @@ type fileInfo struct {
 	mode fs.FileMode
 }
 
-// New creates a new [FS].
-func New(files map[string][]byte) *FS {
-	return &FS{files: files}
-}
-
 // Open implements [fs.FS].
-func (f *FS) Open(name string) (fs.File, error) {
+func (f FS) Open(name string) (fs.File, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
 
 	// Check if it's a file.
-	if content, ok := f.files[name]; ok {
+	if content, ok := f[name]; ok {
 		return &file{
 			name:    name,
 			content: content,
@@ -89,7 +81,7 @@ func (f *FS) Open(name string) (fs.File, error) {
 }
 
 // ReadDir implements [fs.ReadDirFS].
-func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
+func (f FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrInvalid}
 	}
@@ -102,7 +94,7 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 	// Map entry names to whether they are directories (true = dir, false = file).
 	// If an entry appears both as a file and a directory prefix, it's a directory.
 	entries := make(map[string]bool)
-	for p := range f.files {
+	for p := range f {
 		after, ok := strings.CutPrefix(p, prefix)
 		if !ok {
 			continue
@@ -111,9 +103,7 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 		if entryName == "" {
 			continue
 		}
-		if isDir || !entries[entryName] {
-			entries[entryName] = isDir
-		}
+		entries[entryName] = isDir || entries[entryName]
 	}
 
 	// Check if the directory exists. The root directory always exists.
@@ -123,7 +113,7 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 	des := make([]fs.DirEntry, 0, len(entries))
 	for _, entryName := range slices.Sorted(maps.Keys(entries)) {
-		mode, size := fileMode, int64(len(f.files[prefix+entryName]))
+		mode, size := fileMode, int64(len(f[prefix+entryName]))
 		if entries[entryName] {
 			mode, size = dirMode, 0
 		}
@@ -133,13 +123,13 @@ func (f *FS) ReadDir(name string) ([]fs.DirEntry, error) {
 }
 
 // Stat implements [fs.StatFS].
-func (f *FS) Stat(name string) (fs.FileInfo, error) {
+func (f FS) Stat(name string) (fs.FileInfo, error) {
 	if !fs.ValidPath(name) {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrInvalid}
 	}
 
 	// Check if it's a file.
-	if content, ok := f.files[name]; ok {
+	if content, ok := f[name]; ok {
 		return newFileInfo(name, int64(len(content)), fileMode), nil
 	}
 
@@ -152,12 +142,12 @@ func (f *FS) Stat(name string) (fs.FileInfo, error) {
 }
 
 // hasDir reports whether name exists as a directory.
-func (f *FS) hasDir(name string) bool {
+func (f FS) hasDir(name string) bool {
 	if name == "." {
 		return true
 	}
 	prefix := name + "/"
-	for p := range f.files {
+	for p := range f {
 		if strings.HasPrefix(p, prefix) {
 			return true
 		}
@@ -211,19 +201,14 @@ func (d *dir) ReadDir(n int) ([]fs.DirEntry, error) {
 		d.entries = entries
 	}
 
-	if n <= 0 {
-		entries := d.entries[d.offset:]
-		d.offset = len(d.entries)
-		return entries, nil
-	}
-
-	if d.offset >= len(d.entries) {
+	if n > 0 && len(d.entries) == 0 {
 		return nil, io.EOF
 	}
-
-	end := min(d.offset+n, len(d.entries))
-	entries := d.entries[d.offset:end]
-	d.offset = end
+	if n <= 0 || n > len(d.entries) {
+		n = len(d.entries)
+	}
+	entries := d.entries[:n]
+	d.entries = d.entries[n:]
 	return entries, nil
 }
 

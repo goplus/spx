@@ -19,10 +19,12 @@
 package ispxai
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"syscall/js"
 	"time"
@@ -30,13 +32,15 @@ import (
 	"github.com/goplus/builder/tools/ai"
 )
 
-const defaultAIInteractionEndpoint = "/api/ai/interaction"
+const (
+	defaultAIInteractionEndpoint  = "/api/ai/interaction"
+	aiDescriptionKnowledgeBaseKey = "AI-generated descriptive summary of the game world"
+)
 
-const aiDescriptionKnowledgeBaseKey = "AI-generated descriptive summary of the game world"
-
-var aiBridgeTransport = newJSAITransport()
-
-var jsTypeError = js.Global().Get("Error")
+var (
+	aiBridgeTransport = new(jsAITransport)
+	jsTypeError       = js.Global().Get("Error")
+)
 
 type jsAITransport struct {
 	mu            sync.RWMutex
@@ -46,9 +50,33 @@ type jsAITransport struct {
 
 func init() {
 	ai.SetDefaultTransport(aiBridgeTransport)
-	js.Global().Set("xbuilder_set_ai_description", jsFuncOfWithError(setAIDescription))
-	js.Global().Set("xbuilder_set_ai_interaction_api_endpoint", jsFuncOfWithError(setAIInteractionAPIEndpoint))
-	js.Global().Set("xbuilder_set_ai_interaction_api_token_provider", jsFuncOfWithError(setAIInteractionAPITokenProvider))
+	registerSetter("ai_description", setAIDescription)
+	registerSetter("ai_interaction_api_endpoint", func(value js.Value) error {
+		aiBridgeTransport.setEndpoint(value.String())
+		return nil
+	})
+	registerSetter("ai_interaction_api_token_provider", aiBridgeTransport.setTokenProvider)
+}
+
+func registerSetter(setting string, set func(js.Value) error) {
+	js.Global().Set("xbuilder_set_"+setting, js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) == 0 {
+			return jsTypeError.New("missing " + strings.ReplaceAll(setting, "_", " ") + " argument")
+		}
+		if err := set(args[0]); err != nil {
+			return jsTypeError.New(err.Error())
+		}
+		return nil
+	}))
+}
+
+func setAIDescription(value js.Value) error {
+	var knowledgeBase map[string]any
+	if description := value.String(); description != "" {
+		knowledgeBase = map[string]any{aiDescriptionKnowledgeBaseKey: description}
+	}
+	ai.SetDefaultKnowledgeBase(knowledgeBase)
+	return nil
 }
 
 func (t *jsAITransport) Interact(ctx context.Context, req ai.Request) (ai.Response, error) {
@@ -69,34 +97,6 @@ func (t *jsAITransport) Archive(ctx context.Context, turns []ai.Turn, existingAr
 		return ai.ArchivedHistory{}, err
 	}
 	return resp, nil
-}
-
-func (t *jsAITransport) setEndpoint(endpoint string) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if endpoint == "" {
-		endpoint = defaultAIInteractionEndpoint
-	}
-	t.endpoint = endpoint
-}
-
-func (t *jsAITransport) setTokenProvider(provider js.Value) error {
-	if !isJSFunction(provider) && !isJSNil(provider) {
-		return errors.New("token provider must be a function")
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if isJSNil(provider) {
-		provider = js.Undefined()
-	}
-	t.tokenProvider = provider
-	return nil
-}
-
-func (t *jsAITransport) config() (endpoint string, tokenProvider js.Value) {
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	return t.endpoint, t.tokenProvider
 }
 
 func (t *jsAITransport) postJSON(ctx context.Context, path string, payload, target any) error {
@@ -150,58 +150,32 @@ func (t *jsAITransport) postJSON(ctx context.Context, path string, payload, targ
 	return nil
 }
 
-func jsFuncOfWithError(fn func(this js.Value, args []js.Value) any) js.Func {
-	return js.FuncOf(func(this js.Value, args []js.Value) any {
-		result := fn(this, args)
-		if err, ok := result.(error); ok {
-			return jsTypeError.New(err.Error())
-		}
-		return result
-	})
+func (t *jsAITransport) setEndpoint(endpoint string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.endpoint = endpoint
 }
 
-func newJSAITransport() *jsAITransport {
-	return &jsAITransport{
-		endpoint:      defaultAIInteractionEndpoint,
-		tokenProvider: js.Undefined(),
+func (t *jsAITransport) setTokenProvider(provider js.Value) error {
+	if isJSNil(provider) {
+		provider = js.Undefined()
+	} else if provider.Type() != js.TypeFunction {
+		return errors.New("token provider must be a function")
 	}
-}
-
-func setAIDescription(this js.Value, args []js.Value) any {
-	if len(args) == 0 {
-		return errors.New("missing ai description argument")
-	}
-	description := args[0].String()
-	if description == "" {
-		ai.SetDefaultKnowledgeBase(nil)
-		return nil
-	}
-	ai.SetDefaultKnowledgeBase(map[string]any{
-		aiDescriptionKnowledgeBaseKey: description,
-	})
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.tokenProvider = provider
 	return nil
 }
 
-func setAIInteractionAPIEndpoint(this js.Value, args []js.Value) any {
-	if len(args) == 0 {
-		return errors.New("missing ai interaction api endpoint argument")
-	}
-	aiBridgeTransport.setEndpoint(args[0].String())
-	return nil
-}
-
-func setAIInteractionAPITokenProvider(this js.Value, args []js.Value) any {
-	if len(args) == 0 {
-		return errors.New("missing ai interaction api token provider argument")
-	}
-	if err := aiBridgeTransport.setTokenProvider(args[0]); err != nil {
-		return err
-	}
-	return nil
+func (t *jsAITransport) config() (endpoint string, tokenProvider js.Value) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return cmp.Or(t.endpoint, defaultAIInteractionEndpoint), t.tokenProvider
 }
 
 func jsToken(ctx context.Context, provider js.Value) (string, error) {
-	if !isJSFunction(provider) {
+	if provider.Type() != js.TypeFunction {
 		return "", nil
 	}
 	token, err := awaitJSValue(ctx, provider.Invoke())
@@ -212,43 +186,6 @@ func jsToken(ctx context.Context, provider js.Value) (string, error) {
 		return "", nil
 	}
 	return token.String(), nil
-}
-
-func awaitJSValue(ctx context.Context, value js.Value) (js.Value, error) {
-	if isJSPromise(value) {
-		return awaitJSPromise(ctx, value)
-	}
-	return value, nil
-}
-
-func awaitJSPromise(ctx context.Context, promise js.Value) (js.Value, error) {
-	resultChan := make(chan js.Value, 1)
-	then := js.FuncOf(func(this js.Value, args []js.Value) any {
-		result := js.Undefined()
-		if len(args) > 0 {
-			result = args[0]
-		}
-		resultChan <- result
-		return nil
-	})
-	defer then.Release()
-
-	errChan := make(chan error, 1)
-	catch := js.FuncOf(func(this js.Value, args []js.Value) any {
-		errChan <- jsError(args)
-		return nil
-	})
-	defer catch.Release()
-
-	promise.Call("then", then).Call("catch", catch)
-	select {
-	case result := <-resultChan:
-		return result, nil
-	case err := <-errChan:
-		return js.Undefined(), err
-	case <-ctx.Done():
-		return js.Undefined(), fmt.Errorf("context canceled while waiting for promise: %w", ctx.Err())
-	}
 }
 
 func jsHTTPError(ctx context.Context, resp js.Value) error {
@@ -278,6 +215,39 @@ func jsHTTPError(ctx context.Context, resp js.Value) error {
 	}
 }
 
+func awaitJSValue(ctx context.Context, value js.Value) (js.Value, error) {
+	if value.Type() != js.TypeObject || value.Get("then").Type() != js.TypeFunction {
+		return value, nil
+	}
+	resultChan := make(chan js.Value, 1)
+	then := js.FuncOf(func(this js.Value, args []js.Value) any {
+		result := js.Undefined()
+		if len(args) > 0 {
+			result = args[0]
+		}
+		resultChan <- result
+		return nil
+	})
+	defer then.Release()
+
+	errChan := make(chan error, 1)
+	catch := js.FuncOf(func(this js.Value, args []js.Value) any {
+		errChan <- jsError(args)
+		return nil
+	})
+	defer catch.Release()
+
+	value.Call("then", then).Call("catch", catch)
+	select {
+	case result := <-resultChan:
+		return result, nil
+	case err := <-errChan:
+		return js.Undefined(), err
+	case <-ctx.Done():
+		return js.Undefined(), fmt.Errorf("context canceled while waiting for promise: %w", ctx.Err())
+	}
+}
+
 func jsError(args []js.Value) error {
 	if len(args) == 0 || isJSNil(args[0]) {
 		return errors.New("promise rejected")
@@ -290,14 +260,6 @@ func jsError(args []js.Value) error {
 		return fmt.Errorf("promise rejected: %s", errVal.String())
 	}
 	return fmt.Errorf("promise rejected: %v", errVal)
-}
-
-func isJSFunction(value js.Value) bool {
-	return !isJSNil(value) && value.Type() == js.TypeFunction
-}
-
-func isJSPromise(value js.Value) bool {
-	return !isJSNil(value) && value.Type() == js.TypeObject && value.Get("then").Type() == js.TypeFunction
 }
 
 func isJSNil(value js.Value) bool {

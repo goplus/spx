@@ -59,6 +59,7 @@ if index == 3:
     if change == "modified": generated.write_text("package changed\n")
     elif change == "deleted": generated.unlink()
     elif change == "untracked": generated.with_name("new.gen.go").write_text("package gdengine\n")
+    elif change == "untracked-icall": (root / "pkg/ispx/private_interface_methods_gen.go").write_text("package ispx\n")
     elif change == "ignored": generated.with_name("coverage.out").write_text("coverage\n")
     elif change == "unrelated": (root / "local-notes.txt").write_text("unrelated work\n")
 if index == int(os.environ.get("FAIL_CALL", "0")):
@@ -104,10 +105,11 @@ if index == int(os.environ.get("FAIL_CALL", "0")):
 
     def test_other_generated_changes_fail_and_unrelated_files_do_not(self):
         for change, expected in (("modified", 1), ("deleted", 1), ("untracked", 1),
-                                 ("ignored", 0), ("unrelated", 0)):
+                                 ("untracked-icall", 1), ("ignored", 0), ("unrelated", 0)):
             with self.subTest(change=change):
                 self.git("restore", "--", "internal/gdengine")
                 self.generated.with_name("new.gen.go").unlink(missing_ok=True)
+                (self.root / "pkg/ispx/private_interface_methods_gen.go").unlink(missing_ok=True)
                 self.trace.unlink(missing_ok=True)
                 result = self.run_check("--check-export-types", "false", CHANGE=change)
                 self.assertEqual(result.returncode, expected, result.stderr + result.stdout)

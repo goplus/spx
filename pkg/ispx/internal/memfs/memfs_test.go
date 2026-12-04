@@ -20,6 +20,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"path"
 	"slices"
 	"testing"
@@ -27,27 +28,26 @@ import (
 	"time"
 )
 
-func TestNew(t *testing.T) {
-	files := map[string][]byte{
+func TestFS(t *testing.T) {
+	fsys := FS{
 		"file.txt":         []byte("hello"),
 		"subdir/file.txt":  []byte("world"),
 		"subdir/sub/a.txt": []byte("a"),
 	}
-	fsys := New(files)
-	if fsys == nil || fsys.files == nil {
-		t.Fatal("expected non-nil FS and files map")
-	}
 	if err := fstest.TestFS(fsys, "file.txt", "subdir/file.txt", "subdir/sub/a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := fstest.TestFS(FS(nil)); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestFileAndDirectoryMetadata(t *testing.T) {
-	fsys := New(map[string][]byte{
+	fsys := FS{
 		"file.txt":        []byte("hello"),
 		"subdir/file.txt": []byte("world"),
 		"a/b/c/file.txt":  []byte("nested"),
-	})
+	}
 	for _, tt := range []struct {
 		name, content string
 		mode          fs.FileMode
@@ -81,7 +81,7 @@ func TestFileAndDirectoryMetadata(t *testing.T) {
 }
 
 func TestFilesystemPathErrors(t *testing.T) {
-	fsys := New(nil)
+	var fsys FS
 	for op, call := range map[string]func(string) error{
 		"open":    func(name string) error { _, err := fsys.Open(name); return err },
 		"readdir": func(name string) error { _, err := fsys.ReadDir(name); return err },
@@ -104,11 +104,11 @@ func TestFilesystemPathErrors(t *testing.T) {
 }
 
 func TestFSReadDirEntries(t *testing.T) {
-	fsys := New(map[string][]byte{
+	fsys := FS{
 		"a.txt": []byte("a"), "b.txt": []byte("bb"),
 		"subdir/c.txt": []byte("ccc"), "subdir/d.txt": []byte("dddd"),
 		"subdir/sub/e.txt": []byte("eeeee"),
-	})
+	}
 	for _, tt := range []struct {
 		name  string
 		names []string
@@ -141,9 +141,9 @@ func TestFSReadDirEntries(t *testing.T) {
 }
 
 func TestReadDirIgnoresEmptyNamesAndPrefersDirectoryEntries(t *testing.T) {
-	fsys := New(map[string][]byte{
+	fsys := FS{
 		"": nil, "/ignored": nil, "shared": []byte("file"), "shared/child": nil,
-	})
+	}
 	entries, err := fsys.ReadDir(".")
 	if err != nil || len(entries) != 1 || entries[0].Name() != "shared" || !entries[0].IsDir() {
 		t.Fatalf("directory entries = %v, %v; want only shared directory", entries, err)
@@ -165,11 +165,11 @@ func TestFSHasDir(t *testing.T) {
 		{"subdir", "subdir-other/file.txt", false},
 	} {
 		t.Run(tt.name+"/"+tt.file, func(t *testing.T) {
-			files := map[string][]byte{}
+			files := FS{}
 			if tt.file != "" {
 				files[tt.file] = []byte("hello")
 			}
-			if got := New(files).hasDir(tt.name); got != tt.want {
+			if got := files.hasDir(tt.name); got != tt.want {
 				t.Fatalf("hasDir(%q) = %v, want %v", tt.name, got, tt.want)
 			}
 		})
@@ -177,7 +177,7 @@ func TestFSHasDir(t *testing.T) {
 }
 
 func TestFileRead(t *testing.T) {
-	fsys := New(map[string][]byte{"file.txt": []byte("hello world"), "empty.txt": nil})
+	fsys := FS{"file.txt": []byte("hello world"), "empty.txt": nil}
 	t.Run("ReadAll", func(t *testing.T) {
 		data, err := io.ReadAll(openTestFile(t, fsys, "file.txt"))
 		if err != nil || string(data) != "hello world" {
@@ -217,7 +217,7 @@ func TestFileRead(t *testing.T) {
 }
 
 func TestDirRead(t *testing.T) {
-	file := openTestFile(t, New(map[string][]byte{"subdir/file.txt": []byte("hello")}), "subdir")
+	file := openTestFile(t, FS{"subdir/file.txt": []byte("hello")}, "subdir")
 	n, err := file.Read(make([]byte, 1))
 	if n != 0 {
 		t.Fatalf("directory read = %d bytes, want 0", n)
@@ -237,10 +237,11 @@ func TestDirReadDir(t *testing.T) {
 	}{
 		{"ReadAll", []read{{-1, []string{"a.txt", "b.txt", "c.txt"}, nil}}},
 		{"ReadPartial", []read{{2, []string{"a.txt", "b.txt"}, nil}, {2, []string{"c.txt"}, nil}, {2, nil, io.EOF}}},
+		{"LargeCount", []read{{1, []string{"a.txt"}, nil}, {math.MaxInt, []string{"b.txt", "c.txt"}, nil}}},
 		{"ReadRemaining", []read{{1, []string{"a.txt"}, nil}, {0, []string{"b.txt", "c.txt"}, nil}, {-1, nil, nil}, {1, nil, io.EOF}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			fsys := New(map[string][]byte{"subdir/a.txt": []byte("a"), "subdir/b.txt": []byte("bb"), "subdir/c.txt": []byte("ccc")})
+			fsys := FS{"subdir/a.txt": []byte("a"), "subdir/b.txt": []byte("bb"), "subdir/c.txt": []byte("ccc")}
 			file := openTestFile(t, fsys, "subdir").(fs.ReadDirFile)
 			for _, read := range tt.reads {
 				entries, err := file.ReadDir(read.count)
@@ -258,7 +259,7 @@ func TestDirReadDir(t *testing.T) {
 
 func TestDirReadDirReportsRemovedDirectoryAndCanRetry(t *testing.T) {
 	files := map[string][]byte{"subdir/file.txt": []byte("content")}
-	directory := openTestFile(t, New(files), "subdir").(fs.ReadDirFile)
+	directory := openTestFile(t, FS(files), "subdir").(fs.ReadDirFile)
 	delete(files, "subdir/file.txt")
 	entries, err := directory.ReadDir(1)
 	if entries != nil {
@@ -272,7 +273,7 @@ func TestDirReadDirReportsRemovedDirectoryAndCanRetry(t *testing.T) {
 	}
 }
 
-func openTestFile(t *testing.T, fsys *FS, name string) fs.File {
+func openTestFile(t *testing.T, fsys FS, name string) fs.File {
 	t.Helper()
 	file, err := fsys.Open(name)
 	if err != nil {

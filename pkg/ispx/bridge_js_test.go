@@ -133,6 +133,7 @@ func TestExportedInputSessionStatusReadsRuntime(t *testing.T) {
 		want  string
 	}{
 		{"recording with default FPS", map[string]any{"mode": "record"}, recording},
+		{"recording with null options", map[string]any{"mode": "record", "fps": nil, "captureKey": nil}, recording},
 		{"recording with explicit FPS and capture key", map[string]any{"mode": "record", "fps": 60, "captureKey": "p"}, recording},
 		{"replay JSON string", map[string]any{"mode": "replay", "data": replay}, replaying},
 		{"replay Uint8Array", map[string]any{"mode": "replay", "data": replayBytes}, replaying},
@@ -140,7 +141,7 @@ func TestExportedInputSessionStatusReadsRuntime(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			assertInputSessionStatusJSON(t, status.Invoke(), idle)
-			preparation, err := prepareHostInputSession([]js.Value{js.ValueOf(test.input)})
+			preparation, err := prepareInputSessionFromJS([]js.Value{js.ValueOf(test.input)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -284,7 +285,7 @@ func TestJSBinaryCopiesOwnTheirStorage(t *testing.T) {
 			case "ArrayBuffer":
 				value, want = source.Get("buffer"), []byte{9, 1, 2, 3, 8}
 			}
-			data, err := copyJSReplayData(value)
+			data, err := replayBytesFromJS(value)
 			if err != nil || !bytes.Equal(data, want) {
 				t.Fatalf("copied replay = %v, %v; want %v", data, err, want)
 			}
@@ -316,7 +317,7 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 		"buffer.bin": source.Get("buffer"),
 		"empty.bin":  jsTypeUint8Array.New(0),
 	})
-	files, err := convertJSFilesToMap(input)
+	files, err := filesFromJS(input)
 	want := map[string][]byte{"view.bin": {0, 255}, "buffer.bin": {9, 0, 255, 8}, "empty.bin": {}}
 	if err != nil || !reflect.DeepEqual(files, want) {
 		t.Fatalf("files = %v, %v; want %v", files, err, want)
@@ -328,10 +329,7 @@ func TestJSFilesConversionPreservesBinaryData(t *testing.T) {
 }
 
 func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
-	isolateInterpreter(t)
-	if err := Init(nil); err != nil {
-		t.Fatal(err)
-	}
+	initTestInterpreter(t)
 	build := js.Global().Get("ispx_build")
 	for _, test := range []struct {
 		name string
@@ -352,11 +350,11 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 	// Compilation may perform asynchronous filesystem operations in Node, so
 	// call the Go handler without suspending JavaScript's event loop in Invoke.
 	invalid := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main( {"))})
-	if err, ok := ispxBuild(js.Undefined(), []js.Value{invalid}).(error); !ok || !strings.Contains(err.Error(), "failed to build: failed to build XGo source") {
+	if err, ok := ispxBuild([]js.Value{invalid}).(error); !ok || !strings.Contains(err.Error(), "failed to build: failed to build XGo source") {
 		t.Fatalf("invalid source error = %v", err)
 	}
 	files := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))})
-	if result := ispxBuild(js.Undefined(), []js.Value{files}); result != nil {
+	if result := ispxBuild([]js.Value{files}); result != nil {
 		t.Fatalf("successful build = %v, want nil", result)
 	}
 	mu.Lock()
@@ -367,30 +365,56 @@ func TestExportedBuildValidatesAndBuildsFiles(t *testing.T) {
 	}
 }
 
-func TestJSInputSessionDefaultsAndFinishErrors(t *testing.T) {
+func TestRecordingJSONToJS(t *testing.T) {
+	encoded := hostInputReplayJSON(t, spx.InputReplayFrame{Frame: 0})
+	value := js.ValueOf(recordingJSONToJS(encoded, nil))
+	if !value.InstanceOf(jsTypeUint8Array) {
+		t.Fatalf("recording result = %v, want Uint8Array", value)
+	}
+	data := make([]byte, value.Length())
+	js.CopyBytesToGo(data, value)
+	if string(data) != encoded {
+		t.Fatalf("recording bytes = %q, want %q", data, encoded)
+	}
+}
+
+func TestJSFinishRecordingRequiresActiveRecording(t *testing.T) {
+	finish := js.Global().Get("ispx_input_recording_finish")
+	for _, mode := range []string{"idle", "recording prepared", "replay prepared"} {
+		t.Run(mode, func(t *testing.T) {
+			var preparation spx.InputSessionPreparation
+			var err error
+			switch mode {
+			case "recording prepared":
+				preparation, err = prepareInputRecording(30)
+			case "replay prepared":
+				preparation, err = prepareInputReplayJSON([]byte(hostInputReplayJSON(t)))
+			}
+			t.Cleanup(func() { preparation.Cancel() })
+			if err != nil {
+				t.Fatal(err)
+			}
+			before := spx.GetInputSessionStatus()
+			if message := assertJSError(t, finish.Invoke()); message != spx.ErrInputSessionNotRecording.Error() {
+				t.Fatalf("finish error = %q", message)
+			}
+			if got := spx.GetInputSessionStatus(); got != before {
+				t.Fatalf("failed finish changed status: %+v, want %+v", got, before)
+			}
+		})
+	}
+}
+
+func TestJSInputSessionDefaults(t *testing.T) {
 	for _, args := range [][]js.Value{nil, {js.Undefined()}, {js.Null()}} {
-		preparation, err := prepareHostInputSession(args)
+		preparation, err := prepareInputSessionFromJS(args)
 		if err != nil || preparation.Cancel() || spx.GetInputSessionStatus().Mode != spx.InputSessionModeIdle {
 			t.Fatalf("absent input preparation = %+v, %v", preparation, err)
 		}
 	}
-	input := js.ValueOf(map[string]any{"mode": "record", "fps": nil, "captureKey": nil})
-	preparation, err := prepareHostInputSession([]js.Value{input})
-	t.Cleanup(func() { preparation.Cancel() })
-	if err != nil {
-		t.Fatal(err)
-	}
-	before := spx.GetInputSessionStatus()
-	finish := js.Global().Get("ispx_input_recording_finish")
-	if message := assertJSError(t, finish.Invoke()); message != spx.ErrInputSessionNotRecording.Error() {
-		t.Fatalf("finish error = %q", message)
-	}
-	if status := spx.GetInputSessionStatus(); status != before {
-		t.Fatalf("failed finish changed status: %+v, want %+v", status, before)
-	}
 }
 
-func TestJSLookupReportsErrorBeforeReset(t *testing.T) {
+func TestLookupImportDirReportsErrorBeforeReset(t *testing.T) {
 	var calls []string
 	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
 		calls = append(calls, args[0].String())
@@ -403,7 +427,7 @@ func TestJSLookupReportsErrorBeforeReset(t *testing.T) {
 		calls = append(calls, "reset")
 		return nil
 	})
-	if dir, found := defaultIXGoContextLookup("unused", "missing/package"); dir != "" || found {
+	if dir, found := lookupImportDir("unused", "missing/package"); dir != "" || found {
 		t.Fatalf("lookup = %q, %v; want empty, false", dir, found)
 	}
 	want := []string{`failed to resolve package import "missing/package"`, "reset"}
@@ -455,7 +479,7 @@ func TestExportedStartReportsInterpreterFailure(t *testing.T) {
 func TestJSStopWithNoRunningInterpreter(t *testing.T) {
 	isolateInterpreter(t)
 	synctest.Test(t, func(t *testing.T) {
-		if result := ispxStop(js.Undefined(), nil); result != nil {
+		if result := ispxStop(nil); result != nil {
 			t.Fatalf("ispx_stop = %v, want nil", result)
 		}
 		synctest.Wait()
@@ -464,7 +488,7 @@ func TestJSStopWithNoRunningInterpreter(t *testing.T) {
 
 func assertInputSessionStatusJSON(t *testing.T, value js.Value, want string) {
 	t.Helper()
-	if value.Type() != js.TypeObject || !isPlainJSObject(value) {
+	if value.Type() != js.TypeObject || !hasJSObjectTag(value) {
 		t.Fatalf("status = %v, want a plain JavaScript object", value)
 	}
 	encoded := js.Global().Get("JSON").Call("stringify", value).String()

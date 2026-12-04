@@ -24,70 +24,34 @@ import (
 	"github.com/goplus/ixgo"
 )
 
-type runtimePanicFields struct {
-	Error    error
-	Function string
-	File     string
-	Line     int
-	Column   int
-}
+var logRuntimePanic = newPanicHandler(os.Stdout)
 
-var runtimePanicLogger = newRuntimePanicLogger(os.Stdout)
-
-func newRuntimePanicLogger(w io.Writer) *slog.Logger {
-	return slog.New(slog.NewJSONHandler(w, nil))
-}
-
-func logRuntimePanic(info *ixgo.PanicInfo) {
-	if !shouldLogRuntimePanic(info) {
-		return
+func newPanicHandler(w io.Writer) func(*ixgo.PanicInfo) {
+	logger := slog.New(slog.NewJSONHandler(w, nil))
+	return func(info *ixgo.PanicInfo) {
+		if info == nil {
+			return
+		}
+		if fatal, ok := info.Error.(ixgo.FatalError); ok {
+			// ixgo already reported the underlying interpreted panic.
+			switch fatal.Value.(type) {
+			case ixgo.RuntimeError, ixgo.PlainError, ixgo.PanicError:
+				return
+			}
+		}
+		var function string
+		if fn := info.Parent(); fn != nil {
+			function = fn.String()
+		} else {
+			function = info.String()
+		}
+		pos := info.Position()
+		logger.Error("panic",
+			"error", info.Error,
+			"function", function,
+			"file", pos.Filename,
+			"line", pos.Line,
+			"column", pos.Column,
+		)
 	}
-
-	position := info.Position()
-	logRuntimePanicFields(runtimePanicLogger, runtimePanicFields{
-		Error:    info.Error,
-		Function: runtimePanicFunction(info),
-		File:     position.Filename,
-		Line:     position.Line,
-		Column:   position.Column,
-	})
-}
-
-func shouldLogRuntimePanic(info *ixgo.PanicInfo) bool {
-	if info == nil {
-		return false
-	}
-
-	fatal, ok := info.Error.(ixgo.FatalError)
-	if !ok {
-		return true
-	}
-
-	switch fatal.Value.(type) {
-	case ixgo.RuntimeError, ixgo.PlainError, ixgo.PanicError:
-		return false
-	default:
-		return true
-	}
-}
-
-func runtimePanicFunction(info *ixgo.PanicInfo) string {
-	if info == nil {
-		return ""
-	}
-	if fn := info.Parent(); fn != nil {
-		return fn.String()
-	}
-	return info.String()
-}
-
-func logRuntimePanicFields(logger *slog.Logger, fields runtimePanicFields) {
-	logger.Error(
-		"panic",
-		"error", fields.Error,
-		"function", fields.Function,
-		"file", fields.File,
-		"line", fields.Line,
-		"column", fields.Column,
-	)
 }

@@ -21,6 +21,7 @@ import (
 	"go/types"
 	"io"
 	"os"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -28,6 +29,8 @@ import (
 
 	"github.com/goplus/ixgo"
 	"github.com/goplus/ixgo/xgobuild"
+	"github.com/goplus/reflectx"
+	"github.com/goplus/spx/v4"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/fs/asset"
 )
@@ -35,6 +38,40 @@ import (
 type interpreterImportFailure struct {
 	types.Importer
 	err error
+}
+
+func TestNewContextMethodChecker(t *testing.T) {
+	type stage struct{ spx.Game }
+	receiver := reflect.TypeFor[stage]()
+	host := reflect.TypeFor[spx.Game]().PkgPath()
+	ctx := NewContext(0)
+	check := ctx.MethodChecker(ctx, nil)
+	capacity, _, _ := ixgo.IcallStat()
+	for _, tc := range []struct {
+		name, pkg string
+		funcID    int
+		want      bool
+	}{
+		{"getAllShapes", host, 1, true}, // ShapeGetter, used by GetWidget
+		{"onUpdate", host, 1, true},     // anonymous host interface
+		{"privateHelper", host, 1, capacity == 0},
+		{"privateHelper", host, 0, true},
+		{"privateHelper", "other/pkg", 1, true},
+		{"privateHelper", receiver.PkgPath(), 0, false}, // ixgo's default
+		{"Show", host, 1, true},
+		{"MainEntry", receiver.PkgPath(), 0, true},
+	} {
+		method := reflectx.Method{Name: tc.name, PkgPath: tc.pkg, FuncId: tc.funcID}
+		if got := check(receiver, method); got != tc.want {
+			t.Errorf("check(%s.%s, FuncId %d) = %v, want %v", tc.pkg, tc.name, tc.funcID, got, tc.want)
+		}
+	}
+}
+
+func TestNewContextLoadAllImethod(t *testing.T) {
+	if ctx := NewContext(ixgo.OptionLoadAllImethod); ctx.MethodChecker != nil {
+		t.Fatal("OptionLoadAllImethod installed a method filter")
+	}
 }
 
 func TestInterpreterInit(t *testing.T) {
@@ -78,6 +115,18 @@ func TestInterpreterInit(t *testing.T) {
 	}
 }
 
+func TestInitKeepsSuppliedMethodChecker(t *testing.T) {
+	isolateInterpreter(t)
+	ctx := ixgo.NewContext(0)
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	method := reflectx.Method{Name: "privateHelper", PkgPath: reflect.TypeFor[spx.Game]().PkgPath(), FuncId: 1}
+	if !ctx.MethodChecker(ctx, nil)(reflect.TypeFor[testing.T](), method) {
+		t.Fatal("Init filtered a method allowed by the supplied context")
+	}
+}
+
 func TestConfigureFilesystemRoots(t *testing.T) {
 	isolateInterpreter(t)
 	if err := ConfigureFilesystemRoots("", ""); err == nil || !strings.Contains(err.Error(), "project root is empty") {
@@ -100,10 +149,7 @@ func TestInterpreterLifecycleGuards(t *testing.T) {
 }
 
 func TestInterpreterBuildMissingFunctionBody(t *testing.T) {
-	isolateInterpreter(t)
-	if err := Init(nil); err != nil {
-		t.Fatal(err)
-	}
+	initTestInterpreter(t)
 	err := Build(map[string][]byte{"main.xgo": []byte("func missing()\nfunc main() { missing() }\n")})
 	if err == nil || !strings.Contains(err.Error(), "failed to create interp") || !strings.Contains(err.Error(), "missing function body") {
 		t.Fatalf("Build() = %v, want missing function body error", err)
@@ -114,10 +160,7 @@ func TestInterpreterBuildMissingFunctionBody(t *testing.T) {
 }
 
 func TestInterpreterBuildLoadError(t *testing.T) {
-	isolateInterpreter(t)
-	if err := Init(nil); err != nil {
-		t.Fatal(err)
-	}
+	initTestInterpreter(t)
 	failure := errors.New("interpreter import unavailable")
 	ixgoCtx.Importer = interpreterImportFailure{ixgoCtx.Importer, failure}
 	err := Build(map[string][]byte{"main.xgo": []byte("import \"fmt\"\nfunc main() { fmt.Println(42) }\n")})
@@ -136,14 +179,11 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 			name = "optimized"
 		}
 		t.Run(name, func(t *testing.T) {
-			isolateInterpreter(t)
 			var options []InitOption
 			if optimized {
 				options = append(options, WithSSAOptimization())
 			}
-			if err := Init(nil, options...); err != nil {
-				t.Fatal(err)
-			}
+			initTestInterpreter(t, options...)
 			files := fstest.MapFS{
 				"main.xgo":           {Data: []byte("var result int\nfunc main() { result = 6 * 7 }\nfunc Result() int { return result }\n")},
 				"assets/message.txt": {Data: []byte("first")},
@@ -205,10 +245,7 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 func TestProjectTutorials(t *testing.T) {
 	for _, name := range []string{"01-Weather", "02-Dragon", "03-Clone"} {
 		t.Run(name, func(t *testing.T) {
-			isolateInterpreter(t)
-			if err := Init(nil); err != nil {
-				t.Fatal(err)
-			}
+			initTestInterpreter(t)
 			if err := BuildFS(os.DirFS("../../tutorial/" + name)); err != nil {
 				t.Fatal(err)
 			}
@@ -259,13 +296,13 @@ func TestReadmeTutorialExamplesMatchSource(t *testing.T) {
 
 func TestBuildAutoClosureConditions(t *testing.T) {
 	ctx := ixgo.NewContext(xgobuild.StaticLoad)
-	for _, pkg := range defaultPackagesToImport {
-		if _, err := ctx.Loader.Import(pkg); err != nil {
-			t.Fatalf("import %q: %v", pkg, err)
+	for _, path := range preloadImportPaths {
+		if _, err := ctx.Loader.Import(path); err != nil {
+			t.Fatalf("import %q: %v", path, err)
 		}
 	}
 
-	source, err := xgobuild.BuildFSDir(ctx, newXGoParserFS(fstest.MapFS{
+	source, err := xgobuild.BuildFSDir(ctx, parserFS{fstest.MapFS{
 		"main.spx": {Data: []byte(`n := 0
 repeatUntil n > 0, => {
 	n++
@@ -277,7 +314,7 @@ onCond score >= 3, => {
 	score++
 }
 `)},
-	}), ".")
+	}}, ".")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,10 +330,7 @@ onCond score >= 3, => {
 }
 
 func TestBuildSpriteDragMode(t *testing.T) {
-	isolateInterpreter(t)
-	if err := Init(nil); err != nil {
-		t.Fatal(err)
-	}
+	initTestInterpreter(t)
 	if err := Build(map[string][]byte{
 		"main.spx": []byte(""),
 		"Tile.spx": []byte(`setDragMode Draggable
@@ -314,6 +348,14 @@ func (i interpreterImportFailure) Import(path string) (*types.Package, error) {
 		return nil, i.err
 	}
 	return i.Importer.Import(path)
+}
+
+func initTestInterpreter(t *testing.T, options ...InitOption) {
+	t.Helper()
+	isolateInterpreter(t)
+	if err := Init(nil, options...); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Lifecycle tests own the package singleton and release every interpreter they

@@ -19,47 +19,32 @@ class WorkerMessageManager {
     }
 
     callWorkerProjectDataUpdate(projectData, assetURLs) {
-        const message = {
+        return this.postMessageToWorkers({
             cmd: 'projectDataUpdate',
             data: projectData,
             gameAssetURLs: assetURLs,
             timestamp: Date.now()
-        };
-        return this.postMessageToWorkers(message);
+        });
     }
 
     callWorkerFunction(funcName, ...args) {
-        // auto process arguments, convert function to main thread callback
-        const processedArgs = this.processArguments(...args);
-
-        const message = {
+        return this.postMessageToWorkers({
             cmd: 'customCall',
-            data: {
-                funcName: funcName,
-                args: processedArgs
-            },
+            data: { funcName, args: this.processArguments(...args) },
             timestamp: Date.now()
-        };
-        return this.postMessageToWorkers(message);
+        });
     }
 
     bindMainCallHandler() {
         window._spxMainCalls = {}
-        window._spxOnMainCall = function (...params) {
-            let funcName = params[0]
-            let args = params.slice(1)
-            if (window._spxMainCalls.hasOwnProperty(funcName)) {
-                let callback = window._spxMainCalls[funcName]
-                if (callback != null) {
-                    callback(...args)
-                }
-            } else {
-                let func = window[funcName]
-                if (func != null) {
-                    func(...args)
-                } else {
-                    console.error("no such function: ", funcName)
-                }
+        window._spxOnMainCall = function (funcName, ...args) {
+            const callbacks = window._spxMainCalls;
+            const registered = Object.prototype.hasOwnProperty.call(callbacks, funcName);
+            const callback = registered ? callbacks[funcName] : window[funcName];
+            if (callback != null) {
+                callback(...args);
+            } else if (!registered) {
+                console.error("no such function: ", funcName);
             }
         }
     }
@@ -90,7 +75,7 @@ class WorkerMessageManager {
     registerWorkerCallback(callbackName, userFunction) {
         const callbacks = window._spxMainCalls;
         // create callback handler function
-        callbacks[callbackName] = async function (requestId, ...args) {
+        callbacks[callbackName] = async (requestId, ...args) => {
             let errorMsg = null;
             let result = null;
 
@@ -121,23 +106,18 @@ class WorkerMessageManager {
                 result: result,
                 error: errorMsg
             });
-        }.bind(this);
+        };
     }
 
     postMessageToWorkers(message, transferList = null, cloneForEach = false) {
-        const workers = [];
-        if (this.pthreads) {
-            workers.push(...this.pthreads.runningWorkers);
-        }
-
+        const workers = this.pthreads ? [...this.pthreads.runningWorkers] : [];
         let successCount = 0;
-        let errorCount = 0;
 
         workers.forEach((worker, index) => {
             try {
                 if (worker && typeof worker.postMessage === 'function') {
                     // Adds unique identifier and target info to each message
-                    let enhancedMessage = {
+                    const enhancedMessage = {
                         ...message,
                         _gameRunnerMessageId: ++this.workerMessageId,
                         _targetWorkerIndex: index,
@@ -156,15 +136,13 @@ class WorkerMessageManager {
                     successCount++;
                 } else {
                     console.warn(`Worker ${index} is invalid or does not have postMessage method`);
-                    errorCount++;
                 }
             } catch (error) {
                 console.error(`Failed to send message to worker ${index}:`, error);
-                errorCount++;
             }
         });
 
-        return { successCount, errorCount, totalWorkers: workers.length };
+        return { successCount, errorCount: workers.length - successCount, totalWorkers: workers.length };
     }
 }
 
