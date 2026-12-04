@@ -24,7 +24,7 @@ import (
 )
 
 func main() {
-	ctx := ixgo.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
+	ctx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
 	if err := ispx.Init(ctx); err != nil {
 		panic(err)
 	}

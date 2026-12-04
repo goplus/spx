@@ -40,7 +40,7 @@ go test ./...
 GOOS=js GOARCH=wasm go test -exec="\"$(go env GOROOT)/lib/wasm/go_js_wasm_exec\"" ./...
 ```
 
-From the repository root, `make generate` generates bindings, interpreter registrations and CLI dependency metadata, then formats all three modules. Use `make generate-runtime` to regenerate only registrations and dependency metadata.
+From the repository root, `make generate` generates bindings and runtime files, then formats all three modules. Use `make generate-runtime` to regenerate the interpreter registrations, the list of private SPX interface methods used by the icall filter, and the CLI dependency metadata.
 
 ## Switching Builder AI between upstream and a fork
 

@@ -209,7 +209,7 @@ func TestBridgeRejectionErrors(t *testing.T) {
 }
 
 func TestTransportInteract(t *testing.T) {
-	transport := newJSAITransport()
+	var transport jsAITransport
 	transport.setEndpoint("https://example.invalid/interaction")
 	provider := jsTestFunc(t, func(this js.Value, args []js.Value) any {
 		return transportResolved(js.ValueOf("test-token"))
@@ -270,7 +270,7 @@ func TestTransportInteract(t *testing.T) {
 }
 
 func TestTransportArchive(t *testing.T) {
-	transport := newJSAITransport()
+	var transport jsAITransport
 	var url string
 	var options js.Value
 	transportMockFetch(t, func(this js.Value, args []js.Value) any {
@@ -337,7 +337,7 @@ func TestTransportHTTPErrors(t *testing.T) {
 				}
 				return transportResolved(response)
 			})
-			got, err := newJSAITransport().Interact(jsTestContext(t), ai.Request{Content: "hello"})
+			got, err := new(jsAITransport).Interact(jsTestContext(t), ai.Request{Content: "hello"})
 			wantMessage := tt.statusText + ": try again later"
 			if tt.bodyReadFails {
 				wantMessage = tt.statusText + " (and failed to read error body: promise rejected: body unavailable)"
@@ -444,7 +444,7 @@ func TestTransportPostJSONErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			transport := newJSAITransport()
+			transport := new(jsAITransport)
 			payload, fetchResult := tt.prepare(t, transport)
 			called := false
 			transportMockFetch(t, func(this js.Value, args []js.Value) any {
@@ -470,7 +470,7 @@ func TestTransportArchiveError(t *testing.T) {
 	transportMockFetch(t, func(this js.Value, args []js.Value) any {
 		return transportResolved(js.Global().Get("Response").New(`{"content":123}`))
 	})
-	got, err := newJSAITransport().Archive(jsTestContext(t), nil, "")
+	got, err := new(jsAITransport).Archive(jsTestContext(t), nil, "")
 	var typeError *json.UnmarshalTypeError
 	if !errors.As(err, &typeError) {
 		t.Fatalf("Archive() error = %v, want JSON type error", err)
@@ -496,7 +496,7 @@ func TestTransportCancellationAbortsFetch(t *testing.T) {
 		cancel()
 		return js.Global().Get("Promise").New(executor)
 	})
-	_, err := newJSAITransport().Interact(ctx, ai.Request{})
+	_, err := new(jsAITransport).Interact(ctx, ai.Request{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("Interact() error = %v, want context.Canceled", err)
 	}

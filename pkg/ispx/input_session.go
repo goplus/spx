@@ -16,27 +16,19 @@
 
 package ispx
 
-import spx "github.com/goplus/spx/v4"
+import (
+	"cmp"
 
-const defaultHostInputRecordingFPS = 30
+	"github.com/goplus/spx/v4"
+	"github.com/goplus/spx/v4/internal/core/input"
+)
 
-func prepareHostInputRecording(fps float64, options ...spx.InputSessionOptions) (spx.InputSessionPreparation, error) {
-	if fps == 0 {
-		fps = defaultHostInputRecordingFPS
-	}
-	return spx.PrepareInputRecording(fps, options...)
+func prepareInputRecording(fps float64, options ...spx.InputSessionOptions) (spx.InputSessionPreparation, error) {
+	return spx.PrepareInputRecording(cmp.Or(fps, 30), options...)
 }
 
-func finishHostInputRecording() ([]byte, error) {
-	encoded, err := spx.FinishInputRecordingJSON()
-	if err != nil {
-		return nil, err
-	}
-	return []byte(encoded), nil
-}
-
-func prepareHostInputReplay(data []byte, options ...spx.InputSessionOptions) (spx.InputSessionPreparation, error) {
-	replay, err := spx.DecodeInputReplay(string(data))
+func prepareInputReplayJSON(data []byte, options ...spx.InputSessionOptions) (spx.InputSessionPreparation, error) {
+	replay, err := input.DecodeInputReplay(data)
 	if err != nil {
 		return spx.InputSessionPreparation{}, err
 	}

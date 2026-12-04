@@ -35,7 +35,7 @@ func init() {
 }
 
 func main() {
-	ixgoCtx := ixgo.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
+	ixgoCtx := ispx.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg)
 	if err := ispxai.RegisterPatch(ixgoCtx); err != nil {
 		panic(err)
 	}

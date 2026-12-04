@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 The XGo Authors (xgo.dev). All rights reserved.
+ * Copyright (c) 2021-2026 The XGo Authors (xgo.dev). All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -24,6 +24,7 @@ import (
 	"github.com/goplus/ixgo"
 	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/pkg/scratchcompat"
+	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 	"github.com/visualfc/funcval"
 )
 
@@ -366,6 +367,46 @@ func TestDirectFuncAbort(t *testing.T) {
 			}
 			if hooks != wantHooks || bodies != wantBodies {
 				t.Fatalf("after abort: hooks = %d, bodies = %d; want %d, %d", hooks, bodies, wantHooks, wantBodies)
+			}
+		})
+	}
+}
+
+func TestInterpretedEngineEvents(t *testing.T) {
+	const source = `package main
+import "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
+
+func Run(node *engine.UiNode) []int {
+	var calls []int
+	e := engine.NewEvent0()
+	id := (*engine.Event0).Subscribe(e, func() { calls = append(calls, 1) })
+	var dispatch interface { Trigger(); Unsubscribe(int); UnsubscribeAll() } = e
+	dispatch.Trigger()
+	dispatch.Unsubscribe(id)
+	dispatch.Trigger()
+	dispatch.UnsubscribeAll()
+	next := e.Subscribe(func() { calls = append(calls, 2) })
+	e.Trigger()
+	toggle := node.OnUiToggleEvent
+	toggle.Subscribe(func(on bool) {
+		if on { calls = append(calls, 3) }
+		toggle.UnsubscribeAll()
+	})
+	toggle.Trigger(true)
+	toggle.Trigger(true)
+	return append(calls, next)
+}`
+	for name, mode := range map[string]ixgo.Mode{"reflect": 0, "cached": ixgo.EnableCachedReg} {
+		t.Run(name, func(t *testing.T) {
+			ctx := ixgo.NewContext(mode | ixgo.SupportMultipleInterp)
+			i, err := ctx.LoadInterp("events.go", source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(i.UnsafeRelease)
+			got := directFuncRun(t, i, "Run", &gdx.UiNode{OnUiToggleEvent: gdx.NewEvent1[bool]()})
+			if want := []int{1, 2, 3, 1}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("event calls and next ID=%v, want %v", got, want)
 			}
 		})
 	}

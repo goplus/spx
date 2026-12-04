@@ -21,23 +21,12 @@ import (
 	"github.com/goplus/spx/v4"
 )
 
-// DirectFuncVal must be the first field of each value receiver so ixgo can
-// recover the interpreted function and its captured environment.
-type directResult[T any] struct {
-	ixgo.DirectFuncVal
-}
-
-type directAction[T any] struct {
-	ixgo.DirectFuncVal
-}
-
-type directMessageFunc struct {
-	ixgo.DirectFuncVal
-}
-
 // Register the callback signatures used by SPX scripts on every interpreter
 // platform. func() is already built into ixgo. Other signatures retain ixgo's
 // reflective fallback.
+//
+// DirectFuncVal must be the first field of each value receiver so ixgo can
+// recover the interpreted function and its captured environment.
 func init() {
 	ixgo.RegisterDirectFuncFor(bindDirectResult[bool])
 	ixgo.RegisterDirectFuncFor(bindDirectResult[error])
@@ -46,6 +35,14 @@ func init() {
 	ixgo.RegisterDirectFuncFor(bindDirectAction[any])
 	ixgo.RegisterDirectFuncFor(bindDirectAction[spx.Sprite])
 	ixgo.RegisterDirectFuncFor(bindDirectMessage)
+}
+
+type directResult[T any] struct {
+	ixgo.DirectFuncVal
+}
+
+func bindDirectResult[T any](c ixgo.DirectFuncVal) func() T {
+	return directResult[T]{c}.call
 }
 
 func (c directResult[T]) call() T {
@@ -58,22 +55,26 @@ func (c directResult[T]) call() T {
 	return value.(T)
 }
 
-func (c directAction[T]) call(arg T) {
-	c.CallDiscard(arg)
-}
-
-func (c directMessageFunc) call(name string, data any) {
-	c.CallDiscard(name, data)
-}
-
-func bindDirectResult[T any](c ixgo.DirectFuncVal) func() T {
-	return directResult[T]{c}.call
+type directAction[T any] struct {
+	ixgo.DirectFuncVal
 }
 
 func bindDirectAction[T any](c ixgo.DirectFuncVal) func(T) {
 	return directAction[T]{c}.call
 }
 
+func (c directAction[T]) call(arg T) {
+	c.CallDiscard(arg)
+}
+
+type directMessageFunc struct {
+	ixgo.DirectFuncVal
+}
+
 func bindDirectMessage(c ixgo.DirectFuncVal) func(string, any) {
 	return directMessageFunc{c}.call
+}
+
+func (c directMessageFunc) call(name string, data any) {
+	c.CallDiscard(name, data)
 }

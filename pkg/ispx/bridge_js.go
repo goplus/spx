@@ -22,7 +22,6 @@ import (
 	"errors"
 	"fmt"
 	"syscall/js"
-	_ "unsafe"
 
 	"github.com/goplus/spx/v4"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
@@ -37,32 +36,25 @@ var (
 )
 
 func init() {
-	js.Global().Set("ispx_build", jsFuncOfWithError(ispxBuild))
-	js.Global().Set("ispx_start", jsFuncOfWithError(ispxStart))
-	js.Global().Set("ispx_stop", jsFuncOfWithError(ispxStop))
-	js.Global().Set("ispx_input_recording_finish", jsFuncOfWithError(ispxInputRecordingFinish))
-	js.Global().Set("ispx_input_session_status", jsFuncOfWithError(ispxInputSessionStatus))
-}
-
-// defaultIXGoContextLookup is the default [ixgo.Context.Lookup] when none is
-// provided. It reports a package import error and requests a runtime reset.
-func defaultIXGoContextLookup(root, path string) (dir string, found bool) {
-	reportRuntimeError(fmt.Errorf("failed to resolve package import %q", path))
-	return
+	registerJSFunc("ispx_build", ispxBuild)
+	registerJSFunc("ispx_start", ispxStart)
+	registerJSFunc("ispx_stop", ispxStop)
+	registerJSFunc("ispx_input_recording_finish", ispxInputRecordingFinish)
+	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
 // ispxBuild is the JavaScript interface for [Build].
-func ispxBuild(this js.Value, args []js.Value) any {
+func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
 	}
 
 	filesArg := args[0]
-	if !isPlainJSObject(filesArg) {
+	if !hasJSObjectTag(filesArg) {
 		return errors.New("invalid files argument type")
 	}
 
-	files, err := convertJSFilesToMap(filesArg)
+	files, err := filesFromJS(filesArg)
 	if err != nil {
 		return fmt.Errorf("failed to convert files: %w", err)
 	}
@@ -75,8 +67,8 @@ func ispxBuild(this js.Value, args []js.Value) any {
 
 // ispxStart starts the interpreter asynchronously. It calls [Run] in a
 // goroutine and reports any errors to JavaScript via [reportRuntimeError].
-func ispxStart(this js.Value, args []js.Value) any {
-	preparation, err := prepareHostInputSession(args)
+func ispxStart(args []js.Value) any {
+	preparation, err := prepareInputSessionFromJS(args)
 	if err != nil {
 		return err
 	}
@@ -92,49 +84,101 @@ func ispxStart(this js.Value, args []js.Value) any {
 	return nil
 }
 
-func prepareHostInputSession(args []js.Value) (spx.InputSessionPreparation, error) {
+// ispxStop stops the interpreter asynchronously. It calls [Shutdown] in a
+// goroutine to avoid blocking the JavaScript main thread.
+func ispxStop(_ []js.Value) any {
+	go func() {
+		defer reportRuntimePanic("shutdown")
+		Shutdown()
+	}()
+	return nil
+}
+
+func ispxInputRecordingFinish(_ []js.Value) any {
+	return recordingJSONToJS(spx.FinishInputRecordingJSON())
+}
+
+func recordingJSONToJS(encoded string, err error) any {
+	if err != nil {
+		return err
+	}
+	return copyBytesToJS([]byte(encoded))
+}
+
+func ispxInputSessionStatus(_ []js.Value) any {
+	return inputSessionStatusToJS(spx.GetInputSessionStatus())
+}
+
+// registerJSFunc exposes a host callback and wraps Go errors as JavaScript Error objects.
+func registerJSFunc(name string, fn func([]js.Value) any) {
+	js.Global().Set(name, js.FuncOf(func(_ js.Value, args []js.Value) any {
+		result := fn(args)
+		if err, ok := result.(error); ok {
+			return jsTypeError.New(err.Error())
+		}
+		return result
+	}))
+}
+
+// filesFromJS converts a JavaScript object mapping file paths to
+// Uint8Array or ArrayBuffer into a Go map.
+func filesFromJS(input js.Value) (map[string][]byte, error) {
+	keys := jsTypeObject.Call("keys", input)
+	n := keys.Length()
+	files := make(map[string][]byte, n)
+	for i := range n {
+		name := keys.Index(i).String()
+
+		data, ok := copyBytesFromJS(input.Get(name))
+		if !ok {
+			return nil, fmt.Errorf("unsupported file value type for %q", name)
+		}
+
+		files[name] = data
+	}
+	return files, nil
+}
+
+func prepareInputSessionFromJS(args []js.Value) (spx.InputSessionPreparation, error) {
 	if len(args) == 0 || isJSNil(args[0]) {
 		return spx.InputSessionPreparation{}, nil
 	}
 	input := args[0]
-	if !isPlainJSObject(input) {
+	if !hasJSObjectTag(input) {
 		return spx.InputSessionPreparation{}, errors.New("input session must be an object")
 	}
 	mode := input.Get("mode")
 	if mode.Type() != js.TypeString {
 		return spx.InputSessionPreparation{}, errors.New("input session mode must be a string")
 	}
-	options, err := hostInputSessionOptions(input)
+	options, err := inputSessionOptionsFromJS(input)
 	if err != nil {
 		return spx.InputSessionPreparation{}, err
 	}
 	switch mode.String() {
 	case "record":
-		fps := float64(defaultHostInputRecordingFPS)
+		var fps float64
 		value := input.Get("fps")
-		if !isJSNil(value) {
-			if value.Type() != js.TypeNumber {
-				return spx.InputSessionPreparation{}, errors.New("input recording FPS must be a number")
-			}
+		switch value.Type() {
+		case js.TypeNumber:
 			fps = value.Float()
+		case js.TypeUndefined, js.TypeNull:
+		default:
+			return spx.InputSessionPreparation{}, errors.New("input recording FPS must be a number")
 		}
-		return prepareHostInputRecording(fps, options)
+		return prepareInputRecording(fps, options)
 	case "replay":
-		value := input.Get("data")
-		if isJSNil(value) {
-			return spx.InputSessionPreparation{}, errors.New("missing input replay data")
-		}
-		data, err := copyJSReplayData(value)
+		data, err := replayBytesFromJS(input.Get("data"))
 		if err != nil {
 			return spx.InputSessionPreparation{}, err
 		}
-		return prepareHostInputReplay(data, options)
+		return prepareInputReplayJSON(data, options)
 	default:
 		return spx.InputSessionPreparation{}, fmt.Errorf("unsupported input session mode %q", mode.String())
 	}
 }
 
-func hostInputSessionOptions(input js.Value) (spx.InputSessionOptions, error) {
+func inputSessionOptionsFromJS(input js.Value) (spx.InputSessionOptions, error) {
 	value := input.Get("captureKey")
 	if isJSNil(value) {
 		return spx.InputSessionOptions{}, nil
@@ -147,18 +191,6 @@ func hostInputSessionOptions(input js.Value) (spx.InputSessionOptions, error) {
 		return spx.InputSessionOptions{}, fmt.Errorf("unsupported input session captureKey %q", value.String())
 	}
 	return spx.InputSessionOptions{CaptureKey: key}, nil
-}
-
-func ispxInputRecordingFinish(this js.Value, args []js.Value) any {
-	data, err := finishHostInputRecording()
-	if err != nil {
-		return err
-	}
-	return copyBytesToJS(data)
-}
-
-func ispxInputSessionStatus(this js.Value, args []js.Value) any {
-	return inputSessionStatusToJS(spx.GetInputSessionStatus())
 }
 
 func inputSessionStatusToJS(status spx.InputSessionStatus) js.Value {
@@ -179,17 +211,20 @@ func inputSessionStatusToJS(status spx.InputSessionStatus) js.Value {
 	return result
 }
 
-func copyJSReplayData(value js.Value) ([]byte, error) {
+func replayBytesFromJS(value js.Value) ([]byte, error) {
+	if isJSNil(value) {
+		return nil, errors.New("missing input replay data")
+	}
 	if value.Type() == js.TypeString {
 		return []byte(value.String()), nil
 	}
-	if data, ok := copyJSBinaryData(value); ok {
+	if data, ok := copyBytesFromJS(value); ok {
 		return data, nil
 	}
 	return nil, errors.New("expected string, Uint8Array, or ArrayBuffer")
 }
 
-func copyJSBinaryData(value js.Value) ([]byte, bool) {
+func copyBytesFromJS(value js.Value) ([]byte, bool) {
 	switch {
 	case value.InstanceOf(jsTypeUint8Array):
 	case value.InstanceOf(jsTypeArrayBuffer):
@@ -208,17 +243,19 @@ func copyBytesToJS(data []byte) js.Value {
 	return result
 }
 
-// ispxStop stops the interpreter asynchronously. It calls [Shutdown] in a
-// goroutine to avoid blocking the JavaScript main thread.
-func ispxStop(this js.Value, args []js.Value) any {
-	go func() {
-		defer reportRuntimePanic("shutdown")
+// hasJSObjectTag reports whether Object.prototype.toString returns "[object Object]".
+func hasJSObjectTag(v js.Value) bool {
+	return jsTypeObject.Get("prototype").Get("toString").Call("call", v).String() == "[object Object]"
+}
 
-		if err := Shutdown(); err != nil {
-			reportRuntimeError(fmt.Errorf("failed to shutdown: %w", err))
-		}
-	}()
-	return nil
+func isJSNil(value js.Value) bool {
+	return value.IsUndefined() || value.IsNull()
+}
+
+// lookupImportDir reports the unresolved import to the host and requests a reset.
+func lookupImportDir(_, importPath string) (string, bool) {
+	reportRuntimeError(fmt.Errorf("failed to resolve package import %q", importPath))
+	return "", false
 }
 
 // reportRuntimePanic must be deferred directly by the asynchronous entry point.
@@ -228,49 +265,9 @@ func reportRuntimePanic(operation string) {
 	}
 }
 
-func isJSNil(value js.Value) bool {
-	return value.IsUndefined() || value.IsNull()
-}
-
 // reportRuntimeError reports a runtime error to JavaScript and requests a reset.
 func reportRuntimeError(err error) {
 	spxlog.Error("%v", err)
 	js.Global().Call("gdspx_ext_on_runtime_panic", err.Error())
 	js.Global().Call("gdspx_ext_request_reset", 1)
-}
-
-// jsFuncOfWithError is like [js.FuncOf] but wraps Go errors as JavaScript Error objects.
-func jsFuncOfWithError(fn func(this js.Value, args []js.Value) any) js.Func {
-	return js.FuncOf(func(this js.Value, args []js.Value) any {
-		result := fn(this, args)
-		if err, ok := result.(error); ok {
-			return jsTypeError.New(err.Error())
-		}
-		return result
-	})
-}
-
-// isPlainJSObject reports whether v is a plain JavaScript object, not an array,
-// typed array, or other built-in object type.
-func isPlainJSObject(v js.Value) bool {
-	return jsTypeObject.Get("prototype").Get("toString").Call("call", v).String() == "[object Object]"
-}
-
-// convertJSFilesToMap converts a JavaScript object mapping file paths to
-// Uint8Array or ArrayBuffer into a Go map.
-func convertJSFilesToMap(input js.Value) (map[string][]byte, error) {
-	keys := jsTypeObject.Call("keys", input)
-	n := keys.Length()
-	files := make(map[string][]byte, n)
-	for i := range n {
-		name := keys.Index(i).String()
-
-		data, ok := copyJSBinaryData(input.Get(name))
-		if !ok {
-			return nil, fmt.Errorf("unsupported file value type for %q", name)
-		}
-
-		files[name] = data
-	}
-	return files, nil
 }

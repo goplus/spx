@@ -29,14 +29,18 @@ import (
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
-// spxDir wraps a [fs.FS] to implement [spxfs.Dir].
-type spxDir struct {
+// resourceDir exposes project resources to SPX and Godot.
+type resourceDir struct {
 	fsys   fs.FS
 	prefix string
 }
 
+func newResourceDir(fsys fs.FS, prefix string) *resourceDir {
+	return &resourceDir{fsys: fsys, prefix: prefix}
+}
+
 // Open implements [spxfs.Dir].
-func (d *spxDir) Open(file string) (io.ReadCloser, error) {
+func (d *resourceDir) Open(file string) (io.ReadCloser, error) {
 	if err := d.ValidateResourcePath(file); err != nil {
 		return nil, err
 	}
@@ -44,14 +48,14 @@ func (d *spxDir) Open(file string) (io.ReadCloser, error) {
 }
 
 // Close implements [spxfs.Dir].
-func (d *spxDir) Close() error {
+func (d *resourceDir) Close() error {
 	return nil
 }
 
 // ReadDir implements [spxfs.ReadDirer]. The web interpreter only receives
 // source and JSON files, but their paths are sufficient to discover resource
 // collection directories such as assets/fonts/*.
-func (d *spxDir) ReadDir(name string) ([]spxfs.DirEntry, error) {
+func (d *resourceDir) ReadDir(name string) ([]spxfs.DirEntry, error) {
 	if err := d.ValidateResourcePath(name); err != nil {
 		return nil, err
 	}
@@ -64,19 +68,19 @@ func (d *spxDir) ReadDir(name string) ([]spxfs.DirEntry, error) {
 
 // GetPath implements [spxfs.GdDir]. Binary assets are intentionally omitted
 // from the interpreter filesystem and are loaded by Godot from this path.
-func (d *spxDir) GetPath() string {
+func (d *resourceDir) GetPath() string {
 	return d.prefix
 }
 
 // ValidateResourcePath prevents physical project symlinks from redirecting a
 // configuration reference outside the asset tree. Web sources omit binaries,
 // so a missing entry is left to the engine's mounted asset filesystem.
-func (d *spxDir) ValidateResourcePath(name string) error {
-	if spxfs.IsAbsResourcePath(name) || strings.IndexByte(name, 0) >= 0 || !fs.ValidPath(path.Clean(name)) {
+func (d *resourceDir) ValidateResourcePath(name string) error {
+	if spxfs.IsAbsResourcePath(name) || strings.ContainsRune(name, 0) || !fs.ValidPath(path.Clean(name)) {
 		return &fs.PathError{Op: "validate", Path: name, Err: fs.ErrInvalid}
 	}
 	// Memory sources have no symlinks. Mounted Web archives are checked at export.
-	_, memorySource := d.fsys.(*memfs.FS)
+	_, memorySource := d.fsys.(memfs.FS)
 	if memorySource || runtime.GOOS == "js" {
 		return nil
 	}
@@ -97,18 +101,18 @@ func (d *spxDir) ValidateResourcePath(name string) error {
 	return nil
 }
 
-func (d *spxDir) AllowsLiteralResPrefix() bool {
+func (d *resourceDir) AllowsLiteralResPrefix() bool {
 	return runtime.GOOS == "js" || spxfs.AllowsLiteralResPrefix(d.fsys)
 }
 
-func (d *spxDir) resolve(name string) string {
+func (d *resourceDir) resolve(name string) string {
 	if d.prefix == "" {
 		return name
 	}
 	return path.Join(d.prefix, name)
 }
 
-func (d *spxDir) componentMode(name string) (fs.FileMode, error) {
+func (d *resourceDir) componentMode(name string) (fs.FileMode, error) {
 	// Native file systems can look up the entry directly, using the volume's
 	// own case and Unicode matching rules.
 	if files, ok := d.fsys.(interface {
@@ -141,7 +145,15 @@ func (d *spxDir) componentMode(name string) (fs.FileMode, error) {
 	return 0, fmt.Errorf("cannot identify directory entry for resource %q", name)
 }
 
-// newSpxDir creates a new spx directory.
-func newSpxDir(fsys fs.FS, prefix string) spxfs.Dir {
-	return &spxDir{fsys: fsys, prefix: prefix}
-}
+// parserFS adapts project sources to the XGo parser's slash-separated paths.
+type parserFS struct{ fsys fs.FS }
+
+func (p parserFS) ReadDir(name string) ([]fs.DirEntry, error) { return fs.ReadDir(p.fsys, name) }
+
+func (p parserFS) ReadFile(name string) ([]byte, error) { return fs.ReadFile(p.fsys, name) }
+
+func (parserFS) Join(elem ...string) string { return path.Join(elem...) }
+
+func (parserFS) Base(name string) string { return path.Base(name) }
+
+func (parserFS) Abs(string) (string, error) { return "", errors.ErrUnsupported }
