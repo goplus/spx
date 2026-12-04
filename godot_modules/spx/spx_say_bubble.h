@@ -65,10 +65,13 @@ public:
 	real_t get_ideal_text_width() const;
 
 private:
+	friend class SpxSayBubbleOverlapManager;
+
 	void _notification(int p_what);
 	void queue_layout_callback();
 	void queue_preferred_layout_refit_callback();
 	void perform_layout_callback();
+	bool has_pending_layout() const;
 
 protected:
 	static void _bind_methods();

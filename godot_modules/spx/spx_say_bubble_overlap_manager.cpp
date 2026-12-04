@@ -45,25 +45,38 @@ bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubbl
 	if (!promotion_requested) {
 		return false;
 	}
-	if (wait_for_stable_layout) {
-		wait_for_stable_layout = false;
-		return false;
-	}
-	promotion_requested = false;
 
+	if (p_bubble == nullptr) {
+		promotion_requested = false;
+		wait_for_stable_layout = false;
+	}
 	ERR_FAIL_NULL_V(p_bubble, false);
 	if (!p_bubble->is_inside_tree() || !p_bubble->is_visible_in_tree()) {
+		promotion_requested = false;
+		wait_for_stable_layout = false;
 		return false;
 	}
 
 	Node *parent = p_bubble->get_parent();
 	Control *active_variant = find_visible_variant(p_bubble);
 	if (active_variant == nullptr) {
+		promotion_requested = false;
+		wait_for_stable_layout = false;
 		return false;
 	}
 
 	const Rect2 bubble_rect = active_variant->get_global_rect().abs();
 	if (bubble_rect.size.x <= 0.0 || bubble_rect.size.y <= 0.0) {
+		promotion_requested = false;
+		wait_for_stable_layout = false;
+		return false;
+	}
+
+	if (wait_for_stable_layout) {
+		wait_for_stable_layout = false;
+		return false;
+	}
+	if (has_pending_layout_in_front(p_bubble)) {
 		return false;
 	}
 
@@ -91,8 +104,10 @@ bool SpxSayBubbleOverlapManager::apply_requested_promotion(SpxSayBubble *p_bubbl
 	}
 
 	if (highest_blocking_index == current_index) {
+		promotion_requested = false;
 		return false;
 	}
+	promotion_requested = false;
 	parent->move_child(p_bubble, highest_blocking_index);
 	return true;
 }
@@ -109,6 +124,23 @@ bool SpxSayBubbleOverlapManager::has_bubble_in_front(SpxSayBubble *p_bubble) con
 	}
 	for (int index = p_bubble->get_index() + 1; index < parent->get_child_count(); ++index) {
 		if (Object::cast_to<SpxSayBubble>(parent->get_child(index)) != nullptr) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool SpxSayBubbleOverlapManager::has_pending_layout_in_front(
+		SpxSayBubble *p_bubble) const {
+	Node *parent = p_bubble->get_parent();
+	if (parent == nullptr) { // GCOVR_EXCL_BR_LINE
+		return false; // GCOVR_EXCL_LINE
+	}
+	for (int index = p_bubble->get_index() + 1; index < parent->get_child_count(); ++index) {
+		SpxSayBubble *candidate = Object::cast_to<SpxSayBubble>(parent->get_child(index));
+		if (candidate != nullptr && candidate->is_visible_in_tree() &&
+				candidate->get_z_index() == p_bubble->get_z_index() &&
+				candidate->has_pending_layout()) {
 			return true;
 		}
 	}

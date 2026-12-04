@@ -43,6 +43,7 @@ public:
 
 private:
 	bool has_bubble_in_front(SpxSayBubble *p_bubble) const;
+	bool has_pending_layout_in_front(SpxSayBubble *p_bubble) const;
 	Control *find_visible_variant(SpxSayBubble *p_bubble) const;
 	bool promotion_requested = false;
 	bool wait_for_stable_layout = false;
