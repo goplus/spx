@@ -42,6 +42,37 @@ GOOS=js GOARCH=wasm go test -exec="\"$(go env GOROOT)/lib/wasm/go_js_wasm_exec\"
 
 From the repository root, `make generate` generates bindings, interpreter registrations and CLI dependency metadata, then formats all three modules. Use `make generate-runtime` to regenerate only registrations and dependency metadata.
 
+## Patch mode
+
+Both profiles use pre-generated icall adapters by default. A Go SDK rebuilt with
+reflectx's `iface_patch` lets the interpreter call interpreted methods through Go
+interfaces without including those adapters.
+
+From the repository root on macOS or Linux, use `PATCHED=1` for a local build:
+
+```sh
+make build-web PATCHED=1      # Build the engine template and install the patched interpreter.
+make install WEB=1 PATCHED=1  # Install the Web tools and patched interpreter.
+make runweb PATCHED=1         # Build, install and run a demo.
+```
+
+The first patched build prepares a separate SDK. Subsequent builds reuse it
+when the Go version, host OS, architecture and reflectx version match. To restore
+the stock interpreter, rerun the same command with `PATCHED=0`. Both settings
+also work with `make build-wasm` and `bash cmd/ispx/build.sh --base`.
+
+With `PATCHED` unset, builds use stock Go by default. Setting `SPX_PATCH_GOROOT`
+selects an existing patched SDK. `PATCHED=1` honors that path and `PATCHED=0`
+overrides it. To print the cached SDK path, run `bash prepare-patched-go.sh --cached`
+from the interpreter module directory. Calling the script without arguments
+prepares a fresh SDK. A local Builder build can use the same SDK when its Go
+version matches exactly. Builder's Docker and Vercel builds use Go 1.26.10 and
+require their own matching Linux SDK.
+
+The build checks that the patch supports interface callbacks and that its Go
+version matches the toolchain supplying `wasm_exec.js`. The interpreter build
+supplies the `goplus.ifacefuncval` tag. Keep `-tags` out of `GOFLAGS` in patch mode.
+
 ## Switching Builder AI between upstream and a fork
 
 [ai/go.mod](ai/go.mod) is the source of truth for the Builder AI version and any temporary fork replacement. The CLI generates matching dependency metadata from it; do not edit `cmd/spx/internal/command/builderai/version_gen.go` by hand. Both interpreter modules use local SPX replacements for development.

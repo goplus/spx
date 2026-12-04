@@ -202,6 +202,42 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 	}
 }
 
+func TestInterpreterInterfaceCallbacks(t *testing.T) {
+	isolateInterpreter(t)
+	if err := Init(nil); err != nil {
+		t.Fatal(err)
+	}
+	const source = `import "fmt"
+
+type valueStringer int
+func (v valueStringer) String() string { return fmt.Sprint(int(v)) }
+
+type pointerStringer struct { value int }
+func (v *pointerStringer) String() string { return fmt.Sprint(v.value) }
+type wrapper struct {
+	prefix [3]int
+	*pointerStringer
+}
+
+func main() {
+	var value fmt.Stringer = valueStringer(17)
+	if got := fmt.Sprint(value); got != "17" { panic(got) }
+	var promoted fmt.Stringer = &wrapper{[3]int{1, 2, 3}, &pointerStringer{29}}
+	if got := fmt.Sprint(promoted); got != "29" { panic(got) }
+}
+`
+	// Native fmt calls interpreted methods through either icall or iface_patch,
+	// including a promoted pointer receiver at a nonzero field offset.
+	for range 2 {
+		if err := Build(map[string][]byte{"main.xgo": []byte(source)}); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := Run(); code != 0 || err != nil {
+			t.Fatalf("Run() = %d, %v", code, err)
+		}
+	}
+}
+
 func TestProjectTutorials(t *testing.T) {
 	for _, name := range []string{"01-Weather", "02-Dragon", "03-Clone"} {
 		t.Run(name, func(t *testing.T) {
