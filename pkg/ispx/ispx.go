@@ -17,6 +17,7 @@
 package ispx
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/goplus/ixgo"
 	"github.com/goplus/ixgo/transform"
 	"github.com/goplus/ixgo/xgobuild"
+	"github.com/goplus/mod/modfile"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/spxproject"
@@ -145,6 +147,9 @@ func Build(files map[string][]byte) error {
 
 // BuildFS builds from a borrowed file system that must remain usable while the
 // Engine can load project resources.
+//
+// The project root's gox.mod supplies the effective classfile declarations,
+// with gop.mod as a fallback.
 func BuildFS(fsys fs.FS) error {
 	stopRunAndLock()
 	defer mu.Unlock()
@@ -159,7 +164,13 @@ func BuildFS(fsys fs.FS) error {
 		ixgoInterp = nil
 	}
 
-	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
+	lookupClass, err := loadClassLookup(fsys)
+	if err != nil {
+		return fmt.Errorf("failed to load XGo project metadata: %w", err)
+	}
+	compiler := xgobuild.NewContext(ixgoCtx)
+	compiler.LookupClass = lookupClass
+	source, err := compiler.BuildFSDir(parserFS{fsys}, ".")
 	if err != nil {
 		return fmt.Errorf("failed to build XGo source: %w", err)
 	}
@@ -187,6 +198,36 @@ func BuildFS(fsys fs.FS) error {
 	})
 	ixgoInterp = interp
 	return nil
+}
+
+// loadClassLookup reads the effective classfile declarations supplied with
+// a project. A missing module description selects the interpreter defaults.
+func loadClassLookup(fsys fs.FS) (func(string) (*modfile.Project, bool), error) {
+	for _, name := range []string{"gox.mod", "gop.mod"} {
+		data, err := fs.ReadFile(fsys, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		metadata, err := modfile.ParseLax(name, data, nil)
+		if err != nil {
+			return nil, err
+		}
+		classes := make(map[string]*modfile.Project)
+		for _, project := range metadata.Projects {
+			classes[project.Ext] = project
+			for _, work := range project.Works {
+				classes[work.Ext] = project
+			}
+		}
+		return func(ext string) (*modfile.Project, bool) {
+			project, ok := classes[ext]
+			return project, ok
+		}, nil
+	}
+	return nil, nil
 }
 
 // Run runs the interpreter. It blocks until the interpreter exits. After it

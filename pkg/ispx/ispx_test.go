@@ -242,6 +242,65 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 	}
 }
 
+func TestBuildFSProjectClasses(t *testing.T) {
+	initTestInterpreter(t)
+	const config = `project main.spx Game github.com/goplus/spx/v4 math
+class -embed *.spx SpriteImpl
+autolambda onStart(0)
+`
+	const stringsSource = `onStart { println(words.TrimSpace(" text ")) }`
+	const bytesSource = `onStart { println(words.TrimSpace([]byte(" text "))) }`
+	for _, tt := range []struct {
+		name   string
+		goxMod string
+		gopMod string
+		source string
+		sprite string
+		want   string
+	}{
+		{name: "Custom", goxMod: config + "import words strings\n", source: stringsSource},
+		{name: "DifferentProject", goxMod: config + "import words bytes\n", source: bytesSource},
+		{name: "GoxModTakesPrecedence", goxMod: config + "import words strings\n", gopMod: "class\n", source: stringsSource},
+		{name: "LegacyFile", gopMod: config + "import words strings\n", source: stringsSource},
+		{
+			name:   "DistinctSpriteExtension",
+			goxMod: strings.Replace(config, "*.spx", "*.actor", 1) + "import words strings\n",
+			source: "var _ *Hero\n" + stringsSource,
+			sprite: "Hero.actor",
+		},
+		{name: "NoProjectConfiguration", source: `onStart => { println("default") }`},
+		{name: "AutoImportDoesNotLeak", source: `var word = words.TrimSpace(" text ")`, want: "undefined: words"},
+		{name: "InvalidProjectConfiguration", goxMod: "class\n", source: `onStart => { println("default") }`, want: "gox.mod:1:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sprite := tt.sprite
+			if sprite == "" {
+				sprite = "Hero.spx"
+			}
+			files := map[string][]byte{
+				"main.spx": []byte(tt.source + "\n"),
+				sprite:     []byte(`onStart => { println("hello") }` + "\n"),
+			}
+			if tt.goxMod != "" {
+				files["gox.mod"] = []byte(tt.goxMod)
+			}
+			if tt.gopMod != "" {
+				files["gop.mod"] = []byte(tt.gopMod)
+			}
+			err := Build(files)
+			if tt.want != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.want) {
+					t.Fatalf("Build = %v, want error containing %q", err, tt.want)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestProjectTutorials(t *testing.T) {
 	for _, name := range []string{"01-Weather", "02-Dragon", "03-Clone"} {
 		t.Run(name, func(t *testing.T) {
