@@ -768,6 +768,46 @@ func TestInitPreservesScaffoldLinks(t *testing.T) {
 	}
 }
 
+func TestInitRejectsLinkedScaffoldOutputs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		link func(string, string) error
+	}{
+		{"hard link", os.Link},
+		{"symlink", os.Symlink},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			target := t.TempDir()
+			source := filepath.Join(target, "main.spx")
+			module := filepath.Join(target, "go.mod")
+			index := filepath.Join(target, "assets", "index.json")
+			writeCommandTestFile(t, source, "original source")
+			writeCommandTestFile(t, index, "original settings")
+			if err := tc.link(source, module); err != nil {
+				t.Skipf("%s unavailable: %v", tc.name, err)
+			}
+			link, err := os.Lstat(module)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			cmd := CmdTool{Args: ExtraArgs{Path: target}, GoModTemplate: "new module"}
+			if err := cmd.Init(); err == nil || !strings.Contains(err.Error(), "main.spx") || !strings.Contains(err.Error(), "go.mod") {
+				t.Errorf("Init() = %v, want an error naming both linked outputs", err)
+			}
+			if got := readTestFile(t, source); got != "original source" {
+				t.Errorf("source after init = %q", got)
+			}
+			if got := readTestFile(t, index); got != "original settings" {
+				t.Errorf("settings after init = %q", got)
+			}
+			if current, err := os.Lstat(module); err != nil || !os.SameFile(link, current) {
+				t.Errorf("init replaced the %s: %v", tc.name, err)
+			}
+		})
+	}
+}
+
 func TestInitRollbackKeepsReplacementDirectory(t *testing.T) {
 	root := t.TempDir()
 	assets := filepath.Join(root, "assets")

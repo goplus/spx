@@ -83,7 +83,7 @@ func (cmd *CmdTool) Init() (err error) {
 	for i := range files {
 		f := &files[i]
 		defer f.cleanup()
-		if err := f.prepare(target); err != nil {
+		if err := f.prepare(target, files[:i]...); err != nil {
 			return fmt.Errorf("failed to create %s: %w", f.name, err)
 		}
 	}

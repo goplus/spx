@@ -31,10 +31,11 @@ type initFile struct {
 	name, path   string
 	contents     io.Reader
 	file, backup *os.File
+	original     os.FileInfo
 	keepBackup   bool
 }
 
-func (f *initFile) prepare(target string) error {
+func (f *initFile) prepare(target string, prepared ...initFile) error {
 	f.path = filepath.Join(target, filepath.FromSlash(f.name))
 	// Open an existing file through its original path. Only a dangling leaf
 	// link needs resolving so the missing file can be created with O_EXCL.
@@ -44,14 +45,14 @@ func (f *initFile) prepare(target string) error {
 			if !info.Mode().IsRegular() {
 				return fmt.Errorf("%s does not resolve to a regular file", f.path)
 			}
-			break
+			return f.backupExisting(prepared)
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+		parent, _ := filepath.Split(f.path)
 		link, err := os.Readlink(f.path)
 		if errors.Is(err, os.ErrNotExist) {
-			parent, _ := filepath.Split(f.path)
 			_, err = os.Stat(parent)
 			return err
 		}
@@ -64,18 +65,29 @@ func (f *initFile) prepare(target string) error {
 		// Keep every path component for the host OS to resolve, including
 		// ".." after a directory link and a trailing directory separator.
 		if filepath.VolumeName(link) == "" {
-			base, _ := filepath.Split(f.path)
 			if len(link) > 0 && os.IsPathSeparator(link[0]) {
-				base = filepath.VolumeName(f.path)
+				parent = filepath.VolumeName(f.path)
 			}
-			link = base + link
+			link = parent + link
 		}
 		f.path = link
 	}
+}
+
+func (f *initFile) backupExisting(prepared []initFile) error {
 	var err error
 	f.file, err = os.OpenFile(f.path, os.O_RDWR, 0)
 	if err != nil {
 		return err
+	}
+	f.original, err = f.file.Stat()
+	if err != nil {
+		return err
+	}
+	for _, other := range prepared {
+		if os.SameFile(f.original, other.original) {
+			return fmt.Errorf("target file is also used by %s", other.name)
+		}
 	}
 	f.backup, err = os.CreateTemp("", "spx-init-original-*")
 	if err != nil {
