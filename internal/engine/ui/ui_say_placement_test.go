@@ -157,7 +157,8 @@ func TestSayBubbleRenderingDelegatesTextMeasurementToGodot(t *testing.T) {
 		renderScale: mathf.NewVec2(2, 3),
 	}
 
-	say.Update(placement, message, StyleSay, 42)
+	say.UpdatePlacement(placement)
+	say.UpdateContent(message, StyleSay, placement.TailOnLeft(), 42)
 	if mgr.text[1] != message || mgr.bubbleTypes[1] != 1 || mgr.speechSeqs[1] != 42 {
 		t.Fatalf("Godot bubble input = text %q, type %d, sequence %d", mgr.text[1], mgr.bubbleTypes[1], mgr.speechSeqs[1])
 	}

@@ -85,3 +85,13 @@ func newSayBubblePlacement(
 func (p SayBubblePlacement) Equal(other SayBubblePlacement) bool {
 	return p == other
 }
+
+// SameTransform reports whether two placements use the same anchor and scale.
+func (p SayBubblePlacement) SameTransform(other SayBubblePlacement) bool {
+	return p.position == other.position && p.renderScale == other.renderScale
+}
+
+// TailOnLeft reports which side of the bubble contains the tail.
+func (p SayBubblePlacement) TailOnLeft() bool {
+	return p.isLeft
+}

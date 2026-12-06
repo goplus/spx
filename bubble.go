@@ -68,8 +68,17 @@ type textBubble struct {
 	speechSequence int64
 	panel          *ui.UiSay
 
-	placement    ui.SayBubblePlacement
-	hasPlacement bool
+	placement          ui.SayBubblePlacement
+	hasPlacement       bool
+	renderedContent    textBubbleContent
+	hasRenderedContent bool
+}
+
+type textBubbleContent struct {
+	message        string
+	style          int
+	tailOnLeft     bool
+	speechSequence int64
 }
 
 type quoteBubble struct {
@@ -318,7 +327,7 @@ func (p *textBubble) onUpdate() {
 
 	width, height := p.sprite.g.windowSize()
 	center, size := p.getBounds()
-	p.setPlacement(ui.NewSayBubblePlacement(
+	transformChanged := p.setPlacement(ui.NewSayBubblePlacement(
 		mathf.NewVec2(float64(width), float64(height)),
 		center,
 		size,
@@ -327,17 +336,32 @@ func (p *textBubble) onUpdate() {
 	if !p.needsUpdate() {
 		return
 	}
-	p.panel.Update(p.placement, p.msg, p.style, p.speechSequence)
+	if transformChanged {
+		p.panel.UpdatePlacement(p.placement)
+	}
+	content := textBubbleContent{
+		message:        p.msg,
+		style:          p.style,
+		tailOnLeft:     p.placement.TailOnLeft(),
+		speechSequence: p.speechSequence,
+	}
+	if !p.hasRenderedContent || p.renderedContent != content {
+		p.panel.UpdateContent(content.message, content.style, content.tailOnLeft, content.speechSequence)
+		p.renderedContent = content
+		p.hasRenderedContent = true
+	}
 	p.markClean()
 }
 
-func (p *textBubble) setPlacement(placement ui.SayBubblePlacement) {
+func (p *textBubble) setPlacement(placement ui.SayBubblePlacement) bool {
+	transformChanged := !p.hasPlacement || !p.placement.SameTransform(placement)
 	renderChanged := !p.hasPlacement || !p.placement.Equal(placement)
 	p.placement = placement
 	p.hasPlacement = true
 	if renderChanged {
 		p.markDirty()
 	}
+	return transformChanged
 }
 
 func (p *quoteBubble) destroyPanel() {

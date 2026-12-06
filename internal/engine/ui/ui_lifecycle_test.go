@@ -123,10 +123,17 @@ func TestUiSayDelegatesVariantSelectionToGodot(t *testing.T) {
 				position: mathf.NewVec2(5, 7), renderScale: mathf.NewVec2(2, 3),
 				isLeft: test.left,
 			}
-			panel.Update(placement, "first\nsecond", test.style, 42)
-			wantCalls := []string{"scale", "position", fmt.Sprintf("bubble:%d", test.bubbleType)}
+			panel.UpdatePlacement(placement)
+			wantCalls := []string{"scale", "position"}
 			if !slices.Equal(mgr.calls, wantCalls) {
-				t.Fatalf("render calls = %v, want %v", mgr.calls, wantCalls)
+				t.Fatalf("placement calls = %v, want %v", mgr.calls, wantCalls)
+			}
+
+			mgr.calls = nil
+			panel.UpdateContent("first\nsecond", test.style, placement.TailOnLeft(), 42)
+			wantCalls = []string{fmt.Sprintf("bubble:%d", test.bubbleType)}
+			if !slices.Equal(mgr.calls, wantCalls) {
+				t.Fatalf("content calls = %v, want %v", mgr.calls, wantCalls)
 			}
 			if mgr.text[panel.GetId()] != "first\nsecond" || mgr.bubbleTypes[panel.GetId()] != test.bubbleType {
 				t.Fatal("render did not pass the selected type and original text to Godot")

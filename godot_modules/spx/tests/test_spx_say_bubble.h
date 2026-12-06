@@ -262,6 +262,61 @@ TEST_CASE("[SceneTree][SPX] Say bubble initializes wrapping for an offscreen anc
 	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
 }
 
+TEST_CASE("[SceneTree][SPX] New offscreen text clears previous truncation") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(350, 10), 160, true);
+	bubble->set_auto_expand_to_fit(false);
+	bubble->set_label_text(SpxSayBubbleType::RightSay,
+			"one two three four five six seven eight nine ten eleven twelve",
+			fixture.next_speech_sequence());
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::RightSay);
+	fixture.flush_layout();
+
+	REQUIRE(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	REQUIRE(label->get_max_lines_visible() >= 1);
+	REQUIRE(label->get_max_lines_visible() < label->get_line_count());
+
+	const String replacement =
+		"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu";
+	bubble->set_position(Vector2(485, 260));
+	bubble->set_label_text(SpxSayBubbleType::RightSay, replacement,
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+	CHECK(label->get_visible_line_count() == label->get_line_count());
+	CHECK(label->get_custom_minimum_size() == Size2(160, 20));
+}
+
+TEST_CASE("[SceneTree][SPX] Disabled fitting defers the natural layout reset") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(490, 180), 160, false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::RightThink);
+	label->set_autowrap_mode(TextServer::AUTOWRAP_ARBITRARY);
+	label->set_max_lines_visible(1);
+	label->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
+	label->set_custom_minimum_size(Size2(73, 9));
+	bubble->set_label_text(SpxSayBubbleType::RightThink,
+			"new text keeps authored layout while fitting is disabled",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	CHECK(label->get_max_lines_visible() == 1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_TRIM_ELLIPSIS);
+	CHECK(label->get_custom_minimum_size() == Size2(73, 9));
+
+	bubble->set_fit_text_to_viewport(true);
+	fixture.flush_layout();
+
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+	CHECK(label->get_custom_minimum_size() == Size2(160, 20));
+}
+
 TEST_CASE("[SceneTree][SPX] Say bubble measures LabelSettings spacing") {
 	auto measure_height = [](real_t p_line_spacing, real_t p_paragraph_spacing) {
 		SayBubbleFixture fixture;
@@ -335,6 +390,33 @@ TEST_CASE("[SceneTree][SPX] Truncated text includes visible paragraph spacing") 
 	CHECK(label->get_visible_line_count() == expanded_lines);
 }
 
+TEST_CASE("[SceneTree][SPX] Truncated multiline text stays stable while moving") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(120, 130), 160, true);
+	bubble->set_auto_expand_to_fit(false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\nthirteen",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	REQUIRE(label->get_theme_constant(SNAME("paragraph_spacing")) == 0);
+	REQUIRE(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	const int settled_lines = label->get_max_lines_visible();
+	const Size2 settled_size = label->get_custom_minimum_size();
+	REQUIRE(settled_lines > 1);
+	REQUIRE(settled_lines < label->get_line_count());
+
+	for (int frame = 0; frame < 180; ++frame) {
+		bubble->set_position(Vector2(120 + frame % 2, 130));
+		SceneTree::get_singleton()->process(0);
+	}
+	fixture.flush_layout();
+
+	CHECK(label->get_max_lines_visible() == settled_lines);
+	CHECK(label->get_custom_minimum_size() == settled_size);
+}
+
 TEST_CASE("[SceneTree][SPX] Multiline expansion probe converges when height is insufficient") {
 	SayBubbleFixture fixture;
 	SpxSayBubble *bubble = fixture.add_bubble(Vector2(20, 171), 160, true);
@@ -356,6 +438,33 @@ TEST_CASE("[SceneTree][SPX] Multiline expansion probe converges when height is i
 	REQUIRE(label->get_theme_constant(SNAME("line_spacing")) > 0);
 	REQUIRE(label->get_max_lines_visible() >= 1);
 	REQUIRE(label->get_max_lines_visible() < label->get_line_count());
+	const Size2 settled_size = label->get_custom_minimum_size();
+	CHECK(settled_size.x == doctest::Approx(160));
+
+	for (int frame = 0; frame < 200; ++frame) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(label->get_custom_minimum_size() == settled_size);
+}
+
+TEST_CASE("[SceneTree][SPX] Empty paragraphs keep expansion probe stable") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(20, 171), 160, true);
+	Control *variant = SayBubbleFixture::variant(bubble, SpxSayBubbleType::LeftSay);
+	variant->set_position(Vector2(0, -variant->get_size().y));
+	PanelContainer *background = Object::cast_to<PanelContainer>(
+			bubble->get_node(NodePath("VL/BG")));
+	Ref<StyleBoxFlat> panel_style;
+	panel_style.instantiate();
+	panel_style->set_content_margin(SIDE_TOP, 15);
+	panel_style->set_content_margin(SIDE_BOTTOM, 27);
+	background->add_theme_style_override(SNAME("panel"), panel_style);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one\n\nthree\n\nfive",
+			fixture.next_speech_sequence());
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	fixture.flush_layout();
+
 	const Size2 settled_size = label->get_custom_minimum_size();
 	CHECK(settled_size.x == doctest::Approx(160));
 

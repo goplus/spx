@@ -2325,12 +2325,16 @@ func (m *askTestUiMgr) newID() pkgengine.Object {
 
 type bubbleRenderTestUiMgr struct {
 	*askTestUiMgr
-	positions  map[pkgengine.Object]mathf.Vec2
-	sizes      map[pkgengine.Object]mathf.Vec2
-	sayUpdates int
+	positions       map[pkgengine.Object]mathf.Vec2
+	sizes           map[pkgengine.Object]mathf.Vec2
+	positionUpdates int
+	scaleUpdates    int
+	sayUpdates      int
 }
 
-func (*bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {}
+func (m *bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {
+	m.scaleUpdates++
+}
 
 func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string, _ int64) {
 	m.sayUpdates++
@@ -2338,6 +2342,7 @@ func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, t
 }
 
 func (m *bubbleRenderTestUiMgr) SetPosition(id pkgengine.Object, position mathf.Vec2) {
+	m.positionUpdates++
 	m.positions[id] = position
 }
 
@@ -3085,11 +3090,57 @@ func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
 		style:      ui.StyleSay,
 	}
 	bubble.onUpdate()
+	initialSayUpdates := renderMgr.sayUpdates
+	initialPositionUpdates := renderMgr.positionUpdates
+	initialScaleUpdates := renderMgr.scaleUpdates
 	previous := bubble.placement
-	sprite.SetXYpos(80, 60)
+	sameSideX := 80.0
+	if previous.TailOnLeft() {
+		sameSideX = -80
+	}
+	sprite.SetXYpos(sameSideX, 60)
 	bubble.onUpdate()
 	if bubble.placement.Equal(previous) {
 		t.Fatal("moving bubble owner did not refresh its placement")
+	}
+	if bubble.placement.TailOnLeft() != previous.TailOnLeft() {
+		t.Fatal("same-side movement unexpectedly changed the bubble direction")
+	}
+	if renderMgr.sayUpdates != initialSayUpdates {
+		t.Fatal("moving bubble owner resent unchanged speech content")
+	}
+	if renderMgr.positionUpdates != initialPositionUpdates+1 {
+		t.Fatalf("moving bubble owner updated position %d times, want 1",
+			renderMgr.positionUpdates-initialPositionUpdates)
+	}
+	if renderMgr.scaleUpdates != initialScaleUpdates+1 {
+		t.Fatalf("moving bubble owner updated scale %d times, want 1",
+			renderMgr.scaleUpdates-initialScaleUpdates)
+	}
+
+	previous = bubble.placement
+	sprite.SetXYpos(-sameSideX, 60)
+	bubble.onUpdate()
+	if bubble.placement.TailOnLeft() == previous.TailOnLeft() {
+		t.Fatal("crossing the stage center did not change the bubble direction")
+	}
+	if renderMgr.sayUpdates != initialSayUpdates+1 {
+		t.Fatal("changing the bubble direction did not update its content variant")
+	}
+
+	positionUpdates := renderMgr.positionUpdates
+	scaleUpdates := renderMgr.scaleUpdates
+	bubble.speechSequence++
+	bubble.markDirty()
+	bubble.onUpdate()
+	if renderMgr.sayUpdates != initialSayUpdates+2 {
+		t.Fatal("new speech sequence did not update bubble content")
+	}
+	if renderMgr.positionUpdates != positionUpdates {
+		t.Fatal("new speech sequence rewrote unchanged bubble placement")
+	}
+	if renderMgr.scaleUpdates != scaleUpdates {
+		t.Fatal("new speech sequence rewrote unchanged bubble scale")
 	}
 }
 

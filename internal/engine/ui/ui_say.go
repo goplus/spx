@@ -37,14 +37,18 @@ func NewUiSay() *UiSay {
 	return engine.NewUiNode[UiSay]()
 }
 
-// Update passes the anchor, direction, scale, style, original text, and speech
-// sequence to Godot. SpxSayBubble owns text measurement, wrapping, and sizing.
-func (s *UiSay) Update(placement SayBubblePlacement, message string, style int, speechSequence int64) {
+// UpdatePlacement passes only the anchor and scale to Godot.
+func (s *UiSay) UpdatePlacement(placement SayBubblePlacement) {
 	engine.Managers().UiMgr.SetScale(s.GetId(), placement.renderScale)
 	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(placement.position))
+}
+
+// UpdateContent passes a new speech event to Godot. SpxSayBubble owns text
+// measurement, wrapping, sizing, and overlap promotion.
+func (s *UiSay) UpdateContent(message string, style int, tailOnLeft bool, speechSequence int64) {
 	engine.Managers().UiMgr.SetSayBubbleText(
 		s.GetId(),
-		sayBubbleType(style, placement.isLeft),
+		sayBubbleType(style, tailOnLeft),
 		message,
 		speechSequence,
 	)
