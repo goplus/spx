@@ -390,25 +390,28 @@ func TestJSInputSessionDefaultsAndFinishErrors(t *testing.T) {
 	}
 }
 
-func TestJSLookupReportsErrorBeforeReset(t *testing.T) {
-	var calls []string
-	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
-		calls = append(calls, args[0].String())
-		return nil
-	})
-	setJSFunction(t, "gdspx_ext_request_reset", func(_ js.Value, args []js.Value) any {
-		if len(args) != 1 || args[0].Int() != 1 {
-			t.Errorf("reset args = %v, want exit code 1", args)
-		}
-		calls = append(calls, "reset")
-		return nil
-	})
-	if dir, found := defaultIXGoContextLookup("unused", "missing/package"); dir != "" || found {
-		t.Fatalf("lookup = %q, %v; want empty, false", dir, found)
+func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
+	isolateInterpreter(t)
+	ctx := ixgo.NewContext(ixgo.SupportMultipleInterp)
+	ctx.Lookup = nil
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
 	}
-	want := []string{`failed to resolve package import "missing/package"`, "reset"}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("lookup callbacks = %v, want %v", calls, want)
+	setJSFunction(t, "gdspx_ext_request_reset", func(js.Value, []js.Value) any {
+		t.Error("compile error requested an engine reset")
+		return nil
+	})
+	build := js.Global().Get("ispx_build")
+	bad := map[string]any{"main.spx": copyBytesToJS([]byte("import _ \"syscall/js\"\n"))}
+	if message := assertJSError(t, build.Invoke(bad)); !strings.Contains(message, "main.spx:") || !strings.Contains(message, "not found package") {
+		t.Fatalf("build error = %q, want unresolved import at source position", message)
+	}
+	good := map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))}
+	if result := build.Invoke(good); !result.IsNull() {
+		t.Fatalf("build corrected game: %v", result)
+	}
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("run corrected game = %d, %v", code, err)
 	}
 }
 

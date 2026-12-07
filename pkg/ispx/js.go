@@ -44,13 +44,6 @@ func init() {
 	js.Global().Set("ispx_input_session_status", jsFuncOfWithError(ispxInputSessionStatus))
 }
 
-// defaultIXGoContextLookup is the default [ixgo.Context.Lookup] when none is
-// provided. It reports a package import error and requests a runtime reset.
-func defaultIXGoContextLookup(root, path string) (dir string, found bool) {
-	reportRuntimeError(fmt.Errorf("failed to resolve package import %q", path))
-	return
-}
-
 // ispxBuild is the JavaScript interface for [Build].
 func ispxBuild(this js.Value, args []js.Value) any {
 	if len(args) == 0 {

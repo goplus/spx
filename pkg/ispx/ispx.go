@@ -92,7 +92,7 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 //
 // If ctx is nil, a default [ixgo.Context] will be created.
 //
-// If ctx.Lookup is nil, a default lookup function will be set.
+// A nil ctx.Lookup uses only embedded packages.
 func Init(ctx *ixgo.Context, options ...InitOption) error {
 	mu.Lock()
 	defer mu.Unlock()
@@ -110,7 +110,7 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 		ctx = ixgo.NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
 	}
 	if ctx.Lookup == nil {
-		ctx.Lookup = defaultIXGoContextLookup
+		ctx.Lookup = func(string, string) (string, bool) { return "", false }
 	}
 	ctx.SetPanic(logRuntimePanic)
 
