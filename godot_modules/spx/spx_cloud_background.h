@@ -33,13 +33,15 @@
 #include "core/templates/vector.h"
 #include "scene/gui/margin_container.h"
 
+#include "spx_bubble_style.h"
+
 class SpxCloudBackground : public MarginContainer {
 	GDCLASS(SpxCloudBackground, MarginContainer);
 
 	Vector<Point2> contour;
-	Color fill_color = Color(1.0, 1.0, 1.0, 1.0);
-	Color outline_color = Color(0.32, 0.34, 0.35, 1.0);
-	real_t outline_width_pixels = 1.0;
+	Color fill_color = spx_bubble_style::default_fill_color();
+	Color outline_color = spx_bubble_style::default_outline_color();
+	real_t outline_width_pixels = spx_bubble_style::DEFAULT_OUTLINE_WIDTH;
 	real_t corner_radius_pixels = 24.0;
 	real_t bump_height_pixels = 7.0;
 	real_t bump_spacing_pixels = 46.0;

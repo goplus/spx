@@ -1,9 +1,8 @@
-[gd_scene load_steps=5 format=3 uid="uid://m2qwf11g1ud3"]
+[gd_scene load_steps=4 format=3 uid="uid://m2qwf11g1ud3"]
 
 [ext_resource type="Theme" uid="uid://bugg7h7qx37im" path="res://engine/theme/ui_say_right.tres" id="1_wmn3a"]
 [ext_resource type="Theme" uid="uid://hs1wkf3oeee1" path="res://engine/theme/ui_say_left.tres" id="2_xtsac"]
 [ext_resource type="Theme" uid="uid://dwkpqcpxkug0i" path="res://engine/theme/ui_think.tres" id="4_ng6xm"]
-[ext_resource type="Texture2D" uid="uid://b1i713cetvi0h" path="res://engine/textures/say/bubble@3x.png" id="5_ng6xm"]
 
 [node name="Say" type="SpxSayBubble"]
 layout_mode = 3
@@ -98,11 +97,10 @@ text_direction = 1
 layout_mode = 2
 mouse_filter = 2
 
-[node name="TextureRect" type="TextureRect" parent="VLThink/HC"]
+[node name="Tail" type="SpxThinkTail" parent="VLThink/HC"]
 layout_mode = 2
 mouse_filter = 2
-texture = ExtResource("5_ng6xm")
-flip_h = true
+mirrored = true
 
 [node name="VRThink" type="VBoxContainer" parent="."]
 layout_mode = 1
@@ -145,7 +143,6 @@ layout_mode = 2
 mouse_filter = 2
 alignment = 2
 
-[node name="TextureRect" type="TextureRect" parent="VRThink/HC"]
+[node name="Tail" type="SpxThinkTail" parent="VRThink/HC"]
 layout_mode = 2
 mouse_filter = 2
-texture = ExtResource("5_ng6xm")

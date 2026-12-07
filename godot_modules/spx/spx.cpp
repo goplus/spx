@@ -49,6 +49,7 @@
 #include "spx_path_finder.h"
 #include "spx_say_bubble.h"
 #include "spx_sprite.h"
+#include "spx_think_tail.h"
 #include "spx_ui.h"
 
 // Simple node class for initialization
@@ -131,6 +132,7 @@ void Spx::register_types() {
 	ClassDB::register_class<SpxCloudBackground>();
 	ClassDB::register_class<SpxListMonitor>();
 	ClassDB::register_class<SpxSayBubble>();
+	ClassDB::register_class<SpxThinkTail>();
 	ClassDB::register_class<SpxSprite>();
 	ClassDB::register_internal_class<SpxCollisionDebugOverlay>();
 	ClassDB::register_class<SpxInputProxy>();
