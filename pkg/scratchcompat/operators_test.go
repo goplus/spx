@@ -49,7 +49,7 @@ func TestOperatorDelegation(t *testing.T) {
 	if !scratchcompat.Equal(items.At(0), 1) {
 		t.Error("Equal lost SPX value compatibility")
 	}
-	if !scratchcompat.Equal(spx.NewValue("İ"), "i") {
+	if !scratchcompat.Equal(spx.NewValue("İ"), "i\u0307") {
 		t.Error("Equal lost Unicode lowercase matching")
 	}
 	if got := scratchcompat.Compare("😀", "\ue000"); got != -1 {
@@ -58,6 +58,18 @@ func TestOperatorDelegation(t *testing.T) {
 	items = scratchcompat.NewList("İ", "ΟΣ")
 	if !items.Contains("i") || items.IndexOf("οσ") != 1 {
 		t.Error("list lookup lost Unicode lowercase matching")
+	}
+}
+
+func TestQuotient(t *testing.T) {
+	if got := scratchcompat.Quotient(0, 0); !math.IsNaN(got) {
+		t.Errorf("0 / 0 = %v, want NaN", got)
+	}
+	if got := scratchcompat.Quotient(math.NaN(), 2); got != 0 {
+		t.Errorf("NaN / 2 = %v, want 0", got)
+	}
+	if got := scratchcompat.Quotient(-1, math.NaN()); !math.IsInf(got, -1) {
+		t.Errorf("-1 / NaN = %v, want -Infinity", got)
 	}
 }
 

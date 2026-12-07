@@ -22,6 +22,8 @@
 package scratchcompat
 
 import (
+	"math"
+
 	"github.com/goplus/spx/v4"
 	"github.com/goplus/spx/v4/internal/core/scratch"
 )
@@ -52,6 +54,18 @@ func Rand(from, to any) float64 {
 // Div divides a by b, converting a NaN result to zero and preserving infinities.
 func Div(a, b float64) float64 {
 	return scratch.Div(a, b)
+}
+
+// Quotient returns the Scratch division reporter's value before the next
+// block coerces it. Comparisons can observe a NaN result as the text "NaN".
+func Quotient(a, b float64) float64 {
+	if math.IsNaN(a) {
+		a = 0
+	}
+	if math.IsNaN(b) {
+		b = 0
+	}
+	return a / b
 }
 
 // FloorMod implements Scratch's remainder adjustment: it adds divisor when
