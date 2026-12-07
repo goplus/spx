@@ -902,6 +902,26 @@ func TestGameGraphicEffectsAndClock(t *testing.T) {
 	}
 }
 
+func TestBackdropFisheyeShaderRange(t *testing.T) {
+	effects := setupSpyPenMgr(t).spriteMgr.effects
+	var game Game
+	game.runtimeState.proxy = &engine.Sprite{}
+	// Time Machine Simulator raises fisheye to 1250, then lowers it again.
+	game.SetGraphicEffect(FishEyeEffect, 100)
+	for _, step := range []struct{ delta, want float64 }{
+		{25, 1.25},
+		{1125, 12.5},
+		{-25, 12.25},
+		{-1225, 0},
+		{-125, -1},
+	} {
+		game.ChangeGraphicEffect(FishEyeEffect, step.delta)
+		if got := effects["fisheye_amount"]; got != step.want {
+			t.Fatalf("fisheye shader parameter after change %g = %g, want %g", step.delta, got, step.want)
+		}
+	}
+}
+
 // Stage preparation and sprite overrides.
 
 type stagePlanGame struct {

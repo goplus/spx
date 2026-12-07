@@ -455,7 +455,7 @@ func normalizeEffectValue(kind EffectKind, val float64) float64 {
 	case WhirlEffect:
 		return mathf.Clamp(val/50, -20, 20)
 	case FishEyeEffect:
-		return mathf.Clamp(val/100, -1, 1)
+		return math.Max(-1, val/100)
 	case PixelateEffect:
 		return mathf.Absf(val / 10)
 	default:
