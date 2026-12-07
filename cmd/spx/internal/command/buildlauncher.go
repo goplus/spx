@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/internal/launchpack"
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 )
 
@@ -79,8 +80,16 @@ func (cmd *CmdTool) runBuildLauncher() error {
 		return fmt.Errorf("buildlauncher: portable config: %w", err)
 	}
 	config := launchpack.Config{
-		ProjectDir: project.dir, ProjectFile: project.file, ProjectExt: project.extension,
-		PackDir: project.packDir, PackIndex: project.packIndex, PortableConfig: snapshot,
+		ProjectDir:  project.dir,
+		ProjectFile: project.file,
+		ProjectExt:  project.extension,
+		PackDir:     project.packDir,
+		PackIndex:   project.packIndex,
+		Metadata: &projectarchive.Metadata{
+			Name: filepath.Base(project.metadataFile),
+			Data: project.metadataBytes,
+		},
+		PortableConfig:    snapshot,
 		RuntimeSourceRoot: source.root,
 		Source: launchpack.SourceIdentity{
 			SelectedPath: spxModulePath, SelectedVersion: source.selectedVersion,

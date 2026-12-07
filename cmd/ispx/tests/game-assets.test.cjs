@@ -61,8 +61,32 @@ function newRunner() {
     const runner = new context.GameRunner()
     runner.engine = new context.Engine()
     runner.engine.rtenv = runtime
-    return { runner, files, writes, deleted, fs, runtime }
+    return { runner, files, writes, deleted, fs, runtime, context }
 }
+
+test('forwards root class framework configuration to both interpreter modes', () => {
+    const { runner, context } = newRunner()
+    const goxMod = 'project main.spx Game github.com/goplus/spx/v4 math\nclass -embed *.spx SpriteImpl\n'
+    const project = {
+        'main.spx': file(1, 'echo "hello"'),
+        'index.json': file(1, '{}'),
+        'gox.mod': file(1, goxMod),
+        'gop.mod': file(1, goxMod),
+        'nested/gox.mod': file(1, 'nested configuration'),
+        'go.mod': file(1, 'module example.com/game'),
+    }
+    const expected = ['gop.mod', 'gox.mod', 'index.json', 'main.spx']
+    let payload
+    context.ispx_build = files => { payload = files }
+
+    runner.buildGame(project)
+    assert.deepEqual(Object.keys(payload).sort(), expected)
+    assert.equal(Buffer.from(payload['gox.mod']).toString(), goxMod)
+
+    runner.workerMode = true
+    runner.buildGame(project)
+    assert.deepEqual(Object.keys(runner.nonAssetFiles).sort(), expected)
+})
 
 test('syncs changed files, removes old files, and skips unchanged files and directories', () => {
     const { runner, files, writes, deleted } = newRunner()

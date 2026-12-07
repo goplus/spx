@@ -4,8 +4,8 @@ The Web interpreter has two Go modules:
 
 | Module | Purpose |
 | --- | --- |
-| `cmd/ispx` | Base SPX interpreter, with no Builder AI dependency |
-| `cmd/ispx/ai` | Interpreter with Builder AI imports, patches, and generated registrations |
+| `cmd/ispx` | Base spx interpreter |
+| `cmd/ispx/ai` | Interpreter with the Builder AI package and its patches |
 
 The browser assets and JavaScript tests remain shared under `cmd/ispx/web` and `cmd/ispx/tests`.
 
@@ -25,6 +25,22 @@ SPX_ISPX_PROFILE=base make build-wasm
 `SPX_ISPX_PROFILE` accepts `base` or `ai` and defaults to `ai`, including local installation. An explicit `--base` or `--ai` argument overrides that environment setting. Both variants write `cmd/ispx/ispx.wasm`.
 
 Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
+
+The interpreter defaults to the class framework in the spx module's `gox.mod`. A root `gox.mod` with an `.spx` project
+declaration supplies the complete class framework for that build. The interpreter reads `gop.mod` when `gox.mod` is
+absent. The Web runner forwards `.spx` source files and root metadata to the interpreter.
+
+The AI profile makes the Builder AI package available. To auto-import it as `ai`, use a project `gox.mod` with the
+following declarations.
+
+```text
+project main.spx Game github.com/goplus/spx/v4 math
+
+class -embed *.spx SpriteImpl
+import ai github.com/goplus/builder/tools/ai
+
+pack assets index.json
+```
 
 Build selection and failure handling can be tested without downloading Go dependencies:
 

@@ -17,13 +17,16 @@
 package ispx
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sync"
 
 	"github.com/goplus/ixgo"
 	"github.com/goplus/ixgo/transform"
 	"github.com/goplus/ixgo/xgobuild"
+	"github.com/goplus/mod/modfile"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/spxproject"
@@ -145,6 +148,10 @@ func Build(files map[string][]byte) error {
 
 // BuildFS builds from a borrowed file system that must remain usable while the
 // Engine can load project resources.
+//
+// The last .spx project declaration in the root gox.mod selects the class
+// framework for the build. BuildFS reads gop.mod if gox.mod is absent. The
+// build defaults to the spx module's class framework.
 func BuildFS(fsys fs.FS) error {
 	stopRunAndLock()
 	defer mu.Unlock()
@@ -159,7 +166,13 @@ func BuildFS(fsys fs.FS) error {
 		ixgoInterp = nil
 	}
 
-	source, err := xgobuild.BuildFSDir(ixgoCtx, parserFS{fsys}, ".")
+	project, err := loadProject(fsys)
+	if err != nil {
+		return fmt.Errorf("failed to load XGo project metadata: %w", err)
+	}
+	compiler := xgobuild.NewContext(ixgoCtx)
+	compiler.LookupClass = classLookup(project)
+	source, err := compiler.BuildFSDir(parserFS{fsys}, ".")
 	if err != nil {
 		return fmt.Errorf("failed to build XGo source: %w", err)
 	}
@@ -187,6 +200,45 @@ func BuildFS(fsys fs.FS) error {
 	})
 	ixgoInterp = interp
 	return nil
+}
+
+// loadProject selects the .spx class framework for a build.
+func loadProject(fsys fs.FS) (*modfile.Project, error) {
+	for _, name := range []string{"gox.mod", "gop.mod"} {
+		data, err := fs.ReadFile(fsys, name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		metadata, err := spxproject.Parse(name, data, modfile.ParseLax)
+		if err != nil {
+			return nil, err
+		}
+		for _, project := range slices.Backward(metadata.Projects) {
+			if project.Ext == ".spx" {
+				return project, nil
+			}
+		}
+		break
+	}
+	return spxproject.Default(), nil
+}
+
+// classLookup resolves classfile extensions for a single spx build.
+func classLookup(project *modfile.Project) func(string) (*modfile.Project, bool) {
+	return func(ext string) (*modfile.Project, bool) {
+		if ext == project.Ext {
+			return project, true
+		}
+		for _, work := range project.Works {
+			if ext == work.Ext {
+				return project, true
+			}
+		}
+		return nil, false
+	}
 }
 
 // Run runs the interpreter. It blocks until the interpreter exits. After it
@@ -234,8 +286,4 @@ func stopRunAndLock() {
 
 		mu.Lock()
 	}
-}
-
-func init() {
-	xgobuild.RegisterProject(spxproject.New())
 }

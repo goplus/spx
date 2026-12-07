@@ -14,39 +14,31 @@
  * limitations under the License.
  */
 
-package spxproject
+package spxproject_test
 
 import (
+	"os"
 	"reflect"
 	"testing"
 
 	"github.com/goplus/mod/modfile"
+	_ "github.com/goplus/spx/v4"
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
-func TestNewProjectsAreIndependent(t *testing.T) {
-	want := &modfile.Project{
-		Ext:      ".spx",
-		Class:    "Game",
-		Works:    []*modfile.Class{{Ext: ".spx", Class: "SpriteImpl", Embedded: true}},
-		PkgPaths: []string{"github.com/goplus/spx/v4", "math"},
+func TestDefaultMatchesGoxMod(t *testing.T) {
+	data, err := os.ReadFile("../../gox.mod")
+	if err != nil {
+		t.Fatal(err)
 	}
-	base, customized := New(), New()
-	if !reflect.DeepEqual(base, want) {
-		t.Fatalf("base project = %+v, want %+v", base, want)
+	file, err := modfile.Parse("gox.mod", data, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	customized.Ext = ".custom"
-	customized.Class = "CustomGame"
-	customized.Works[0].Class = "CustomSprite"
-	customized.Works[0].Embedded = !base.Works[0].Embedded
-	customized.Works[0] = &modfile.Class{Class: "ReplacementSprite"}
-	customized.PkgPaths[0] = "example.com/custom"
-	customized.Import = []*modfile.Import{{Name: "ai", Path: "example.com/ai"}}
-
-	if !reflect.DeepEqual(base, want) {
-		t.Fatalf("customization changed an existing base project: %+v", base)
+	if len(file.Projects) != 1 {
+		t.Fatalf("gox.mod declares %d projects, want 1", len(file.Projects))
 	}
-	if fresh := New(); !reflect.DeepEqual(fresh, want) {
-		t.Fatalf("customization changed subsequent base projects: %+v", fresh)
+	if got, want := spxproject.Default(), file.Projects[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("default project = %+v, want %+v", got, want)
 	}
 }
