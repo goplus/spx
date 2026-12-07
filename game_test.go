@@ -2255,6 +2255,10 @@ func (bubblePlacementCameraMgr) GetViewportRect() mathf.Rect2 {
 	return mathf.NewRect2(0, 0, 480, 360)
 }
 
+func (bubblePlacementCameraMgr) GetGlobalCameraRect() mathf.Rect2 {
+	return mathf.NewRect2(-240, -180, 480, 360)
+}
+
 type askTestBinding struct {
 	parent pkgengine.Object
 	path   string

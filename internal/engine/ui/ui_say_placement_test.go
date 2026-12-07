@@ -38,7 +38,10 @@ type uiRenderSpy struct {
 	speechSeqs   map[gdx.Object]int64
 }
 
-type uiRenderCamera struct{ gdx.ICameraMgr }
+type uiRenderCamera struct {
+	gdx.ICameraMgr
+	requestedPosition mathf.Vec2
+}
 
 func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 	parsed := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
@@ -121,6 +124,62 @@ func TestSayBubblePlacementDoesNotClampTheTailAnchor(t *testing.T) {
 	if placement.position != mathf.NewVec2(200, 310) {
 		t.Fatalf("tail anchor = %v, want the unclamped sprite anchor (200, 310)", placement.position)
 	}
+}
+
+func TestRenderedCameraPositionUsesActualViewportCenter(t *testing.T) {
+	actual, ok := getRenderedCameraPosition(
+		mathf.NewRect2(-140, -230, 480, 360))
+	if !ok {
+		t.Fatal("valid camera viewport did not produce a rendered position")
+	}
+	if actual != mathf.NewVec2(100, 50) {
+		t.Fatalf("rendered camera position = %v, want (100, 50)", actual)
+	}
+
+	if _, ok := getRenderedCameraPosition(mathf.Rect2{}); ok {
+		t.Fatal("empty camera viewport unexpectedly produced a rendered position")
+	}
+}
+
+func TestSayBubblePlacementDirectionUsesCenterHysteresis(t *testing.T) {
+	previous := SayBubblePlacement{isLeft: true}
+
+	nearRight := SayBubblePlacement{position: mathf.NewVec2(4, 0), isLeft: false}
+	nearRight = nearRight.StabilizeDirection(previous, true)
+	if !nearRight.isLeft {
+		t.Fatal("direction changed inside the center hysteresis band")
+	}
+
+	farRight := SayBubblePlacement{position: mathf.NewVec2(9, 0), isLeft: false}
+	farRight = farRight.StabilizeDirection(nearRight, true)
+	if farRight.isLeft {
+		t.Fatal("direction did not change after leaving the center hysteresis band")
+	}
+
+	centered := SayBubblePlacement{position: mathf.Vec2{}, isLeft: true}
+	centered = centered.StabilizeDirection(farRight, true)
+	if centered.isLeft {
+		t.Fatal("returning to the center changed the previous direction")
+	}
+
+	farLeft := SayBubblePlacement{position: mathf.NewVec2(-9, 0), isLeft: true}
+	farLeft = farLeft.StabilizeDirection(centered, true)
+	if !farLeft.isLeft {
+		t.Fatal("direction did not change after leaving the opposite side of the band")
+	}
+}
+
+func TestNewSayBubblePlacementUsesRenderedCameraPosition(t *testing.T) {
+	setupUIRendering(t)
+	gdx.CameraMgr = uiRenderCamera{requestedPosition: mathf.NewVec2(300, 400)}
+	placement := NewSayBubblePlacement(
+		mathf.NewVec2(480, 360),
+		mathf.NewVec2(30, 40),
+		mathf.NewVec2(20, 30),
+		StyleSay,
+	)
+	assertVec2Near(t, "rendered camera tail anchor", placement.position,
+		mathf.NewVec2(20, 35))
 }
 
 func TestSayBubblePlacementEqualityTracksPlacementInputs(t *testing.T) {
@@ -224,9 +283,18 @@ func (uiRenderCamera) GetViewportRect() mathf.Rect2 {
 	return mathf.Rect2{Position: mathf.NewVec2(10, 20), Size: mathf.NewVec2(480, 360)}
 }
 
-func (uiRenderCamera) GetCameraPosition() mathf.Vec2 { return mathf.NewVec2(10, 20) }
+func (c uiRenderCamera) GetCameraPosition() mathf.Vec2 {
+	if c.requestedPosition != (mathf.Vec2{}) {
+		return c.requestedPosition
+	}
+	return mathf.NewVec2(10, 20)
+}
 
 func (uiRenderCamera) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(2, 2) }
+
+func (uiRenderCamera) GetGlobalCameraRect() mathf.Rect2 {
+	return mathf.NewRect2(-230, -200, 480, 360)
+}
 
 func assertVec2Near(t *testing.T, name string, got, want mathf.Vec2) {
 	t.Helper()

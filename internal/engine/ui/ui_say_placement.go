@@ -21,6 +21,8 @@ import (
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
+const sayDirectionHysteresis = 8.0
+
 // SayBubblePlacement contains only the placement values Go supplies to Godot.
 // Godot owns text measurement, wrapping, and sizing. Cross-bubble overlap
 // handling is intentionally absent from Go and can be added on the Godot side.
@@ -39,16 +41,32 @@ func NewSayBubblePlacement(
 	style int,
 ) SayBubblePlacement {
 	baseSize := mathf.NewVec2(float64(baseScreenWidth), float64(baseScreenHeight))
+	cameraMgr := engine.Managers().CameraMgr
+	cameraPosition, ok := getRenderedCameraPosition(cameraMgr.GetGlobalCameraRect())
+	if !ok {
+		cameraPosition = cameraMgr.GetCameraPosition()
+	}
 	return newSayBubblePlacement(
 		winSize,
 		baseSize,
 		worldPosition,
 		spriteSize,
 		style,
-		engine.Managers().CameraMgr.GetCameraPosition(),
-		engine.Managers().CameraMgr.GetCameraZoom(),
+		cameraPosition,
+		cameraMgr.GetCameraZoom(),
 		engine.WindowScale(),
 	)
+}
+
+// GetGlobalCameraRect follows Camera2D smoothing and limits, while
+// GetCameraPosition is the requested camera-node position. Bubble anchors must
+// use the former so they stay attached to sprites as the rendered view catches up.
+func getRenderedCameraPosition(cameraRect mathf.Rect2) (mathf.Vec2, bool) {
+	if cameraRect.Size.X == 0 || cameraRect.Size.Y == 0 {
+		return mathf.Vec2{}, false
+	}
+	center := cameraRect.Center()
+	return mathf.NewVec2(center.X, -center.Y), true
 }
 
 func newSayBubblePlacement(
@@ -89,6 +107,20 @@ func (p SayBubblePlacement) Equal(other SayBubblePlacement) bool {
 // SameTransform reports whether two placements use the same anchor and scale.
 func (p SayBubblePlacement) SameTransform(other SayBubblePlacement) bool {
 	return p.position == other.position && p.renderScale == other.renderScale
+}
+
+// StabilizeDirection keeps the previous tail side while the anchor is near the
+// viewport center. A direction changes only after the anchor leaves this band.
+func (p SayBubblePlacement) StabilizeDirection(previous SayBubblePlacement, hasPrevious bool) SayBubblePlacement {
+	if !hasPrevious {
+		return p
+	}
+	if previous.isLeft {
+		p.isLeft = p.position.X <= sayDirectionHysteresis
+	} else {
+		p.isLeft = p.position.X < -sayDirectionHysteresis
+	}
+	return p
 }
 
 // TailOnLeft reports which side of the bubble contains the tail.

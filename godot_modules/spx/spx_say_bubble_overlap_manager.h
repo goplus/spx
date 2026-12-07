@@ -35,7 +35,6 @@
 
 #include <cstdint>
 
-class Control;
 class SpxSayBubble;
 
 namespace spx_say_bubble_overlap {
@@ -55,15 +54,14 @@ Vector<int> resolve_draw_order(
 class SpxSayBubbleOverlapManager {
 public:
 	void request_promotion(SpxSayBubble *p_bubble, int64_t p_speech_sequence);
-	bool apply_requested_promotion(SpxSayBubble *p_bubble,
-			bool p_source_layout_pending = false);
+	bool apply_requested_promotion(SpxSayBubble *p_bubble);
+	bool reconcile_layout(SpxSayBubble *p_bubble);
 	bool is_promotion_pending() const;
 
 private:
+	bool apply_order(SpxSayBubble *p_bubble, int64_t p_speech_sequence);
 	bool has_bubble_in_front(SpxSayBubble *p_bubble) const;
-	Control *find_visible_variant(SpxSayBubble *p_bubble) const;
 	bool promotion_requested = false;
-	bool wait_for_stable_layout = false;
 	int64_t requested_speech_sequence = 0;
 };
 

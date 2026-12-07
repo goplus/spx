@@ -327,12 +327,13 @@ func (p *textBubble) onUpdate() {
 
 	width, height := p.sprite.g.windowSize()
 	center, size := p.getBounds()
-	transformChanged := p.setPlacement(ui.NewSayBubblePlacement(
+	placement := ui.NewSayBubblePlacement(
 		mathf.NewVec2(float64(width), float64(height)),
 		center,
 		size,
 		p.style,
-	))
+	).StabilizeDirection(p.placement, p.hasPlacement)
+	transformChanged := p.setPlacement(placement)
 	if !p.needsUpdate() {
 		return
 	}
