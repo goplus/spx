@@ -121,7 +121,7 @@ func main() {
 	if compat.Iround(-1.5) != -1 {
 		panic("negative rounding tie")
 	}
-	if !compat.Equal(spx.NewValue("İ"), "i") || !compat.Contains("ΟΣ", "οσ") || compat.Compare("😀", "\ue000") != -1 {
+	if !compat.Equal(spx.NewValue("İ"), "i\u0307") || !compat.Contains("ΟΣ", "οσ") || compat.Compare("😀", "\ue000") != -1 {
 		panic("Unicode operator bindings")
 	}
 	unicodeItems := compat.NewList("İ", "ΟΣ")
@@ -131,7 +131,7 @@ func main() {
 	if !spx.Equal("İ", "i") || !spx.Contains("ΟΣ", "οσ") || spx.Compare("😀", "\ue000") != -1 {
 		panic("legacy Unicode operator bindings")
 	}
-	if compat.Div(0, 0) != 0 || compat.FloorMod(-7, 3) != 2 || compat.LimitPrecision(42 + 5e-10) != 42 {
+	if !compat.Equal(compat.Quotient(0, 0), "NaN") || compat.Div(0, 0) != 0 || compat.FloorMod(-7, 3) != 2 || compat.LimitPrecision(42 + 5e-10) != 42 {
 		panic("numeric operator bindings")
 	}
 	target := &volumeTarget{}

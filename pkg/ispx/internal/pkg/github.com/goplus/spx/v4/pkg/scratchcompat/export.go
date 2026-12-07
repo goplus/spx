@@ -42,6 +42,7 @@ func init() {
 			"github.com/goplus/spx/v4/internal/base/numeric": "numeric",
 			"github.com/goplus/spx/v4/internal/core/scratch": "scratch",
 			"github.com/goplus/spx/v4/internal/engine":       "engine",
+			"math": "math",
 		},
 		Interfaces: map[string]reflect.Type{
 			"BackdropResolver":   reflect.TypeOf((*q.BackdropResolver)(nil)).Elem(),
@@ -71,6 +72,7 @@ func init() {
 			"ListIndex":               reflect.ValueOf(q.ListIndex),
 			"NewList":                 reflect.ValueOf(q.NewList),
 			"PenColorParamFromString": reflect.ValueOf(q.PenColorParamFromString),
+			"Quotient":                reflect.ValueOf(q.Quotient),
 			"Rand":                    reflect.ValueOf(q.Rand),
 			"ResolveBackdropIndex":    reflect.ValueOf(q.ResolveBackdropIndex),
 			"ResolveCostumeIndex":     reflect.ValueOf(q.ResolveCostumeIndex),
@@ -102,6 +104,7 @@ func init() {
 		"ListIndex":               func_ListIndex,
 		"NewList":                 func_NewList,
 		"PenColorParamFromString": func_PenColorParamFromString,
+		"Quotient":                func_Quotient,
 		"Rand":                    func_Rand,
 		"ResolveBackdropIndex":    func_ResolveBackdropIndex,
 		"ResolveCostumeIndex":     func_ResolveCostumeIndex,
@@ -164,6 +167,10 @@ func func_NewList(ctx ixgo.DirectCallContext) {
 
 func func_PenColorParamFromString(ctx ixgo.DirectCallContext) {
 	ctx.SetResult(q.PenColorParamFromString(ixgo.DirectCallArg[string](ctx, 0)))
+}
+
+func func_Quotient(ctx ixgo.DirectCallContext) {
+	ctx.SetResult(q.Quotient(ixgo.DirectCallArg[float64](ctx, 0), ixgo.DirectCallArg[float64](ctx, 1)))
 }
 
 func func_Rand(ctx ixgo.DirectCallContext) {

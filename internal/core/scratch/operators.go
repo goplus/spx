@@ -18,10 +18,15 @@
 package scratch
 
 import (
+	"encoding/json"
 	"math"
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/goplus/spx/v4/internal/base/numeric"
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 )
 
 const maxEqualityULPs = 2
@@ -110,10 +115,10 @@ func Equal(v1, v2 any) bool {
 	if n1, n2, ok := comparisonNumbers(v1, v2); ok {
 		return nearlyEqual(n1, n2)
 	}
-	return compareStrings(v1, v2) == 0
+	return compareText(v1, v2, false) == 0
 }
 
-func compare(v1, v2 any, nanAsText bool) int {
+func compare(v1, v2 any, exact bool) int {
 	v1, v2 = UnwrapValue(v1), UnwrapValue(v2)
 	if n1, n2, ok := comparisonNumbers(v1, v2); ok {
 		switch {
@@ -121,21 +126,45 @@ func compare(v1, v2 any, nanAsText bool) int {
 			return -1
 		case n1 > n2:
 			return 1
-		case n1 == n2 || !nanAsText:
+		case n1 == n2 || !exact:
 			// Legacy Compare also returns zero for unordered numbers (NaN).
 			return 0
 		}
 	}
 
-	return compareStrings(v1, v2)
+	return compareText(v1, v2, exact)
 }
 
-func compareStrings(v1, v2 any) int {
+func compareText(v1, v2 any, exact bool) int {
+	var a, b string
+	if exact {
+		lower := cases.Lower(language.Und)
+		a, b = lower.String(comparisonText(v1)), lower.String(comparisonText(v2))
+	} else {
+		a, b = strings.ToLower(ToString(v1)), strings.ToLower(ToString(v2))
+	}
 	// JavaScript orders strings by UTF-16 code units, including surrogate pairs.
-	return slices.Compare(
-		utf16.Encode([]rune(strings.ToLower(ToString(v1)))),
-		utf16.Encode([]rune(strings.ToLower(ToString(v2)))),
-	)
+	return slices.Compare(utf16.Encode([]rune(a)), utf16.Encode([]rune(b)))
+}
+
+// comparisonText formats numbers as JavaScript String(number) does when
+// Cast.compare falls back to text. JSON uses the same finite number format.
+func comparisonText(value any) string {
+	n, ok := numeric.Float64(value)
+	switch {
+	case !ok:
+		return ToString(value)
+	case n == 0:
+		return "0"
+	case math.IsInf(n, 1):
+		return "Infinity"
+	case math.IsInf(n, -1):
+		return "-Infinity"
+	case math.IsNaN(n):
+		return "NaN"
+	}
+	b, _ := json.Marshal(n)
+	return string(b)
 }
 
 func nearlyEqual(a, b float64) bool {

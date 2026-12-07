@@ -328,6 +328,17 @@ func TestCompareExact(t *testing.T) {
 		{nan, 1, 1},
 		{nan, "NaN", 0},
 		{nan, nan, 0},
+		{NewValue(math.Inf(1)), "infinity", 0},
+		{math.Inf(-1), "-INFINITY", 0},
+		{math.Copysign(0, -1), "0!", -1},
+		{1e-7, "1e-7!", -1},
+		{1e-6, "0.000001!", -1},
+		{1e20, "100000000000000000000!", -1},
+		{1e21, "1e+21!", -1},
+		{"Infinity", "İ", -1},
+		{"İ", "i\u0307", 0},
+		{"ΟΣ", "ος", 0},
+		{"ΟΣΑ", "οσα", 0},
 	} {
 		if got := CompareExact(tt.a, tt.b); got != tt.want {
 			t.Errorf("CompareExact(%v, %v) = %d, want %d", tt.a, tt.b, got, tt.want)
