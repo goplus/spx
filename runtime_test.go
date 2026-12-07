@@ -2126,7 +2126,7 @@ func TestStopAllCleansResourcesBeforeAbortingCaller(t *testing.T) {
 			source.onInit = func(s *cloneLimitSprite) { s.OnKey__0(KeySpace, func() {}) }
 			clone := cloneInScript(source)
 			clone.sound().soundObj = 17
-			playback := game.soundMgr.Play(17, "long.wav", false, false, 0, 0, 0)
+			playback := game.soundMgr.Play(17, "long.wav", false, false, nil, 0, 0)
 			gate := scheduler.NewLatch()
 			peerFinished := false
 			peer := scheduler.Create(&source.SpriteImpl, func(coroutine.Thread) {
