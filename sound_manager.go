@@ -100,20 +100,20 @@ func (m *soundManager) ReleaseSound(soundObj engine.Object) {
 }
 
 func (m *soundManager) Pause(path string) {
-	m.forEachPlaying(path, soundBackend.Pause)
+	m.forEachPlaying(path, m.backend.Pause)
 }
 
 func (m *soundManager) Resume(path string) {
-	m.forEachPlaying(path, soundBackend.Resume)
+	m.forEachPlaying(path, m.backend.Resume)
 }
 
-func (m *soundManager) forEachPlaying(path string, action func(soundBackend, int64)) {
+func (m *soundManager) forEachPlaying(path string, action func(int64)) {
 	for key, id := range m.current {
 		if key.path != path {
 			continue
 		}
 		if m.backend.IsPlaying(id) {
-			action(m.backend, id)
+			action(id)
 		} else {
 			m.removeID(id)
 		}

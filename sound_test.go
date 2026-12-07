@@ -487,6 +487,36 @@ func TestSpritesWaitForSameSoundIndependently(t *testing.T) {
 	}
 }
 
+func TestStageAndSpriteWaitForSameSoundIndependently(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"zing": &coreproject.SoundConfig{Path: "zing.wav"}}
+	sprite := newCloneLimitSprite(game, "sprite")
+	var opened [2]bool
+	stageThread := scheduler.Create(game, func(coroutine.Thread) {
+		game.PlayAndWait("zing")
+		opened[0] = true
+	})
+	spriteThread := scheduler.Create(&sprite.SpriteImpl, func(coroutine.Thread) {
+		sprite.PlayAndWait("zing")
+		opened[1] = true
+	})
+	scheduler.JoinFirstSlice(stageThread)
+	scheduler.JoinFirstSlice(spriteThread)
+	clock.Update(0, 0)
+	scheduler.Update()
+	if opened != [2]bool{} || len(backend.plays) != 2 {
+		t.Fatalf("after starting the sound: opened=%v, plays=%d, want stage and sprite waiting", opened, len(backend.plays))
+	}
+	backend.playing[1], backend.playing[2] = false, false
+	clock.Update(0, 0)
+	scheduler.Update()
+	if opened != [2]bool{true, true} {
+		t.Fatalf("after the sound finished: opened=%v, want stage and sprite to open in this frame", opened)
+	}
+}
+
 func TestCloneReplaysOnlyItsOriginalSpritesSound(t *testing.T) {
 	game := setupCloneLimitGame(t)
 	backend := &cloneSoundBackend{}
