@@ -72,8 +72,8 @@ Both stage and sprite scripts can play sounds from the game's sound catalog.
 
 | Script call or expression | Behavior |
 | --- | --- |
-| `play "bell"`, `play "bell", true`, `playAndWait "bell"` | Start once, start looping, or wait for one playback to end. Starting the same sound file again replaces its current playback, including playback started by another sprite. |
-| `pausePlaying "bell"`, `resumePlaying "bell"`, `stopPlaying "bell"`, `stopAllSounds` | Control the current playback of the named sound across the game, or stop every sound. |
+| `play "bell"`, `play "bell", true`, `playAndWait "bell"` | Start once, start looping, or wait for one playback to end. The stage and each original sprite can play the same sound independently. Replaying it within one sprite and its clones replaces that group's current playback. |
+| `pausePlaying "bell"`, `resumePlaying "bell"`, `stopPlaying "bell"`, `stopAllSounds` | Control all active playbacks of the named sound across the game, or stop every sound. |
 | `volume`, `setVolume 60`, `changeVolume -10` | Read, set, or adjust volume in the range 0–100. The stage and each sprite have their own volume. |
 | `setSoundEffect SoundPanEffect, -50`, `changeSoundEffect SoundPitchEffect, 10`, `getSoundEffect(SoundPanEffect)`, `clearSoundEffects` | Set, adjust, read, or reset the stage's or sprite's pan and pitch. Negative pan favors the left channel. |
 

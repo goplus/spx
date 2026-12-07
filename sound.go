@@ -144,24 +144,20 @@ func (p *Game) loadSound(name SoundName) (sound, error) {
 	return media, nil
 }
 
-func (p *Game) playSound(sprite *engine.Sprite, soundObj engine.Object, name SoundName, isLoop bool, attenuation, maxDistance float64) int64 {
+func (p *Game) playSound(sprite *SpriteImpl, soundObj engine.Object, name SoundName, isLoop bool, attenuation, maxDistance float64) int64 {
 	return p.playSoundInternal(sprite, soundObj, name, isLoop, false, attenuation, maxDistance)
 }
 
-func (p *Game) playSoundAndWait(sprite *engine.Sprite, soundObj engine.Object, name SoundName, attenuation, maxDistance float64) int64 {
+func (p *Game) playSoundAndWait(sprite *SpriteImpl, soundObj engine.Object, name SoundName, attenuation, maxDistance float64) int64 {
 	return p.playSoundInternal(sprite, soundObj, name, false, true, attenuation, maxDistance)
 }
 
-func (p *Game) playSoundInternal(sprite *engine.Sprite, soundObj engine.Object, name SoundName, isLoop, wait bool, attenuation, maxDistance float64) int64 {
+func (p *Game) playSoundInternal(sprite *SpriteImpl, soundObj engine.Object, name SoundName, isLoop, wait bool, attenuation, maxDistance float64) int64 {
 	m, err := p.loadSound(name)
 	if err != nil {
 		return 0
 	}
-	ownerID := invalidSoundObject
-	if sprite != nil {
-		ownerID = sprite.Id
-	}
-	return p.soundMgr.Play(soundObj, m.Path, isLoop, wait, ownerID, attenuation, maxDistance)
+	return p.soundMgr.Play(soundObj, m.Path, isLoop, wait, sprite, attenuation, maxDistance)
 }
 
 func (p *Game) withSound(name SoundName, action func(path string)) {
@@ -303,12 +299,12 @@ func (s *soundComponent) onDestroy() {
 
 func (s *soundComponent) play(name SoundName, loop bool) int64 {
 	s.sprite.g.ensureSoundObject(&s.soundObj)
-	return s.sprite.g.playSound(s.sprite.runtimeState.proxy, s.soundObj, name, loop, s.sprite.g.audioState.AudioAttenuation, s.sprite.g.audioState.AudioMaxDistance)
+	return s.sprite.g.playSound(s.sprite, s.soundObj, name, loop, s.sprite.g.audioState.AudioAttenuation, s.sprite.g.audioState.AudioMaxDistance)
 }
 
 func (s *soundComponent) playAndWait(name SoundName) {
 	s.sprite.g.ensureSoundObject(&s.soundObj)
-	s.sprite.g.playSoundAndWait(s.sprite.runtimeState.proxy, s.soundObj, name, s.sprite.g.audioState.AudioAttenuation, s.sprite.g.audioState.AudioMaxDistance)
+	s.sprite.g.playSoundAndWait(s.sprite, s.soundObj, name, s.sprite.g.audioState.AudioAttenuation, s.sprite.g.audioState.AudioMaxDistance)
 }
 
 func (s *soundComponent) getVolume() float64 {

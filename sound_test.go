@@ -460,6 +460,76 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	}
 }
 
+func TestSpritesWaitForSameSoundIndependently(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"zing": &coreproject.SoundConfig{Path: "zing.wav"}}
+	doors := []*cloneLimitSprite{newCloneLimitSprite(game, "right"), newCloneLimitSprite(game, "left")}
+	var opened [2]bool
+	for i, door := range doors {
+		thread := scheduler.Create(&door.SpriteImpl, func(coroutine.Thread) {
+			door.PlayAndWait("zing")
+			opened[i] = true
+		})
+		scheduler.JoinFirstSlice(thread)
+	}
+	clock.Update(0, 0)
+	scheduler.Update()
+	if opened != [2]bool{} || len(backend.plays) != 2 {
+		t.Fatalf("after starting the sound: opened=%v, plays=%d, want both doors waiting", opened, len(backend.plays))
+	}
+	backend.playing[1], backend.playing[2] = false, false
+	clock.Update(0, 0)
+	scheduler.Update()
+	if opened != [2]bool{true, true} {
+		t.Fatalf("after the sound finished: opened=%v, want both doors to open in this frame", opened)
+	}
+}
+
+func TestCloneReplaysOnlyItsOriginalSpritesSound(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"zing": &coreproject.SoundConfig{Path: "zing.wav"}}
+	original := newCloneLimitSprite(game, "original")
+	child := createRuntimeClone(&original.SpriteImpl)
+	other := newCloneLimitSprite(game, "other")
+	original.Play__0("zing")
+	other.Play__0("zing")
+	game.Play__0("zing")
+	child.Play__0("zing")
+	if !slices.Equal(backend.stops, []int64{1}) || !backend.IsPlaying(2) || !backend.IsPlaying(3) || !backend.IsPlaying(4) {
+		t.Fatalf("clone replay: stops=%v, playing=%v, want only the original playback replaced", backend.stops, backend.playing)
+	}
+}
+
+func TestNamedSoundControlsReachEveryActiveSpritePlayback(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &soundManagerTestBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{
+		"zing": &coreproject.SoundConfig{Path: "zing.wav"},
+		"pop":  &coreproject.SoundConfig{Path: "pop.wav"},
+	}
+	right, left := newCloneLimitSprite(game, "right"), newCloneLimitSprite(game, "left")
+	right.Play__0("zing")
+	left.Play__0("zing")
+	right.Play__0("pop")
+	game.PausePlaying("zing")
+	left.ResumePlaying("zing")
+	right.StopPlaying("zing")
+	for _, calls := range [][]int64{backend.pauses, backend.resumes, backend.stops} {
+		slices.Sort(calls)
+		if !slices.Equal(calls, []int64{1, 2}) {
+			t.Fatalf("named controls: pauses=%v, resumes=%v, stops=%v, want each to control both zing playbacks", backend.pauses, backend.resumes, backend.stops)
+		}
+	}
+	if !backend.IsPlaying(3) {
+		t.Fatal("stopping zing interrupted pop")
+	}
+}
+
 func TestSpritePlaybackControlsResolveSoundNames(t *testing.T) {
 	anim := newTestAnimationComponent()
 	backend := &spritePlaybackBackend{}
@@ -706,8 +776,11 @@ func TestSoundManagerRepeatedPlayStopsPreviousPlayback(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id1 := mgr.Play(1, "sounds/a.wav", false, false, 9, 0, 100)
-	id2 := mgr.Play(2, "sounds/a.wav", true, false, 9, 12, 100)
+	sprite := &SpriteImpl{}
+	sprite.runtimeState.proxy = &engine.Sprite{}
+	sprite.runtimeState.proxy.Id = 9
+	id1 := mgr.Play(1, "sounds/a.wav", false, false, sprite, 0, 100)
+	id2 := mgr.Play(2, "sounds/a.wav", true, false, sprite, 12, 100)
 
 	if id1 != 1 || id2 != 2 {
 		t.Fatalf("Play ids = %d, %d; want 1, 2", id1, id2)
@@ -727,8 +800,8 @@ func TestSoundManagerRepeatedPlayStopsPreviousPlayback(t *testing.T) {
 	if backend.playing[id1] || !backend.playing[id2] {
 		t.Fatalf("playing states after replay = first:%v second:%v, want false/true", backend.playing[id1], backend.playing[id2])
 	}
-	if id := mgr.path2id["sounds/a.wav"]; id != id2 {
-		t.Fatalf("path2id = %+v, want only latest playback %d", id, id2)
+	if id := mgr.current[soundPlaybackKey{original: sprite, path: "sounds/a.wav"}]; id != id2 {
+		t.Fatalf("current = %+v, want only latest playback %d", id, id2)
 	}
 
 	mgr.Pause("sounds/a.wav")
@@ -757,8 +830,8 @@ func TestSoundManagerDifferentSoundsCanPlayTogether(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	first := mgr.Play(1, "sounds/a.wav", false, false, 0, 0, 0)
-	second := mgr.Play(1, "sounds/b.wav", false, false, 0, 0, 0)
+	first := mgr.Play(1, "sounds/a.wav", false, false, nil, 0, 0)
+	second := mgr.Play(1, "sounds/b.wav", false, false, nil, 0, 0)
 
 	if len(backend.stops) != 0 {
 		t.Fatalf("Stop calls = %+v, want none for different sounds", backend.stops)
@@ -773,14 +846,14 @@ func TestSoundManagerRepeatedPlayReplacesFinishedPlayback(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	first := mgr.Play(1, "sounds/a.wav", false, false, 0, 0, 0)
+	first := mgr.Play(1, "sounds/a.wav", false, false, nil, 0, 0)
 	backend.playing[first] = false
 
-	second := mgr.Play(1, "sounds/a.wav", false, false, 0, 0, 0)
+	second := mgr.Play(1, "sounds/a.wav", false, false, nil, 0, 0)
 	mgr.Pause("sounds/a.wav")
 
-	if mgr.path2id["sounds/a.wav"] != second {
-		t.Fatalf("path2id = %+v, want only latest live id", mgr.path2id["sounds/a.wav"])
+	if mgr.current[soundPlaybackKey{path: "sounds/a.wav"}] != second {
+		t.Fatalf("current = %+v, want only latest live id", mgr.current[soundPlaybackKey{path: "sounds/a.wav"}])
 	}
 	if len(backend.pauses) != 1 || backend.pauses[0] != second {
 		t.Fatalf("Pause calls = %+v, want [%d]", backend.pauses, second)
@@ -792,8 +865,8 @@ func TestSoundManagerStopIDOnlyStopsRequestedPlayback(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	first := mgr.Play(1, "sounds/a.wav", true, false, 0, 0, 0)
-	second := mgr.Play(1, "sounds/b.wav", true, false, 0, 0, 0)
+	first := mgr.Play(1, "sounds/a.wav", true, false, nil, 0, 0)
+	second := mgr.Play(1, "sounds/b.wav", true, false, nil, 0, 0)
 
 	mgr.StopID(first)
 	mgr.Pause("sounds/b.wav")
@@ -801,11 +874,11 @@ func TestSoundManagerStopIDOnlyStopsRequestedPlayback(t *testing.T) {
 	if len(backend.stops) != 1 || backend.stops[0] != first {
 		t.Fatalf("Stop calls = %+v, want [%d]", backend.stops, first)
 	}
-	if _, ok := mgr.path2id["sounds/a.wav"]; ok {
-		t.Fatalf("path2id still contains stopped playback %d", first)
+	if _, ok := mgr.current[soundPlaybackKey{path: "sounds/a.wav"}]; ok {
+		t.Fatalf("current still contains stopped playback %d", first)
 	}
-	if mgr.path2id["sounds/b.wav"] != second {
-		t.Fatalf("path2id = %+v, want playback %d", mgr.path2id["sounds/b.wav"], second)
+	if mgr.current[soundPlaybackKey{path: "sounds/b.wav"}] != second {
+		t.Fatalf("current = %+v, want playback %d", mgr.current[soundPlaybackKey{path: "sounds/b.wav"}], second)
 	}
 	if len(backend.pauses) != 1 || backend.pauses[0] != second {
 		t.Fatalf("Pause calls = %+v, want [%d]", backend.pauses, second)
@@ -817,8 +890,8 @@ func TestSoundManagerPruneStoppedIDsRemovesStalePathEntries(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	first := mgr.Play(1, "sounds/a.wav", false, false, 0, 0, 0)
-	second := mgr.Play(1, "sounds/a.wav", false, false, 0, 0, 0)
+	first := mgr.Play(1, "sounds/a.wav", false, false, nil, 0, 0)
+	second := mgr.Play(1, "sounds/a.wav", false, false, nil, 0, 0)
 	backend.playing[first] = false
 
 	live := mgr.PruneStoppedIDs([]int64{first, second})
@@ -826,8 +899,8 @@ func TestSoundManagerPruneStoppedIDsRemovesStalePathEntries(t *testing.T) {
 	if len(live) != 1 || live[0] != second {
 		t.Fatalf("live = %+v, want [%d]", live, second)
 	}
-	if mgr.path2id["sounds/a.wav"] != second {
-		t.Fatalf("path2id = %+v, want only second playback %d", mgr.path2id["sounds/a.wav"], second)
+	if mgr.current[soundPlaybackKey{path: "sounds/a.wav"}] != second {
+		t.Fatalf("current = %+v, want only second playback %d", mgr.current[soundPlaybackKey{path: "sounds/a.wav"}], second)
 	}
 }
 
@@ -836,7 +909,7 @@ func TestSoundManagerRestartIDKeepsTrackedPlayback(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(1, "sounds/a.wav", true, false, 0, 0, 0)
+	id := mgr.Play(1, "sounds/a.wav", true, false, nil, 0, 0)
 
 	if !mgr.RestartID(id) {
 		t.Fatalf("RestartID(%d) = false, want true", id)
@@ -844,8 +917,8 @@ func TestSoundManagerRestartIDKeepsTrackedPlayback(t *testing.T) {
 	if len(backend.restarts) != 1 || backend.restarts[0] != id {
 		t.Fatalf("restart calls = %+v, want [%d]", backend.restarts, id)
 	}
-	if mgr.path2id["sounds/a.wav"] != id {
-		t.Fatalf("path2id = %+v, want [%d]", mgr.path2id["sounds/a.wav"], id)
+	if mgr.current[soundPlaybackKey{path: "sounds/a.wav"}] != id {
+		t.Fatalf("current = %+v, want [%d]", mgr.current[soundPlaybackKey{path: "sounds/a.wav"}], id)
 	}
 }
 
@@ -854,14 +927,14 @@ func TestSoundManagerRestartIDPrunesStalePlayback(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(1, "sounds/a.wav", true, false, 0, 0, 0)
+	id := mgr.Play(1, "sounds/a.wav", true, false, nil, 0, 0)
 	backend.playing[id] = false
 
 	if mgr.RestartID(id) {
 		t.Fatalf("RestartID(%d) = true, want false for stale playback", id)
 	}
-	if _, ok := mgr.path2id["sounds/a.wav"]; ok {
-		t.Fatalf("path2id still contains stale playback %d", id)
+	if _, ok := mgr.current[soundPlaybackKey{path: "sounds/a.wav"}]; ok {
+		t.Fatalf("current still contains stale playback %d", id)
 	}
 }
 
@@ -871,10 +944,10 @@ func TestSoundManagerFailedAndAlreadyFinishedPlayback(t *testing.T) {
 			backend := &immediateSoundManagerBackend{id: id}
 			var mgr soundManager
 			mgr.Init(backend)
-			if got := mgr.Play(1, "sound", false, true, 0, 0, 0); got != id {
+			if got := mgr.Play(1, "sound", false, true, nil, 0, 0); got != id {
 				t.Fatalf("play=%d,want%d", got, id)
 			}
-			if len(mgr.playbacks) != 0 || len(mgr.path2id) != 0 || len(mgr.obj2ids) != 0 {
+			if len(mgr.playbacks) != 0 || len(mgr.current) != 0 || len(mgr.obj2ids) != 0 {
 				t.Fatal("failed/completed playback remained tracked")
 			}
 		})
@@ -1027,7 +1100,7 @@ func TestSoundManagerCloneAndInvalidPlayback(t *testing.T) {
 	if mgr.RestartID(invalidPlaybackID) || mgr.IsPlaying(invalidPlaybackID) || len(backend.stops) != 0 || len(backend.destroys) != 0 {
 		t.Fatal("invalid identifiers reached backend")
 	}
-	id := mgr.Play(9, "sound", false, false, 0, 0, 0)
+	id := mgr.Play(9, "sound", false, false, nil, 0, 0)
 	if !mgr.IsPlaying(id) {
 		t.Fatal("live playback reported stopped")
 	}
@@ -1085,8 +1158,8 @@ func TestSoundManagerReleaseSoundDefersDestroyUntilAllPlaybackStops(t *testing.T
 	var mgr soundManager
 	mgr.Init(backend)
 
-	first := mgr.Play(13, "sounds/a.wav", false, false, 0, 0, 0)
-	second := mgr.Play(13, "sounds/b.wav", false, false, 0, 0, 0)
+	first := mgr.Play(13, "sounds/a.wav", false, false, nil, 0, 0)
+	second := mgr.Play(13, "sounds/b.wav", false, false, nil, 0, 0)
 	mgr.Pause("sounds/b.wav")
 
 	mgr.ReleaseSound(13)
@@ -1116,7 +1189,7 @@ func TestSoundManagerReleaseSoundDoesNotDestroyPendingSoundTwice(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(13, "sounds/a.wav", false, false, 0, 0, 0)
+	id := mgr.Play(13, "sounds/a.wav", false, false, nil, 0, 0)
 
 	mgr.ReleaseSound(13)
 	backend.playing[id] = false
@@ -1134,7 +1207,7 @@ func TestSoundManagerReleaseSoundStopsLoopedPlaybackBeforeDestroy(t *testing.T) 
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(13, "sounds/loop.wav", true, false, 0, 0, 0)
+	id := mgr.Play(13, "sounds/loop.wav", true, false, nil, 0, 0)
 	mgr.Pause("sounds/loop.wav")
 
 	mgr.ReleaseSound(13)
@@ -1156,8 +1229,8 @@ func TestSoundManagerReleaseSoundStopsLoopsAndDefersOneShots(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	loopID := mgr.Play(13, "sounds/loop.wav", true, false, 0, 0, 0)
-	oneShotID := mgr.Play(13, "sounds/hit.wav", false, false, 0, 0, 0)
+	loopID := mgr.Play(13, "sounds/loop.wav", true, false, nil, 0, 0)
+	oneShotID := mgr.Play(13, "sounds/hit.wav", false, false, nil, 0, 0)
 
 	mgr.ReleaseSound(13)
 
@@ -1188,7 +1261,7 @@ func TestSoundManagerStopPathDestroysPendingReleasedSound(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(13, "sounds/a.wav", false, false, 0, 0, 0)
+	id := mgr.Play(13, "sounds/a.wav", false, false, nil, 0, 0)
 	mgr.ReleaseSound(13)
 
 	mgr.Stop("sounds/a.wav")
@@ -1207,7 +1280,7 @@ func TestSoundManagerStopIDDestroysPendingReleasedSound(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	id := mgr.Play(13, "sounds/a.wav", false, false, 0, 0, 0)
+	id := mgr.Play(13, "sounds/a.wav", false, false, nil, 0, 0)
 	mgr.ReleaseSound(13)
 
 	mgr.StopID(id)
@@ -1226,9 +1299,9 @@ func TestSoundManagerStopAllDestroysPendingReleasedSounds(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 
-	mgr.Play(13, "sounds/a.wav", false, false, 0, 0, 0)
-	mgr.Play(14, "sounds/b.wav", false, false, 0, 0, 0)
-	mgr.Play(15, "sounds/c.wav", false, false, 0, 0, 0)
+	mgr.Play(13, "sounds/a.wav", false, false, nil, 0, 0)
+	mgr.Play(14, "sounds/b.wav", false, false, nil, 0, 0)
+	mgr.Play(15, "sounds/c.wav", false, false, nil, 0, 0)
 	mgr.ReleaseSound(13)
 	mgr.ReleaseSound(14)
 	mgr.StopAll()
@@ -1248,7 +1321,7 @@ func TestSoundManagerStopAllBeforeInitialization(t *testing.T) {
 	mgr.StopAll()
 	backend := &soundManagerTestBackend{}
 	mgr.Init(backend)
-	id := mgr.Play(13, "sound.wav", false, false, 0, 0, 0)
+	id := mgr.Play(13, "sound.wav", false, false, nil, 0, 0)
 	if !backend.IsPlaying(id) {
 		t.Fatal("initialization after stop did not restore playback")
 	}
@@ -1263,7 +1336,7 @@ func TestSoundManagerCanReplayAfterRepeatedStopAll(t *testing.T) {
 	var mgr soundManager
 	mgr.Init(backend)
 	for round := 1; round <= 3; round++ {
-		id := mgr.Play(13, "sound.wav", false, false, 0, 0, 0)
+		id := mgr.Play(13, "sound.wav", false, false, nil, 0, 0)
 		mgr.ReleaseSound(13)
 		mgr.StopAll()
 		mgr.StopAll()
@@ -1292,8 +1365,8 @@ func TestSoundManagerPlaybackRemovalFinalizesOnlyReleasedSound(t *testing.T) {
 			backend := &soundManagerTestBackend{}
 			var mgr soundManager
 			mgr.Init(backend)
-			id := mgr.Play(13, "released.wav", false, false, 0, 0, 0)
-			other := mgr.Play(14, "retained.wav", false, false, 0, 0, 0)
+			id := mgr.Play(13, "released.wav", false, false, nil, 0, 0)
+			other := mgr.Play(14, "retained.wav", false, false, nil, 0, 0)
 			mgr.ReleaseSound(13)
 			backend.playing[id] = false
 			remove.run(&mgr, id)
@@ -1301,7 +1374,7 @@ func TestSoundManagerPlaybackRemovalFinalizesOnlyReleasedSound(t *testing.T) {
 			if !slices.Equal(backend.destroys, []engine.Object{13}) {
 				t.Fatalf("DestroyAudio calls = %v, want [13]", backend.destroys)
 			}
-			if len(mgr.path2id) != 1 || mgr.path2id["retained.wav"] != other ||
+			if len(mgr.current) != 1 || mgr.current[soundPlaybackKey{path: "retained.wav"}] != other ||
 				len(mgr.playbacks) != 1 || mgr.playbacks[other].soundObj != 14 ||
 				len(mgr.obj2ids) != 1 || !slices.Equal(mgr.obj2ids[14], []int64{other}) ||
 				len(mgr.pendingDestroy) != 0 || !backend.IsPlaying(other) {
@@ -1315,10 +1388,10 @@ func TestSoundManagerPlaybackRemovalFinalizesOnlyReleasedSound(t *testing.T) {
 
 func assertSoundManagerNoTracking(t *testing.T, mgr *soundManager) {
 	t.Helper()
-	if len(mgr.path2id) != 0 || len(mgr.obj2ids) != 0 || len(mgr.playbacks) != 0 || len(mgr.pendingDestroy) != 0 {
+	if len(mgr.current) != 0 || len(mgr.obj2ids) != 0 || len(mgr.playbacks) != 0 || len(mgr.pendingDestroy) != 0 {
 		t.Fatalf(
-			"manager tracking not cleared: path2id=%+v obj2ids=%+v playbacks=%+v pendingDestroy=%+v",
-			mgr.path2id,
+			"manager tracking not cleared: current=%+v obj2ids=%+v playbacks=%+v pendingDestroy=%+v",
+			mgr.current,
 			mgr.obj2ids,
 			mgr.playbacks,
 			mgr.pendingDestroy,

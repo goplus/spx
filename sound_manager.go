@@ -47,21 +47,28 @@ type soundBackend interface {
 
 type soundManager struct {
 	backend        soundBackend
-	path2id        map[string]int64
+	current        map[soundPlaybackKey]int64
 	obj2ids        map[engine.Object][]int64
 	playbacks      map[int64]soundPlaybackInfo
 	pendingDestroy map[engine.Object]struct{}
 }
 
-type soundPlaybackInfo struct {
+// Scratch gives the stage and each original sprite a sound bank. Clones
+// share their original's bank, even when they have their own audio effects.
+type soundPlaybackKey struct {
+	original *SpriteImpl
 	path     string
+}
+
+type soundPlaybackInfo struct {
+	key      soundPlaybackKey
 	soundObj engine.Object
 	loop     bool
 }
 
 func (m *soundManager) Init(backend soundBackend) {
 	m.backend = backend
-	m.path2id = make(map[string]int64)
+	m.current = make(map[soundPlaybackKey]int64)
 	m.obj2ids = make(map[engine.Object][]int64)
 	m.playbacks = make(map[int64]soundPlaybackInfo)
 	m.pendingDestroy = make(map[engine.Object]struct{})
@@ -93,20 +100,32 @@ func (m *soundManager) ReleaseSound(soundObj engine.Object) {
 }
 
 func (m *soundManager) Pause(path string) {
-	if id := m.pruneDeadID(path); id != invalidPlaybackID {
-		m.backend.Pause(id)
-	}
+	m.forEachPlaying(path, soundBackend.Pause)
 }
 
 func (m *soundManager) Resume(path string) {
-	if id := m.pruneDeadID(path); id != invalidPlaybackID {
-		m.backend.Resume(id)
+	m.forEachPlaying(path, soundBackend.Resume)
+}
+
+func (m *soundManager) forEachPlaying(path string, action func(soundBackend, int64)) {
+	for key, id := range m.current {
+		if key.path != path {
+			continue
+		}
+		if m.backend.IsPlaying(id) {
+			action(m.backend, id)
+		} else {
+			m.removeID(id)
+		}
 	}
 }
 
 func (m *soundManager) Stop(path string) {
-	m.StopID(m.path2id[path])
-	delete(m.path2id, path)
+	for key, id := range m.current {
+		if key.path == path {
+			m.StopID(id)
+		}
+	}
 }
 
 func (m *soundManager) StopID(id int64) {
@@ -154,35 +173,37 @@ func (m *soundManager) Play(
 	soundObj engine.Object,
 	path string,
 	isLoop, isWait bool,
-	owner engine.Object,
+	sprite *SpriteImpl,
 	attenuation, maxDistance float64,
 ) int64 {
-	if attenuation == 0 {
-		owner = invalidSoundObject
+	key := soundPlaybackKey{path: path}
+	var owner engine.Object
+	if sprite != nil {
+		key.original = sprite.originalSprite()
+		if attenuation != 0 && sprite.runtimeState.proxy != nil {
+			owner = sprite.runtimeState.proxy.Id
+		}
 	}
 
-	// Scratch keeps one player per sound. Replaying the same sound stops its
-	// current playback before starting it again instead of mixing both plays.
-	m.Stop(path)
+	m.StopID(m.current[key])
 	curID := m.backend.PlayWithAttenuation(soundObj, engine.ToAssetPath(path), owner, attenuation, maxDistance)
 	if curID == invalidPlaybackID {
 		return invalidPlaybackID
 	}
-	m.trackPlayback(curID, path, soundObj, isLoop)
-	m.path2id[path] = curID
+	m.trackPlayback(curID, key, soundObj, isLoop)
 	if isLoop {
 		m.backend.SetLoop(curID, true)
 	} else if isWait {
 		for m.backend.IsPlaying(curID) {
 			engine.WaitNextFrame()
 		}
-		m.pruneDeadID(path)
+		m.removeID(curID)
 	}
 	return curID
 }
 
 func (m *soundManager) StopAll() {
-	clear(m.path2id)
+	clear(m.current)
 	clear(m.obj2ids)
 	clear(m.playbacks)
 	if m.backend != nil {
@@ -197,8 +218,10 @@ func (m *soundManager) Update() {
 	if m.backend == nil {
 		return
 	}
-	for path := range m.path2id {
-		m.pruneDeadID(path)
+	for id := range m.playbacks {
+		if !m.backend.IsPlaying(id) {
+			m.removeID(id)
+		}
 	}
 }
 
@@ -246,22 +269,10 @@ func (m *soundManager) destroyReleasedSoundIfIdle(soundObj engine.Object) {
 	m.backend.DestroyAudio(soundObj)
 }
 
-func (m *soundManager) pruneDeadID(path string) int64 {
-	id := m.path2id[path]
-	if id != invalidPlaybackID && m.backend.IsPlaying(id) {
-		return id
-	}
-	m.removeID(id)
-	delete(m.path2id, path)
-	return invalidPlaybackID
-}
-
-func (m *soundManager) trackPlayback(id int64, path string, soundObj engine.Object, loop bool) {
-	if id == invalidPlaybackID {
-		return
-	}
+func (m *soundManager) trackPlayback(id int64, key soundPlaybackKey, soundObj engine.Object, loop bool) {
+	m.current[key] = id
 	m.playbacks[id] = soundPlaybackInfo{
-		path:     path,
+		key:      key,
 		soundObj: soundObj,
 		loop:     loop,
 	}
@@ -273,8 +284,8 @@ func (m *soundManager) removeID(id int64) {
 	if !ok {
 		return
 	}
-	if m.path2id[info.path] == id {
-		delete(m.path2id, info.path)
+	if m.current[info.key] == id {
+		delete(m.current, info.key)
 	}
 	delete(m.playbacks, id)
 	m.dropSoundPlaybackID(info.soundObj, id)
