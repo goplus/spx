@@ -418,6 +418,8 @@ func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
 	isolateInterpreter(t)
 	ctx := NewContext(ixgo.SupportMultipleInterp)
 	ctx.Lookup = nil
+	// The browser has no Go source directories. Node can read the host GOROOT.
+	ctx.BuildContext.IsDir = func(string) bool { return false }
 	if err := Init(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -425,13 +427,15 @@ func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
 		t.Error("compile error requested an engine reset")
 		return nil
 	})
-	build := js.Global().Get("ispx_build")
-	bad := map[string]any{"main.spx": copyBytesToJS([]byte("import _ \"syscall/js\"\n"))}
-	if message := assertJSError(t, build.Invoke(bad)); !strings.Contains(message, "main.spx:") || !strings.Contains(message, "not found package") {
-		t.Fatalf("build error = %q, want unresolved import at source position", message)
+	build := func(filename, source string) any {
+		files := js.ValueOf(map[string]any{filename: copyBytesToJS([]byte(source))})
+		return ispxBuild([]js.Value{files})
 	}
-	good := map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))}
-	if result := build.Invoke(good); !result.IsNull() {
+	result := build("main.spx", "import _ \"syscall/js\"\n")
+	if err, ok := result.(error); !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
+		t.Fatalf("build error = %v, want unresolved import at source position", result)
+	}
+	if result := build("main.xgo", "func main() {}\n"); result != nil {
 		t.Fatalf("build corrected game: %v", result)
 	}
 	if code, err := Run(); code != 0 || err != nil {
