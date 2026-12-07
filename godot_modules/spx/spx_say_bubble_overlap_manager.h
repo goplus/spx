@@ -30,24 +30,40 @@
 #ifndef SPX_SAY_BUBBLE_OVERLAP_MANAGER_H
 #define SPX_SAY_BUBBLE_OVERLAP_MANAGER_H
 
+#include "core/math/rect2.h"
+#include "core/templates/vector.h"
+
 #include <cstdint>
 
 class Control;
 class SpxSayBubble;
 
+namespace spx_say_bubble_overlap {
+
+struct BubbleLayout {
+	int key = 0;
+	Rect2 rect;
+	int layer = 0;
+	int64_t speech_sequence = 0;
+};
+
+Vector<int> resolve_draw_order(
+		const Vector<BubbleLayout> &p_bubbles, int p_speaker_key);
+
+} // namespace spx_say_bubble_overlap
+
 class SpxSayBubbleOverlapManager {
 public:
 	void request_promotion(SpxSayBubble *p_bubble, int64_t p_speech_sequence);
-	bool apply_requested_promotion(SpxSayBubble *p_bubble);
+	bool apply_requested_promotion(SpxSayBubble *p_bubble,
+			bool p_source_layout_pending = false);
 	bool is_promotion_pending() const;
 
 private:
 	bool has_bubble_in_front(SpxSayBubble *p_bubble) const;
-	bool has_pending_content_layout_in_front(SpxSayBubble *p_bubble) const;
 	Control *find_visible_variant(SpxSayBubble *p_bubble) const;
 	bool promotion_requested = false;
 	bool wait_for_stable_layout = false;
-	int pending_content_layout_waits = 0;
 	int64_t requested_speech_sequence = 0;
 };
 

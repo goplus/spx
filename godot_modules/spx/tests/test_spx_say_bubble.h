@@ -573,6 +573,42 @@ TEST_CASE("[SceneTree][SPX] Say bubble expands once and restores its ideal width
 	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
 }
 
+TEST_CASE("[SceneTree][SPX] Changing expanded text does not restore the ideal width first") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(40, 50), 60, true);
+	bubble->set_ideal_text_width(60);
+	bubble->set_max_auto_expand_width(260);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	const String prefix =
+			"one two three four five six seven eight nine ten eleven twelve ";
+	bubble->set_label_text(SpxSayBubbleType::LeftSay, prefix + "1",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+	REQUIRE(label->get_custom_minimum_size().x > 60);
+
+	for (int frame = 0; frame < 20; ++frame) {
+		bubble->set_label_text(SpxSayBubbleType::LeftSay,
+				prefix + (frame % 2 == 0 ? "2" : "1"),
+				fixture.next_speech_sequence());
+		SceneTree::get_singleton()->process(0);
+		CHECK(label->get_custom_minimum_size().x > 60);
+	}
+
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x > 60);
+	CHECK(label->get_max_lines_visible() == -1);
+
+	bubble->set_label_text(SpxSayBubbleType::LeftSay, "short",
+			fixture.next_speech_sequence());
+	SceneTree::get_singleton()->process(0);
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(60));
+
+	bubble->set_label_text(SpxSayBubbleType::LeftSay, prefix + "1",
+			fixture.next_speech_sequence());
+	SceneTree::get_singleton()->process(0);
+	CHECK(label->get_custom_minimum_size().x > 60);
+}
+
 TEST_CASE("[SceneTree][SPX] Truncated text retries expansion when horizontal room returns") {
 	SayBubbleFixture fixture;
 	fixture.viewport->set_size(Size2i(320, 240));
@@ -714,6 +750,28 @@ TEST_CASE("[SceneTree][SPX] Say bubble measures styled RTL uppercase text") {
 			fixture.next_speech_sequence());
 	fixture.flush_layout();
 	CHECK(label->get_line_count() >= 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Say bubble measurement respects custom tab stops") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(20, 165), 160, true);
+	bubble->set_auto_expand_to_fit(false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	Ref<LabelSettings> settings;
+	settings.instantiate();
+	settings->set_font_size(16);
+	settings->set_line_spacing(0);
+	settings->set_paragraph_spacing(25);
+	label->set_label_settings(settings);
+	PackedFloat32Array tab_stops;
+	tab_stops.push_back(110);
+	label->set_tab_stops(tab_stops);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"a\tb\tc\nd\ne\nf\ng\nh", fixture.next_speech_sequence());
+
+	fixture.flush_layout();
+
+	CHECK(label->get_max_lines_visible() == 5);
 }
 
 TEST_CASE("[SceneTree][SPX] Right bubble narrows toward its left boundary") {
@@ -897,6 +955,104 @@ TEST_CASE("[SceneTree][SPX] Cached layout is discarded when external text change
 	CHECK(label->get_max_lines_visible() == -1);
 }
 
+TEST_CASE("[SPX] Bubble overlap order resolution preserves unrelated order") {
+	using spx_say_bubble_overlap::BubbleLayout;
+
+	struct OrderCase {
+		const char *name;
+		BubbleLayout bubbles[3];
+		int speaker_key;
+		int expected[3];
+	};
+	const OrderCase cases[] = {
+		{
+			"chain overlap",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 100 },
+				{ 1, Rect2(80, 0, 100, 100), 0, 2 },
+				{ 2, Rect2(160, 0, 100, 100), 0, 3 },
+			},
+			0,
+			{ 1, 0, 2 },
+		},
+		{
+			"speaker overlaps two disjoint bubbles",
+			{
+				{ 0, Rect2(0, 0, 260, 100), 0, 100 },
+				{ 1, Rect2(20, 0, 80, 100), 0, 200 },
+				{ 2, Rect2(180, 0, 80, 100), 0, 1 },
+			},
+			0,
+			{ 2, 0, 1 },
+		},
+		{
+			"same-frame speech sequences",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 4 },
+				{ 1, Rect2(0, 0, 100, 100), 0, 5 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 3 },
+			},
+			1,
+			{ 2, 0, 1 },
+		},
+		{
+			"zero-area bubble",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 100 },
+				{ 1, Rect2(0, 0, 0, 100), 0, 200 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 1 },
+			},
+			0,
+			{ 2, 1, 0 },
+		},
+		{
+			"different layers",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 100 },
+				{ 1, Rect2(0, 0, 100, 100), 1, 1 },
+				{ 2, Rect2(200, 0, 100, 100), 0, 2 },
+			},
+			0,
+			{ 0, 1, 2 },
+		},
+		{
+			"missing speaker",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 1 },
+				{ 1, Rect2(0, 0, 100, 100), 0, 2 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 3 },
+			},
+			99,
+			{ 0, 1, 2 },
+		},
+		{
+			"zero-height speaker",
+			{
+				{ 0, Rect2(0, 0, 100, 0), 0, 100 },
+				{ 1, Rect2(0, 0, 100, 100), 0, 1 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 2 },
+			},
+			0,
+			{ 0, 1, 2 },
+		},
+	};
+
+	for (const OrderCase &test_case : cases) {
+		CAPTURE(test_case.name);
+		Vector<BubbleLayout> bubbles;
+		for (const BubbleLayout &bubble : test_case.bubbles) {
+			bubbles.push_back(bubble);
+		}
+		const Vector<int> result =
+			spx_say_bubble_overlap::resolve_draw_order(
+					bubbles, test_case.speaker_key);
+		REQUIRE(result.size() == 3);
+		for (int index = 0; index < result.size(); ++index) {
+			CHECK(result[index] == test_case.expected[index]);
+		}
+	}
+}
+
 TEST_CASE("[SceneTree][SPX] Say bubble moves only above overlapping bubbles in front") {
 	SayBubbleFixture fixture;
 	SpxSayBubble *first =
@@ -1045,6 +1201,115 @@ TEST_CASE("[SceneTree][SPX] Repeated speech does not restart a pending promotion
 
 	CHECK(source->get_index() > blocking->get_index());
 	CHECK(source->get_index() < unrelated->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Continuous source reflow does not block overlap promotion") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 240), 160, true);
+	SpxSayBubble *blocking = fixture.add_bubble(Vector2(120, 240), 160, false);
+	fixture.flush_layout();
+
+	for (int frame = 0; frame < 30 && source->get_index() < blocking->get_index(); ++frame) {
+		source->set_label_text(SpxSayBubbleType::LeftSay,
+				frame % 2 == 0 ? "a" : "a\nb",
+				fixture.next_speech_sequence());
+		SceneTree::get_singleton()->process(0);
+	}
+
+	CHECK(source->get_index() > blocking->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Promotion follows a blocker that expands after moving") {
+	SayBubbleFixture fixture;
+	fixture.viewport->set_size(Size2i(320, 240));
+	SpxSayBubble *source = fixture.add_bubble(Vector2(281, 130), 100, false);
+	source->set_label_text(SpxSayBubbleType::RightSay, "source",
+			fixture.next_speech_sequence());
+	SpxSayBubble *blocking = fixture.add_bubble(Vector2(140, 130), 160, true);
+	blocking->set_max_auto_expand_width(260);
+	blocking->set_label_text(SpxSayBubbleType::LeftSay,
+			"one two three four five six seven eight nine ten eleven twelve "
+			"thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty",
+			blocking->get_speech_sequence());
+	fixture.flush_layout();
+
+	blocking->set_position(Vector2(20, 130));
+	Control *source_variant = SayBubbleFixture::variant(
+			source, SpxSayBubbleType::RightSay);
+	Control *blocking_variant = SayBubbleFixture::variant(
+			blocking, SpxSayBubbleType::LeftSay);
+	const Rect2 old_blocking_rect = blocking_variant->get_global_rect();
+	const real_t source_shift = old_blocking_rect.get_end().x + 1.0 -
+			source_variant->get_global_rect().position.x;
+	source->set_position(source->get_position() + Vector2(source_shift, 0));
+	REQUIRE_FALSE(source_variant->get_global_rect().intersects(old_blocking_rect));
+	source->set_label_text(SpxSayBubbleType::RightSay, "source",
+			fixture.next_speech_sequence());
+
+	for (int frame = 0; frame < 30 && source->get_index() < blocking->get_index(); ++frame) {
+		SceneTree::get_singleton()->process(0);
+	}
+
+	const Rect2 expanded_blocking_rect = blocking_variant->get_global_rect();
+	REQUIRE(expanded_blocking_rect.size.x > old_blocking_rect.size.x + 1.0);
+	REQUIRE(source_variant->get_global_rect().intersects(expanded_blocking_rect));
+	CHECK(source->get_index() > blocking->get_index());
+}
+
+TEST_CASE("[SceneTree][SPX] Overlap component preserves every speech order constraint") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_bubble(Vector2(100, 180), 260, false);
+	SpxSayBubble *newer = fixture.add_bubble(Vector2(80, 180), 80, false);
+	SpxSayBubble *older = fixture.add_bubble(Vector2(300, 180), 80, false);
+	newer->set_label_text(SpxSayBubbleType::LeftSay,
+			SayBubbleFixture::label(newer, SpxSayBubbleType::LeftSay)->get_text(), 200);
+	fixture.flush_layout();
+
+	const Rect2 source_rect = SayBubbleFixture::variant(
+			source, SpxSayBubbleType::LeftSay)->get_global_rect();
+	const Rect2 newer_rect = SayBubbleFixture::variant(
+			newer, SpxSayBubbleType::LeftSay)->get_global_rect();
+	const Rect2 older_rect = SayBubbleFixture::variant(
+			older, SpxSayBubbleType::LeftSay)->get_global_rect();
+	REQUIRE(source_rect.intersects(newer_rect));
+	REQUIRE(source_rect.intersects(older_rect));
+	REQUIRE_FALSE(newer_rect.intersects(older_rect));
+
+	SpxSayBubbleOverlapManager manager;
+	manager.request_promotion(source, 100);
+	CHECK_FALSE(manager.apply_requested_promotion(source));
+	CHECK(manager.apply_requested_promotion(source));
+
+	CHECK(older->get_index() == 0);
+	CHECK(source->get_index() == 1);
+	CHECK(newer->get_index() == 2);
+}
+
+TEST_CASE("[SceneTree][SPX] Promotion preserves the order of nonoverlapping bubbles") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *speaker = fixture.add_bubble(Vector2(20, 180), 100, false);
+	SpxSayBubble *middle = fixture.add_bubble(Vector2(100, 180), 100, false);
+	SpxSayBubble *front = fixture.add_bubble(Vector2(180, 180), 100, false);
+	fixture.flush_layout();
+
+	const Rect2 speaker_rect = SayBubbleFixture::variant(
+			speaker, SpxSayBubbleType::LeftSay)->get_global_rect();
+	const Rect2 middle_rect = SayBubbleFixture::variant(
+			middle, SpxSayBubbleType::LeftSay)->get_global_rect();
+	const Rect2 front_rect = SayBubbleFixture::variant(
+			front, SpxSayBubbleType::LeftSay)->get_global_rect();
+	REQUIRE(speaker_rect.intersects(middle_rect));
+	REQUIRE(middle_rect.intersects(front_rect));
+	REQUIRE_FALSE(speaker_rect.intersects(front_rect));
+
+	SpxSayBubbleOverlapManager manager;
+	manager.request_promotion(speaker, 100);
+	CHECK_FALSE(manager.apply_requested_promotion(speaker));
+	CHECK(manager.apply_requested_promotion(speaker));
+
+	CHECK(middle->get_index() == 0);
+	CHECK(speaker->get_index() == 1);
+	CHECK(front->get_index() == 2);
 }
 
 TEST_CASE("[SceneTree][SPX] Promotion waits for a pending bubble that grows into overlap") {

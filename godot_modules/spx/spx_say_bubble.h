@@ -72,6 +72,7 @@ private:
 	void queue_preferred_layout_refit_callback();
 	void perform_layout_callback();
 	bool has_pending_content_layout() const;
+	bool has_pending_layout() const;
 
 protected:
 	static void _bind_methods();

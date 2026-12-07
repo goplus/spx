@@ -162,6 +162,7 @@ namespace spx_say_bubble_detail
 					paragraph->set_break_flags(break_flags);
 					paragraph->set_line_spacing(line_spacing);
 					paragraph->add_string(paragraph_text, font, font_size, p_label->get_language());
+					paragraph->tab_align(p_label->get_tab_stops());
 					paragraphs.push_back(paragraph);
 					empty_paragraphs.push_back(paragraph_text.is_empty());
 				}
@@ -400,20 +401,8 @@ namespace spx_say_bubble_detail
 				const real_t wrap_width =
 					MAX(config::MINIMUM_TEXT_WIDTH, MAX(minimum_size.x, p_label->get_size().x));
 
-				FullDisplayRequirement requirement;
-				requirement.valid = true;
-				requirement.variant_id = p_variant->get_instance_id();
-				requirement.label_id = p_label->get_instance_id();
-				requirement.text = p_label->get_text();
-				requirement.wrap_width = wrap_width;
-
-				// Rebuild the full height because container sizing is deferred.
-				const Size2 decoration_size(
-					MAX((real_t)0.0, p_variant->get_size().x - p_label->get_size().x),
-					MAX((real_t)0.0, p_variant->get_size().y - p_label->get_size().y));
-				requirement.outer_size =
-					Size2(decoration_size.x + wrap_width,
-						decoration_size.y + p_full_text_height);
+				const FullDisplayRequirement requirement = make_requirement(
+					p_variant, p_label, wrap_width, p_full_text_height);
 
 				current_requirement = requirement;
 				if (Math::is_equal_approx(wrap_width, p_ideal_text_width))
@@ -421,6 +410,17 @@ namespace spx_say_bubble_detail
 					ideal_requirement = requirement;
 					ideal_probe_attempted = true;
 				}
+			}
+
+			void remember_ideal(Control *p_variant, Label *p_label,
+					real_t p_ideal_text_width, real_t p_full_text_height)
+			{
+				ERR_FAIL_NULL(p_variant); // GCOVR_EXCL_BR_LINE
+				ERR_FAIL_NULL(p_label); // GCOVR_EXCL_BR_LINE
+
+				ideal_requirement = make_requirement(
+					p_variant, p_label, p_ideal_text_width, p_full_text_height);
+				ideal_probe_attempted = true;
 			}
 
 			bool matches(const FullDisplayRequirement &p_requirement, Control *p_variant,
@@ -444,6 +444,27 @@ namespace spx_say_bubble_detail
 			}
 
 		private:
+			static FullDisplayRequirement make_requirement(
+					Control *p_variant, Label *p_label, real_t p_wrap_width,
+					real_t p_full_text_height)
+			{
+				FullDisplayRequirement requirement;
+				requirement.valid = true;
+				requirement.variant_id = p_variant->get_instance_id();
+				requirement.label_id = p_label->get_instance_id();
+				requirement.text = p_label->get_text();
+				requirement.wrap_width = p_wrap_width;
+
+				// Rebuild the full height because container sizing is deferred.
+				const Size2 decoration_size(
+					MAX((real_t)0.0, p_variant->get_size().x - p_label->get_size().x),
+					MAX((real_t)0.0, p_variant->get_size().y - p_label->get_size().y));
+				requirement.outer_size =
+					Size2(decoration_size.x + p_wrap_width,
+						decoration_size.y + p_full_text_height);
+				return requirement;
+			}
+
 			bool ideal_probe_attempted = false;
 			FullDisplayRequirement current_requirement;
 			FullDisplayRequirement ideal_requirement;
@@ -662,6 +683,7 @@ public:
 	void queue_layout();
 	void perform_layout();
 	bool has_pending_content_layout() const;
+	bool has_pending_layout() const;
 
 private:
 	Control *find_active_variant(Label *&r_label) const;
@@ -747,6 +769,11 @@ void SpxSayBubble::perform_layout_callback()
 bool SpxSayBubble::has_pending_content_layout() const
 {
 	return data->has_pending_content_layout();
+}
+
+bool SpxSayBubble::has_pending_layout() const
+{
+	return data->has_pending_layout();
 }
 
 void SpxSayBubble::Internal::notification(int p_what)
@@ -966,11 +993,13 @@ void SpxSayBubble::Internal::perform_layout()
 	else
 	{
 		content_layout_pending = false;
-		overlap_manager.apply_requested_promotion(owner);
-		if (overlap_manager.is_promotion_pending())
-		{
-			queue_layout();
-		}
+	}
+
+	overlap_manager.apply_requested_promotion(
+		owner, layout_changed || content_layout_pending);
+	if (overlap_manager.is_promotion_pending())
+	{
+		queue_layout();
 	}
 }
 
@@ -979,29 +1008,19 @@ bool SpxSayBubble::Internal::has_pending_content_layout() const
 	return content_layout_pending;
 }
 
+bool SpxSayBubble::Internal::has_pending_layout() const
+{
+	return layout_queued || layout_running;
+}
+
 bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred_layout(
 	Control *p_owner, Control *p_variant, Label *p_label,
 	bool &preferred_layout_refit_requested)
 {
-	if (new_content_layout_pending)
-	{
-		new_content_layout_pending = false;
-		layout_state::LabelLayoutTarget target =
-			layout_state::LabelLayoutTarget::capture(p_label);
-		target.autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
-		target.max_lines_visible = -1;
-		target.overrun_behavior = TextServer::OVERRUN_NO_TRIMMING;
-		target.minimum_size = Size2(ideal_text_width, authored_minimum_height);
-		if (target.apply(p_label))
-		{
-			preferred_layout_refit_requested = true;
-			return true;
-		}
-	}
-
 	bool changed = false;
 	bool needs_remeasure = false;
-	if (p_label->get_autowrap_mode() == TextServer::AUTOWRAP_OFF)
+	if (!new_content_layout_pending &&
+		p_label->get_autowrap_mode() == TextServer::AUTOWRAP_OFF)
 	{
 		layout_state::LabelLayoutTarget target =
 			layout_state::LabelLayoutTarget::capture(p_label);
@@ -1016,6 +1035,21 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 	if (!viewport_layout::Geometry::capture(
 			p_owner, p_variant, p_label, context))
 	{
+		if (new_content_layout_pending)
+		{
+			new_content_layout_pending = false;
+			layout_state::LabelLayoutTarget target =
+				layout_state::LabelLayoutTarget::capture(p_label);
+			target.autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
+			target.max_lines_visible = -1;
+			target.overrun_behavior = TextServer::OVERRUN_NO_TRIMMING;
+			target.minimum_size = Size2(ideal_text_width, authored_minimum_height);
+			if (target.apply(p_label))
+			{
+				preferred_layout_refit_requested = true;
+				return true;
+			}
+		}
 		return false;
 	}
 
@@ -1083,6 +1117,43 @@ bool spx_say_bubble_detail::layout_engine::TextViewportFitter::restore_preferred
 		maximum_expanded_width = MIN(
 			maximum_expanded_width,
 			MAX(ideal_text_width, max_auto_expand_width));
+	}
+
+	if (new_content_layout_pending)
+	{
+		new_content_layout_pending = false;
+		real_t initial_width = MIN(available_width, ideal_text_width);
+		text_layout::TextMeasurer text_measurer(p_label);
+		const real_t ideal_text_height =
+			text_measurer.measure_text_height(ideal_text_width);
+		full_display_cache.remember_ideal(
+			p_variant, p_label, ideal_text_width, ideal_text_height);
+
+		if (auto_expand_to_fit &&
+			ideal_text_height > available_text_height + CMP_EPSILON &&
+			maximum_expanded_width > initial_width + CMP_EPSILON)
+		{
+			const real_t measured_width = text_measurer.find_minimum_width(
+				initial_width + 1.0, maximum_expanded_width,
+				available_text_height);
+			if (measured_width > initial_width + CMP_EPSILON)
+			{
+				initial_width = measured_width;
+				expanded_text_width = measured_width;
+			}
+		}
+
+		layout_state::LabelLayoutTarget target =
+			layout_state::LabelLayoutTarget::capture(p_label);
+		target.autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
+		target.max_lines_visible = -1;
+		target.overrun_behavior = TextServer::OVERRUN_NO_TRIMMING;
+		target.minimum_size = Size2(initial_width, authored_minimum_height);
+		if (target.apply(p_label))
+		{
+			preferred_layout_refit_requested = true;
+			return true;
+		}
 	}
 
 	if (expanded_text_width > ideal_text_width && // GCOVR_EXCL_BR_LINE
