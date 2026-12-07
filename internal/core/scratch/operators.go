@@ -117,13 +117,12 @@ func compare(v1, v2 any, nanAsText bool) int {
 	v1, v2 = UnwrapValue(v1), UnwrapValue(v2)
 	if n1, n2, ok := comparisonNumbers(v1, v2); ok {
 		switch {
-		case nanAsText && (math.IsNaN(n1) || math.IsNaN(n2)):
-			return compareStrings(v1, v2)
 		case n1 < n2:
 			return -1
 		case n1 > n2:
 			return 1
-		default:
+		case n1 == n2 || !nanAsText:
+			// Legacy Compare also returns zero for unordered numbers (NaN).
 			return 0
 		}
 	}
@@ -170,9 +169,6 @@ func comparisonNumbers(v1, v2 any) (float64, float64, bool) {
 
 func comparisonNumber(value any) (float64, bool) {
 	if text, ok := value.(string); ok {
-		if trimNumberSpace(text) == "" {
-			return 0, false
-		}
 		return parseNumber(text)
 	}
 	return toFloat64(value)

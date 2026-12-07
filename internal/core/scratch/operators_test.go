@@ -286,6 +286,7 @@ func TestCompareAndEqual(t *testing.T) {
 		{"two ULPs", NewValue(twoULPs), 116, 1, true},
 		{"three ULPs", NewValue(threeULPs), 116, 1, false},
 		{"NaN retains comparison behavior", math.NaN(), math.NaN(), 0, false},
+		{"NaN and a finite number", math.NaN(), 1, 0, false},
 		{"same infinity", math.Inf(1), math.Inf(1), 0, true},
 	}
 
