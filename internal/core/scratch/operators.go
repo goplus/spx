@@ -94,19 +94,12 @@ func CharAt(s string, idx int) string {
 // ignoring case. It returns -1, 0, or 1 without Equal's numeric tolerance.
 // Value operands are unwrapped once.
 func Compare(v1, v2 any) int {
-	v1, v2 = UnwrapValue(v1), UnwrapValue(v2)
-	if n1, n2, ok := comparisonNumbers(v1, v2); ok {
-		switch {
-		case n1 < n2:
-			return -1
-		case n1 > n2:
-			return 1
-		default:
-			return 0
-		}
-	}
+	return compare(v1, v2, false)
+}
 
-	return compareStrings(v1, v2)
+// CompareExact implements Scratch comparison, with NaN operands compared as text.
+func CompareExact(v1, v2 any) int {
+	return compare(v1, v2, true)
 }
 
 // Equal compares like Compare, allowing up to two ULPs of numeric rounding error.
@@ -118,6 +111,23 @@ func Equal(v1, v2 any) bool {
 		return nearlyEqual(n1, n2)
 	}
 	return compareStrings(v1, v2) == 0
+}
+
+func compare(v1, v2 any, nanAsText bool) int {
+	v1, v2 = UnwrapValue(v1), UnwrapValue(v2)
+	if n1, n2, ok := comparisonNumbers(v1, v2); ok {
+		switch {
+		case n1 < n2:
+			return -1
+		case n1 > n2:
+			return 1
+		case n1 == n2 || !nanAsText:
+			// Legacy Compare also returns zero for unordered numbers (NaN).
+			return 0
+		}
+	}
+
+	return compareStrings(v1, v2)
 }
 
 func compareStrings(v1, v2 any) int {
@@ -159,9 +169,6 @@ func comparisonNumbers(v1, v2 any) (float64, float64, bool) {
 
 func comparisonNumber(value any) (float64, bool) {
 	if text, ok := value.(string); ok {
-		if trimNumberSpace(text) == "" {
-			return 0, false
-		}
 		return parseNumber(text)
 	}
 	return toFloat64(value)

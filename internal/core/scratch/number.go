@@ -25,12 +25,13 @@ import (
 	"unicode"
 )
 
-// parseNumber follows JavaScript Number(string), distinguishing invalid text from zero.
+// parseNumber parses nonblank JavaScript numeric strings. Blank and invalid
+// text return (0, false), so arithmetic callers can still use the zero value.
 func parseNumber(value string) (float64, bool) {
 	value = trimNumberSpace(value)
 	switch value {
 	case "":
-		return 0, true
+		return 0, false
 	case "Infinity", "+Infinity":
 		return math.Inf(1), true
 	case "-Infinity":

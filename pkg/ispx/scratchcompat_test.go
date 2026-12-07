@@ -112,6 +112,9 @@ func main() {
 	if !compat.Equal(number, 3.5) || compat.Compare(items.At(0), "apple") != 0 {
 		panic("wrapped operator arguments")
 	}
+	if compat.Equal(spx.NewValue("116.00000000000001"), 116) || compat.Compare(116.00000000000001, 116) != 1 {
+		panic("exact numeric comparison")
+	}
 	if !compat.Equal("0x10", 16) || compat.Equal("--1", 1) {
 		panic("number coercion")
 	}

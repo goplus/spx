@@ -61,6 +61,22 @@ func TestOperatorDelegation(t *testing.T) {
 	}
 }
 
+func TestExactEquality(t *testing.T) {
+	value := spx.NewValue("116.00000000000001")
+	if scratchcompat.Equal(value, 116) {
+		t.Error("Equal treated distinct numeric operands as equal")
+	}
+	if !value.Equal(116) {
+		t.Error("spx.Value.Equal lost its rounding tolerance")
+	}
+	if got := scratchcompat.Compare(math.NaN(), 1); got != 1 {
+		t.Errorf("Compare(NaN, 1) = %d, want 1", got)
+	}
+	if !scratchcompat.Equal(math.NaN(), math.NaN()) {
+		t.Error("Equal(NaN, NaN) = false, want true")
+	}
+}
+
 func TestCharAtUsesOneBasedIndex(t *testing.T) {
 	for _, tt := range []struct {
 		index int

@@ -286,6 +286,7 @@ func TestCompareAndEqual(t *testing.T) {
 		{"two ULPs", NewValue(twoULPs), 116, 1, true},
 		{"three ULPs", NewValue(threeULPs), 116, 1, false},
 		{"NaN retains comparison behavior", math.NaN(), math.NaN(), 0, false},
+		{"NaN and a finite number", math.NaN(), 1, 0, false},
 		{"same infinity", math.Inf(1), math.Inf(1), 0, true},
 	}
 
@@ -306,6 +307,34 @@ func TestCompareAndEqual(t *testing.T) {
 				t.Fatalf("Equal(%v, %v) = %v, want %v", tt.v1, tt.v2, gotEqual, tt.equal)
 			}
 		})
+	}
+}
+
+func TestCompareExact(t *testing.T) {
+	for _, n := range []float64{0, -1, 1, 116, 1e12, math.MaxFloat64, math.Inf(-1)} {
+		next := math.Nextafter(n, math.Inf(1))
+		if got := CompareExact(n, next); got != -1 {
+			t.Errorf("CompareExact(%g, %g) = %d, want -1", n, next, got)
+		}
+	}
+
+	nan := math.NaN()
+	for _, tt := range []struct {
+		a, b any
+		want int
+	}{
+		{NewValue("116.00000000000001"), 116, 1},
+		{NewValue("116.0"), 116, 0},
+		{nan, 1, 1},
+		{nan, "NaN", 0},
+		{nan, nan, 0},
+	} {
+		if got := CompareExact(tt.a, tt.b); got != tt.want {
+			t.Errorf("CompareExact(%v, %v) = %d, want %d", tt.a, tt.b, got, tt.want)
+		}
+		if got := CompareExact(tt.b, tt.a); got != -tt.want {
+			t.Errorf("CompareExact(%v, %v) = %d, want %d", tt.b, tt.a, got, -tt.want)
+		}
 	}
 }
 
