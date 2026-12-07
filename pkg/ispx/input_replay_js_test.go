@@ -394,6 +394,8 @@ func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
 	isolateInterpreter(t)
 	ctx := ixgo.NewContext(ixgo.SupportMultipleInterp)
 	ctx.Lookup = nil
+	// The browser has no Go source directories. Node's WASM runner can see the host GOROOT.
+	ctx.BuildContext.IsDir = func(string) bool { return false }
 	if err := Init(ctx); err != nil {
 		t.Fatal(err)
 	}
