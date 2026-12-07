@@ -92,7 +92,7 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 //
 // If ctx is nil, a default [ixgo.Context] will be created.
 //
-// A nil ctx.Lookup uses only embedded packages.
+// A nil ctx.Lookup adds no external import directories.
 func Init(ctx *ixgo.Context, options ...InitOption) error {
 	mu.Lock()
 	defer mu.Unlock()

@@ -401,13 +401,13 @@ func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
 		t.Error("compile error requested an engine reset")
 		return nil
 	})
-	build := js.Global().Get("ispx_build")
-	bad := map[string]any{"main.spx": copyBytesToJS([]byte("import _ \"syscall/js\"\n"))}
-	if message := assertJSError(t, build.Invoke(bad)); !strings.Contains(message, "main.spx:") || !strings.Contains(message, "not found package") {
-		t.Fatalf("build error = %q, want unresolved import at source position", message)
+	bad := js.ValueOf(map[string]any{"main.spx": copyBytesToJS([]byte("import _ \"syscall/js\"\n"))})
+	err, ok := ispxBuild(js.Undefined(), []js.Value{bad}).(error)
+	if !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
+		t.Fatalf("build error = %v, want unresolved import at source position", err)
 	}
-	good := map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))}
-	if result := build.Invoke(good); !result.IsNull() {
+	good := js.ValueOf(map[string]any{"main.xgo": copyBytesToJS([]byte("func main() {}\n"))})
+	if result := ispxBuild(js.Undefined(), []js.Value{good}); result != nil {
 		t.Fatalf("build corrected game: %v", result)
 	}
 	if code, err := Run(); code != 0 || err != nil {
