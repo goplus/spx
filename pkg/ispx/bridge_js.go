@@ -252,12 +252,6 @@ func isJSNil(value js.Value) bool {
 	return value.IsUndefined() || value.IsNull()
 }
 
-// lookupImportDir reports the unresolved import to the host and requests a reset.
-func lookupImportDir(_, importPath string) (string, bool) {
-	reportRuntimeError(fmt.Errorf("failed to resolve package import %q", importPath))
-	return "", false
-}
-
 // reportRuntimePanic must be deferred directly by the asynchronous entry point.
 func reportRuntimePanic(operation string) {
 	if r := recover(); r != nil {

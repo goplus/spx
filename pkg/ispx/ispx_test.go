@@ -22,7 +22,6 @@ import (
 	"io"
 	"os"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -102,7 +101,7 @@ func TestInterpreterInit(t *testing.T) {
 				if dir, ok := ctx.Lookup("root", "pkg"); dir != "custom-lookup" || ok {
 					t.Fatalf("custom lookup = %q, %v", dir, ok)
 				}
-			} else if name == "missing lookup" && runtime.GOOS != "js" {
+			} else if name == "missing lookup" {
 				if dir, ok := ixgoCtx.Lookup("root", "missing"); dir != "" || ok {
 					t.Fatalf("default lookup = %q, %v", dir, ok)
 				}

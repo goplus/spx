@@ -26,6 +26,8 @@ SPX_ISPX_PROFILE=base make build-wasm
 
 Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
 
+Both Web interpreter commands explicitly register the ixgo binding for `syscall/js`. Hosts embedding `pkg/ispx` can opt into the same project import by adding `import _ "github.com/goplus/ixgo/pkg/syscall/js"` to their WebAssembly entry point.
+
 Build selection and failure handling can be tested without downloading Go dependencies:
 
 ```sh
