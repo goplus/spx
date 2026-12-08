@@ -32,7 +32,9 @@
 #define SPX_PIXEL_QUERY_H
 
 #include "scene/2d/animated_sprite_2d.h"
+
 #include <cstdint>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 
@@ -48,6 +50,15 @@ enum class ImageFilterMode {
 	LINEAR,
 };
 
+// Effect type only; execution order is explicit in the shader and query pipeline.
+enum class ShapeEffectType : uint8_t {
+	NONE,
+	MOSAIC,
+	PIXELATE,
+	WHIRL,
+	FISHEYE,
+};
+
 // Per-query values and strong resource references, with no manager or sprite
 // ownership. Images are fetched lazily, only after the world bounds overlap.
 struct Snapshot {
@@ -57,13 +68,63 @@ struct Snapshot {
 	Rect2 local_rect;
 	Transform2D inverse_transform;
 	Vector2i image_size;
+	// Preserve atlas mapping and source size for shader-equivalent transforms on cropped frames.
+	Vector4 atlas_uv_rect = Vector4(0, 0, 1, 1);
+	Vector2 shape_effect_texture_size;
 	real_t collision_alpha_scale = 1.0f;
+	// Capture shader values by name; these fields do not encode execution order.
+	real_t mosaic_amount = 0.0f;
+	real_t pixelate_amount = 0.0f;
+	real_t whirl_amount = 0.0f;
+	real_t fisheye_amount = 0.0f;
 	// Preserve the resolved render filter so bitmap and SVG silhouettes are sampled consistently.
 	ImageFilterMode image_filter = ImageFilterMode::NEAREST;
 	bool flip_h = false;
 	bool flip_v = false;
 	// Transparent render targets store premultiplied RGB, unlike costume images.
 	bool image_premultiplied = false;
+
+	std::optional<real_t> get_shape_effect(ShapeEffectType p_type) const {
+		real_t amount = 0.0f;
+		switch (p_type) {
+			case ShapeEffectType::MOSAIC:
+				amount = mosaic_amount;
+				break;
+			case ShapeEffectType::PIXELATE:
+				amount = pixelate_amount;
+				break;
+			case ShapeEffectType::WHIRL:
+				amount = whirl_amount;
+				break;
+			case ShapeEffectType::FISHEYE:
+				amount = fisheye_amount;
+				break;
+			case ShapeEffectType::NONE:
+				return std::nullopt;
+		}
+		if (amount == 0.0f) {
+			return std::nullopt;
+		}
+		return amount;
+	}
+	void set_shape_effect(ShapeEffectType p_type, real_t p_amount) {
+		switch (p_type) {
+			case ShapeEffectType::MOSAIC:
+				mosaic_amount = p_amount;
+				break;
+			case ShapeEffectType::PIXELATE:
+				pixelate_amount = p_amount;
+				break;
+			case ShapeEffectType::WHIRL:
+				whirl_amount = p_amount;
+				break;
+			case ShapeEffectType::FISHEYE:
+				fisheye_amount = p_amount;
+				break;
+			case ShapeEffectType::NONE:
+				break;
+		}
+	}
 };
 
 struct ImageEntry {

@@ -33,7 +33,16 @@ void vertex() {
 
 void fragment() {
 	vec2 uv = UV;
-	// pixleate effect
+	// Keep mosaic in sprite-local UVs before atlas-space pixelation.
+	uv = (uv - atlas_uv_rect2.xy) / atlas_uv_rect2.zw;
+	if (uv_amount != 0.0) {
+		uv *= uv_amount + 1.0;
+		uv.x = mod(uv.x, 1.0);
+		uv.y = mod(uv.y, 1.0);
+	}
+	uv = atlas_uv_rect2.xy + uv * atlas_uv_rect2.zw;
+
+	// pixleate effect (keep the original SPX texel-block formula)
 	if (pixleate_amount != 0.0) {
 		float newAmount = pixleate_amount;
 		vec2 pixelSize = vec2(newAmount);
@@ -80,14 +89,6 @@ void fragment() {
 			uv = kCenter + r * unit * kCenter;
 		}
 	}
-	
-	// uv effect
-	if (uv_amount != 0.0) {
-		uv *= uv_amount + 1.0;
-		uv.x = mod(uv.x, 1.0);
-		uv.y = mod(uv.y, 1.0);
-	}
-
 	uv = uv * repeat_scale.xy + repeat_scale.zw;
 	
 	// remmap uv to atlas

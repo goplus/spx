@@ -134,6 +134,166 @@ TEST_CASE("[SPX] Pixel sampling applies flips after inverse transforms") {
 	CHECK_FALSE(SpxPixelQuery::sample(empty_image, Vector2(), color));
 }
 
+TEST_CASE("[SPX] Pixel sampling applies the sprite whirl transform") {
+	SpxPixelQuery::Snapshot snapshot;
+	snapshot.image = Image::create_empty(5, 5, false, Image::FORMAT_RGBA8);
+	snapshot.image->fill(Color(0, 0, 0, 0));
+	// At radius 0.25, 2*pi radians rotates the sample by -90 degrees.
+	snapshot.image->set_pixel(3, 1, Color(0, 1, 0, 1));
+	snapshot.image->set_pixel(3, 2, Color(0, 1, 0, 1));
+	snapshot.image_size = snapshot.image->get_size();
+	snapshot.local_rect = Rect2(0, 0, 5, 5);
+	const Vector2 sample_position(2.5, 1.25);
+	Color color;
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL).has_value());
+	REQUIRE(SpxPixelQuery::sample(snapshot, sample_position, color));
+	CHECK(color.a == 0.0f);
+
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL, Math_TAU);
+	REQUIRE(SpxPixelQuery::sample(snapshot, sample_position, color));
+	CHECK(color == Color(0, 1, 0, 1));
+}
+
+static SpxPixelQuery::Snapshot uv_gradient_snapshot(int p_size) {
+	SpxPixelQuery::Snapshot snapshot;
+	snapshot.image = Image::create_empty(p_size, p_size, false, Image::FORMAT_RGBAF);
+	snapshot.image_size = Vector2i(p_size, p_size);
+	snapshot.shape_effect_texture_size = Vector2(p_size, p_size);
+	snapshot.local_rect = Rect2(0, 0, p_size, p_size);
+	for (int y = 0; y < p_size; ++y) {
+		for (int x = 0; x < p_size; ++x) {
+			snapshot.image->set_pixel(x, y, Color((real_t)(x + 1) / p_size, (real_t)(y + 1) / p_size, 0, 1));
+		}
+	}
+	return snapshot;
+}
+
+TEST_CASE("[SPX] Pixelate follows the SPX shader's texture-texel block formula") {
+	SpxPixelQuery::Snapshot snapshot;
+	snapshot.image = Image::create_empty(8, 4, false, Image::FORMAT_RGBAF);
+	snapshot.image_size = Vector2i(8, 4);
+	snapshot.shape_effect_texture_size = Vector2(8, 4);
+	snapshot.local_rect = Rect2(0, 0, 8, 4);
+	for (int y = 0; y < 4; ++y) {
+		for (int x = 0; x < 8; ++x) {
+			snapshot.image->set_pixel(x, y, Color((real_t)(x + 1) / 8, (real_t)(y + 1) / 4, 0, 1));
+		}
+	}
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+	Color color;
+	// amount=2 groups shader UV samples by two physical texture texels.
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(3, 1), color));
+	CHECK(color.r == doctest::Approx(0.375));
+	CHECK(color.g == doctest::Approx(0.25));
+}
+
+TEST_CASE("[SPX] Pixelate skips atlas transforms when source dimensions are degenerate") {
+	Color color;
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(4);
+		snapshot.shape_effect_texture_size = Vector2(0, 4);
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(2, 2), color));
+		CHECK(color == snapshot.image->get_pixel(1, 1));
+	}
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(4);
+		snapshot.atlas_uv_rect.z = 0.0f;
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(2, 2), color));
+		CHECK(color == snapshot.image->get_pixel(1, 1));
+	}
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(4);
+		snapshot.atlas_uv_rect.w = 0.0f;
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(2, 2), color));
+		CHECK(color == snapshot.image->get_pixel(1, 1));
+	}
+}
+
+TEST_CASE("[SPX] Shape effect NONE has no value and does not change the snapshot") {
+	SpxPixelQuery::Snapshot snapshot;
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::NONE).has_value());
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::NONE, 1.0f);
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::NONE).has_value());
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC).has_value());
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE).has_value());
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL).has_value());
+	CHECK_FALSE(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE).has_value());
+}
+
+TEST_CASE("[SPX] Pixel sampling applies SPX mosaic, pixelate, and fisheye transforms") {
+	Color color;
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(10);
+		// Shader mosaic factor 2 maps UV (0.73, 0.32) to (0.46, 0.64).
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC, 1.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(7.3, 3.2), color));
+		CHECK(color.r == doctest::Approx(0.5)); // source texel (4, 5)
+		CHECK(color.g == doctest::Approx(0.6));
+	}
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(10);
+		// Shader's amount=2 block transform maps UV (0.4, 0.5) to (0.5, 0.5).
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(4, 5), color));
+		CHECK(color.r == doctest::Approx(0.5)); // source texel (4, 4)
+		CHECK(color.g == doctest::Approx(0.5));
+	}
+	{
+		SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(10);
+		// Shader adds one to fisheye_amount, so 1.0 gives radial power 2.
+		snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE, 1.0f);
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(7, 5), color));
+		CHECK(color.r == doctest::Approx(0.6)); // transformed UV x=0.58, texel 5
+		CHECK(color.g == doctest::Approx(0.5));
+		// The exact center remains fixed instead of producing NaN from a zero vector.
+		REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(5, 5), color));
+		CHECK(color.r == doctest::Approx(0.5));
+		CHECK(color.g == doctest::Approx(0.5));
+	}
+}
+
+TEST_CASE("[SPX] Mosaic keeps its sprite-local UV basis before atlas pixelation") {
+	SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(10);
+	snapshot.atlas_uv_rect = Vector4(0.25, 0.25, 0.5, 0.5);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC, 1.0f);
+	Color color;
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(7.3, 3.2), color));
+	// Local UV (0.73, 0.32) mosaics to (0.46, 0.64), independent of atlas offset/scale.
+	CHECK(color.r == doctest::Approx(0.5));
+	CHECK(color.g == doctest::Approx(0.6));
+}
+
+TEST_CASE("[SPX] Shape effects transform the upper UV edge like the shader") {
+	SpxPixelQuery::Snapshot snapshot;
+	snapshot.image = Image::create_empty(2, 1, false, Image::FORMAT_RGBA8);
+	snapshot.image->set_pixel(0, 0, Color(0, 1, 0, 1));
+	snapshot.image->set_pixel(1, 0, Color(1, 0, 0, 1));
+	snapshot.image_size = Vector2i(2, 1);
+	snapshot.local_rect = Rect2(0, 0, 2, 1);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC, 1.0f);
+	Color color;
+	// SPX shader applies mosaic at UV x == 1, so factor 2 wraps to UV x == 0.
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(2, 0.5), color));
+	CHECK(color == Color(0, 1, 0, 1));
+}
+
+TEST_CASE("[SPX] Combined shape effects follow shader transform order") {
+	SpxPixelQuery::Snapshot snapshot = uv_gradient_snapshot(20);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC, 1.0f);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 2.0f);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL, -(real_t)Math_PI / 2.0f);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE, 1.0f);
+	Color color;
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(14.6, 6.4), color));
+	// SPX shader formulas in order map to approximately (0.5201, 0.5458),
+	// selecting source texel (9, 10) under SPX's existing nearest-sample rule.
+	CHECK(color.r == doctest::Approx(0.5));
+	CHECK(color.g == doctest::Approx(0.55));
+}
+
 static SpxPixelQuery::Layer solid_layer(const Color &p_color, SpxPixelQuery::Layer::Order p_order) {
 	SpxPixelQuery::Layer layer;
 	layer.order = p_order;
@@ -244,7 +404,7 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	animation->set_animation("default");
 	Ref<Shader> shader;
 	shader.instantiate();
-	shader->set_code("shader_type canvas_item; uniform float alpha_amount = 0.0;");
+	shader->set_code("shader_type canvas_item; uniform float alpha_amount = 0.0; uniform float uv_amount = 0.0; uniform float pixleate_amount = 0.0; uniform float whirl_amount = 0.0; uniform float fisheye_amount = 0.0; uniform vec4 atlas_uv_rect2 = vec4(0.0, 0.0, 1.0, 1.0);");
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_shader(shader);
@@ -252,8 +412,26 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	animation->set_flip_v(true);
 	animation->set_texture_filter(CanvasItem::TEXTURE_FILTER_LINEAR);
 	material->set_shader_parameter("alpha_amount", 0.25);
+	material->set_shader_parameter("uv_amount", 2.25);
+	material->set_shader_parameter("pixleate_amount", 3.25);
+	material->set_shader_parameter("whirl_amount", 1.25);
+	material->set_shader_parameter("fisheye_amount", 4.25);
+	material->set_shader_parameter("atlas_uv_rect2", Vector4(0, 0, 1, 1));
 	REQUIRE(SpxPixelQuery::capture(animation, true, snapshot));
 	CHECK(snapshot.collision_alpha_scale == doctest::Approx(0.75));
+	CHECK(snapshot.atlas_uv_rect == Vector4(0, 0, 1, 1));
+	const std::optional<real_t> mosaic = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC);
+	const std::optional<real_t> pixelate = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE);
+	const std::optional<real_t> whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+	const std::optional<real_t> fisheye = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE);
+	REQUIRE(mosaic.has_value());
+	REQUIRE(pixelate.has_value());
+	REQUIRE(whirl.has_value());
+	REQUIRE(fisheye.has_value());
+	CHECK(*mosaic == doctest::Approx(2.25));
+	CHECK(*pixelate == doctest::Approx(3.25));
+	CHECK(*whirl == doctest::Approx(1.25));
+	CHECK(*fisheye == doctest::Approx(4.25));
 	struct FilterCase {
 		CanvasItem::TextureFilter texture_filter;
 		SpxPixelQuery::ImageFilterMode image_filter;
@@ -303,6 +481,12 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	REQUIRE(SpxPixelQuery::capture(detached_animation, false, detached_snapshot));
 	CHECK(detached_snapshot.image_filter == SpxPixelQuery::ImageFilterMode::NEAREST);
 	memdelete(detached_animation);
+	// The test below isolates alpha sampling; clear the shape effects captured above.
+	material->set_shader_parameter("uv_amount", 0.0);
+	material->set_shader_parameter("pixleate_amount", 0.0);
+	material->set_shader_parameter("whirl_amount", 0.0);
+	material->set_shader_parameter("fisheye_amount", 0.0);
+	REQUIRE(SpxPixelQuery::capture(animation, true, snapshot));
 	REQUIRE(SpxPixelQuery::load_image(snapshot));
 	const auto retained_image = snapshot.image;
 	CHECK(SpxPixelQuery::load_image(snapshot));
@@ -329,6 +513,74 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	material->set_shader_parameter("alpha_amount", Variant());
 	CHECK(SpxPixelQuery::capture(animation, true, snapshot));
 	CHECK(snapshot.collision_alpha_scale == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Shape effect capture uses existing shader uniforms") {
+	TestSpx::EngineScene scene;
+	auto *animation = memnew(AnimatedSprite2D);
+	scene.root->add_child(animation);
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	Ref<Image> image = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 1, 1, 1));
+	frames->add_frame("default", SpxImageTexture::create_from_image(image));
+	animation->set_sprite_frames(frames);
+	Ref<Shader> shader;
+	shader.instantiate();
+	shader->set_code("shader_type canvas_item; uniform float whirl_amount = 0.0;");
+	Ref<ShaderMaterial> material;
+	material.instantiate();
+	material->set_shader(shader);
+	material->set_shader_parameter("whirl_amount", 1.0);
+	animation->set_material(material);
+
+	SpxPixelQuery::Snapshot snapshot;
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+	const std::optional<real_t> whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+	REQUIRE(whirl.has_value());
+	CHECK(*whirl == doctest::Approx(1.0));
+}
+
+TEST_CASE("[SceneTree][SPX] Pixel snapshot captures atlas texture dimensions and UV mapping") {
+	TestSpx::EngineScene scene;
+	Ref<Image> image = Image::create_empty(8, 4, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 1, 1, 1));
+	Ref<Texture2D> atlas_image = SpxImageTexture::create_from_image(image);
+	Ref<AtlasTexture> atlas_frame;
+	atlas_frame.instantiate();
+	atlas_frame->set_atlas(atlas_image);
+	atlas_frame->set_region(Rect2(2, 1, 4, 2));
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", atlas_frame);
+
+	auto *animation = memnew(AnimatedSprite2D);
+	scene.root->add_child(animation);
+	animation->set_sprite_frames(frames);
+	animation->set_animation("default");
+	Ref<Shader> shader;
+	shader.instantiate();
+	shader->set_code("shader_type canvas_item; uniform vec4 atlas_uv_rect2 = vec4(0.0, 0.0, 1.0, 1.0);");
+	Ref<ShaderMaterial> material;
+	material.instantiate();
+	material->set_shader(shader);
+	material->set_shader_parameter("atlas_uv_rect2", Vector4(0.25, 0.25, 0.5, 0.5));
+	animation->set_material(material);
+
+	SpxPixelQuery::Snapshot snapshot;
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+	CHECK(snapshot.image_size == Vector2i(4, 2));
+	CHECK(snapshot.shape_effect_texture_size == Vector2(8, 4));
+	CHECK(snapshot.atlas_uv_rect == Vector4(0.25, 0.25, 0.5, 0.5));
+
+	Ref<AtlasTexture> missing_atlas_frame;
+	missing_atlas_frame.instantiate();
+	Ref<SpriteFrames> missing_atlas_frames;
+	missing_atlas_frames.instantiate();
+	missing_atlas_frames->add_frame("default", missing_atlas_frame);
+	animation->set_sprite_frames(missing_atlas_frames);
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+	CHECK(snapshot.shape_effect_texture_size == Vector2(1, 1));
 }
 
 TEST_CASE("[SceneTree][SPX] Pixel cache drops stale images when texture readback fails") {
