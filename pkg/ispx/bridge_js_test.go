@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall/js"
@@ -414,25 +415,34 @@ func TestJSInputSessionDefaults(t *testing.T) {
 	}
 }
 
-func TestLookupImportDirReportsErrorBeforeReset(t *testing.T) {
-	var calls []string
-	setJSFunction(t, "gdspx_ext_on_runtime_panic", func(_ js.Value, args []js.Value) any {
-		calls = append(calls, args[0].String())
-		return nil
-	})
-	setJSFunction(t, "gdspx_ext_request_reset", func(_ js.Value, args []js.Value) any {
-		if len(args) != 1 || args[0].Int() != 1 {
-			t.Errorf("reset args = %v, want exit code 1", args)
-		}
-		calls = append(calls, "reset")
-		return nil
-	})
-	if dir, found := lookupImportDir("unused", "missing/package"); dir != "" || found {
-		t.Fatalf("lookup = %q, %v; want empty, false", dir, found)
+func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
+	isolateInterpreter(t)
+	ctx := NewContext(ixgo.SupportMultipleInterp)
+	ctx.Lookup = nil
+	// The browser has no Go source directories. Node can read the host GOROOT.
+	ctx.BuildContext.IsDir = func(string) bool { return false }
+	if err := Init(ctx); err != nil {
+		t.Fatal(err)
 	}
-	want := []string{`failed to resolve package import "missing/package"`, "reset"}
-	if !reflect.DeepEqual(calls, want) {
-		t.Fatalf("lookup callbacks = %v, want %v", calls, want)
+	setJSFunction(t, "gdspx_ext_request_reset", func(js.Value, []js.Value) any {
+		t.Error("compile error requested an engine reset")
+		return nil
+	})
+	build := func(filename, source string) any {
+		files := js.ValueOf(map[string]any{filename: copyBytesToJS([]byte(source))})
+		return ispxBuild([]js.Value{files})
+	}
+	for _, importPath := range []string{"syscall/js", "net/http"} {
+		result := build("main.spx", "import _ "+strconv.Quote(importPath)+"\n")
+		if err, ok := result.(error); !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
+			t.Fatalf("build with %q = %v, want unresolved import at source position", importPath, result)
+		}
+	}
+	if result := build("main.xgo", "func main() {}\n"); result != nil {
+		t.Fatalf("build corrected game: %v", result)
+	}
+	if code, err := Run(); code != 0 || err != nil {
+		t.Fatalf("run corrected game = %d, %v", code, err)
 	}
 }
 

@@ -1,4 +1,4 @@
-//go:build js && wasm
+//go:build !js || !wasm
 
 /*
  * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
@@ -18,8 +18,6 @@
 
 package ispx
 
-// Embedded packages for the WebAssembly ispx runtime.
-import (
-	// Stdlib packages.
-	_ "github.com/goplus/ixgo/pkg/syscall/js"
-)
+// Web hosts must opt in because browser HTTP requests can carry cookies
+// on behalf of a game script, creating a CSRF risk.
+import _ "github.com/goplus/ixgo/pkg/net/http"

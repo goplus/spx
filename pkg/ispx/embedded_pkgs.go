@@ -96,7 +96,6 @@ import (
 	_ "github.com/goplus/ixgo/pkg/math/rand"
 	_ "github.com/goplus/ixgo/pkg/math/rand/v2"
 	_ "github.com/goplus/ixgo/pkg/mime"
-	_ "github.com/goplus/ixgo/pkg/net/http"
 	_ "github.com/goplus/ixgo/pkg/net/netip"
 	_ "github.com/goplus/ixgo/pkg/net/url"
 	_ "github.com/goplus/ixgo/pkg/os"
@@ -162,6 +161,7 @@ import (
 	// _ "github.com/goplus/ixgo/pkg/mime/multipart"
 	// _ "github.com/goplus/ixgo/pkg/mime/quotedprintable"
 	// _ "github.com/goplus/ixgo/pkg/net"
+	// _ "github.com/goplus/ixgo/pkg/net/http" // Registered by default on native only.
 	// _ "github.com/goplus/ixgo/pkg/net/http/cgi"
 	// _ "github.com/goplus/ixgo/pkg/net/http/cookiejar"
 	// _ "github.com/goplus/ixgo/pkg/net/http/fcgi"
@@ -184,6 +184,7 @@ import (
 	// _ "github.com/goplus/ixgo/pkg/runtime/trace"
 	// _ "github.com/goplus/ixgo/pkg/structs"
 	// _ "github.com/goplus/ixgo/pkg/syscall"
+	// _ "github.com/goplus/ixgo/pkg/syscall/js" // Web hosts opt in explicitly.
 	// _ "github.com/goplus/ixgo/pkg/testing"
 	// _ "github.com/goplus/ixgo/pkg/testing/fstest"
 	// _ "github.com/goplus/ixgo/pkg/testing/iotest"

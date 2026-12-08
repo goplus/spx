@@ -101,8 +101,7 @@ func ConfigureFilesystemRoots(projectDir, assetDir string) error {
 }
 
 // Init initializes the interpreter once. A nil ctx selects the defaults from
-// [NewContext]. If ctx.Lookup is nil, Init installs the platform callback
-// for locating the source directory of an import.
+// [NewContext]. A nil ctx.Lookup adds no external import directories.
 // The caller must leave ctx unchanged after initialization.
 func Init(ctx *ixgo.Context, options ...InitOption) error {
 	mu.Lock()
@@ -121,7 +120,7 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 		ctx = NewContext(ixgo.SupportMultipleInterp | ixgo.EnableCachedReg | xgobuild.StaticLoad)
 	}
 	if ctx.Lookup == nil {
-		ctx.Lookup = lookupImportDir
+		ctx.Lookup = func(string, string) (string, bool) { return "", false }
 	}
 	ctx.SetPanic(logRuntimePanic)
 
