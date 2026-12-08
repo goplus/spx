@@ -208,3 +208,36 @@ func TestValueWrapping(t *testing.T) {
 		t.Fatalf("NewValue = %#v, want exactly one wrapper removed", got)
 	}
 }
+
+func TestScratchNumberText(t *testing.T) {
+	for _, tt := range []struct {
+		number float64
+		want   string
+	}{
+		{1e6, "1000000"}, {1e20, "100000000000000000000"}, {1e21, "1e+21"},
+		{1e-6, "0.000001"}, {1e-7, "1e-7"}, {-1e-7, "-1e-7"},
+		{math.Copysign(0, -1), "0"}, {math.Inf(1), "Infinity"}, {math.Inf(-1), "-Infinity"}, {math.NaN(), "NaN"},
+	} {
+		if got := NewValue(tt.number).String(); got != tt.want {
+			t.Errorf("Value.String(%v) = %q, want %q", tt.number, got, tt.want)
+		}
+		list := NewList(tt.number, "marker")
+		if got := list.String(); got != tt.want+" marker" {
+			t.Errorf("List.String(%v) = %q", tt.number, got)
+		}
+		if got := Compare(tt.number, tt.want+"x"); got != -1 {
+			t.Errorf("Compare(%v, %q) = %d, want -1", tt.number, tt.want+"x", got)
+		}
+	}
+	for _, tt := range []struct {
+		value any
+		want  string
+	}{
+		{nil, ""}, {true, "true"}, {int64(9007199254740993), "9007199254740993"},
+		{float32(1.2), "1.2"}, {"1e+06", "1e+06"},
+	} {
+		if got := ToString(tt.value); got != tt.want {
+			t.Errorf("ToString(%v) = %q, want %q", tt.value, got, tt.want)
+		}
+	}
+}

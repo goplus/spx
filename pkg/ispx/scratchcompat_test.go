@@ -123,6 +123,10 @@ func main() {
 	if !compat.Equal("0x10", 16) || compat.Equal("--1", 1) {
 		panic("number coercion")
 	}
+	numberText := compat.NewList(1e-7, "x")
+	if spx.NewValue(1e6).String() != "1000000" || numberText.String() != "1e-7 x" {
+		panic("Scratch number text")
+	}
 	if compat.Iround(-1.5) != -1 {
 		panic("negative rounding tie")
 	}
