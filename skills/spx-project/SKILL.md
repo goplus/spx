@@ -46,7 +46,7 @@ the entry point and named sprite references such as `Bullet`.
   return values, use the [SPX v4 script API reference](references/apis.md).
 - For command calls, overloads, literals, loops, and event callback syntax,
   see [XGo in SPX scripts](references/xgo.md).
-- For movement, input, animation, sound, physics, or Builder AI, see
+- For movement, input, animation, sound, or physics, see
   [common gameplay calls](references/gameplay.md).
 - For scaffolding, asset indexes, and native or Web checks, follow the
   [project guide](references/project.md). The [Dragon example](references/project.md#steer-and-score)

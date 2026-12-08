@@ -183,11 +183,14 @@ make format
 make generate
 git diff --check
 go test $(go list ./... | grep -v /internal/webffi)
-(cd cmd/ispx && go test ./...)
+bash .github/scripts/ci/test_go_coverage.sh web-interpreter
 ```
 
 The `internal/webffi` package is excluded from the host test command because it
-is built for Web targets. Changes to build orchestration should also run:
+is built for Web targets. The `web-interpreter` suite runs the `js/wasm`
+interpreter tests with Node.js.
+
+Changes to build orchestration should also run:
 
 ```sh
 go test ./internal/cmd/buildctl/...
@@ -237,17 +240,15 @@ To reproduce host coverage using the same suites as CI:
 bash .github/scripts/ci/test_go_coverage.sh native
 go tool cover -func=coverage.out
 go tool cover -html=coverage.out
-(cd cmd/ispx && go tool cover -func=coverage.out)
 ```
 
 See [Tests and coverage](.github/scripts/README.md#tests-and-coverage) for suite
 details, package selection, and coverage profile compaction.
 CI also records Node/WASM Go tests and `.github/cmd` Go tools in separate profiles.
 
-Coverage includes Linux host Go tests and
-Node/WASM binding, coroutine, interpreter, and process-fallback tests, subject
-to Go build tags. The nested `cmd/ispx` and `internal/cmd/codegen` modules have
-separate profiles.
+Coverage includes Linux host Go tests and Node/WASM binding, coroutine,
+interpreter, and process-fallback tests, subject to Go build tags. The Web
+interpreter and `internal/cmd/codegen` each have a separate profile.
 
 The existing Go build matrix also collects targeted native macOS buildctl
 environment, Homebrew JDK/Brotli fixture, and CLI permission-repair coverage,

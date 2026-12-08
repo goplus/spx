@@ -175,8 +175,8 @@ class CoverageWorkflowTest(unittest.TestCase):
     def test_collection_requires_every_source_and_keeps_module_profiles(self):
         script = SCRIPTS / "ci/collect_coverage.py"
         sources = {
-            "source": ["coverage.out", "cmd/ispx/coverage.out", "internal/cmd/codegen/coverage.out",
-                       "coverage-web.out", "cmd/ispx/coverage-web.out"],
+            "source": ["coverage.out", "internal/cmd/codegen/coverage.out",
+                       "coverage-web.out", "coverage-web-interpreter.out"],
             "macos": ["coverage-buildctl-macos.out"],
             "windows": ["coverage-buildctl-windows.out", "coverage-engine-windows.out", "coverage-fileutil-windows.out"],
         }
@@ -236,7 +236,7 @@ class GoBuildWorkflowTest(unittest.TestCase):
             self.assertFalse({"GOOS", "GOARCH"} & step.get("env", {}).keys())
         web = named_step(job, "Build cmd/ispx")
         self.assertEqual(web["if"], "runner.os == 'Linux'")
-        self.assertEqual(web["run"], "./build.sh --base")
+        self.assertEqual(web["run"], "./build.sh")
         self.assertEqual(web["working-directory"], "cmd/ispx")
         self.assertEqual(named_step(job, "Build cmd/ispxnative")["run"], "./build.sh")
 
@@ -259,11 +259,10 @@ class GoBuildWorkflowTest(unittest.TestCase):
 
 
 class ProductBuildWorkflowTest(unittest.TestCase):
-    def test_required_checks_build_and_test_only_base_modules(self):
+    def test_required_checks_disable_go_workspaces(self):
         for path, name in ((SOURCE_CHECKS_WORKFLOW_PATH, "check-source"), (GO_BUILD_WORKFLOW_PATH, "build-go")):
             job = load_workflow(path)["jobs"][name]
             self.assertEqual(job["env"]["GOWORK"], "off")
-            self.assertNotIn("cmd/ispx/ai", json.dumps(job))
         static = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["jobs"]["check-source"]
         check = named_step(static, "Ensure generated files are up to date")
         self.assertEqual(check["env"]["CHECK_EXPORT_TYPES"], "${{ inputs.check_export_types }}")
@@ -275,13 +274,11 @@ class ProductBuildWorkflowTest(unittest.TestCase):
                                (NPM_WORKFLOW_PATH, "publish-npm")):
             with self.subTest(workflow=path.name):
                 job = load_workflow(path)["jobs"][job_name]
-                self.assertNotIn("SPX_ISPX_PROFILE", job.get("env", {}))
                 builds = action_steps(job, "./.github/actions/build-web-bundle")
                 self.assertEqual(len(builds), 1)
                 if path == NPM_WORKFLOW_PATH:
                     self.assertEqual(builds[0]["if"], "inputs.release_artifact == ''")
                 for step in job["steps"]:
-                    self.assertNotIn("SPX_ISPX_PROFILE", step.get("env", {}))
                     self.assertNotIn("runtime export-web", step.get("run", ""))
 
 
