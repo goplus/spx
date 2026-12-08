@@ -46,6 +46,7 @@ func init() {
 		Deps: map[string]string{
 			"cmp":                                    "cmp",
 			"context":                                "context",
+			"embed":                                  "embed",
 			"encoding/json":                          "json",
 			"errors":                                 "errors",
 			"flag":                                   "flag",
@@ -71,6 +72,7 @@ func init() {
 			"github.com/goplus/spx/v4/internal/engine/platform":    "platform",
 			"github.com/goplus/spx/v4/internal/engine/profiler":    "profiler",
 			"github.com/goplus/spx/v4/internal/engine/ui":          "ui",
+			"github.com/goplus/spx/v4/internal/spxproject":         "spxproject",
 			"github.com/goplus/spx/v4/pkg/spx":                     "spx",
 			"github.com/goplus/spx/v4/pkg/spx/pkg/engine":          "engine",
 			"io":            "io",
