@@ -40,10 +40,10 @@ inline Color default_fill_color() {
 }
 
 inline Color default_outline_color() {
-	return Color(0.32, 0.34, 0.35, 1.0);
+	return Color(36.0 / 255.0, 41.0 / 255.0, 47.0 / 255.0, 1.0);
 }
 
-constexpr real_t DEFAULT_OUTLINE_WIDTH = 1.0;
+constexpr real_t DEFAULT_OUTLINE_WIDTH = 1.6;
 
 } // namespace spx_bubble_style
 

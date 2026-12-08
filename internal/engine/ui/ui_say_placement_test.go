@@ -43,6 +43,14 @@ type uiRenderCamera struct {
 	requestedPosition mathf.Vec2
 }
 
+type uiFallbackRenderCamera struct {
+	uiRenderCamera
+}
+
+func (uiFallbackRenderCamera) GetGlobalCameraRect() mathf.Rect2 {
+	return mathf.Rect2{}
+}
+
 func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 	parsed := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
 	if got := parsed.nodeTypes["."]; got != "SpxSayBubble" {
@@ -71,9 +79,9 @@ func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 			t.Errorf("%s type = %q, want HBoxContainer", path, got)
 		}
 	}
-	for _, path := range []string{"VLThink/HC/TextureRect", "VRThink/HC/TextureRect"} {
-		if got := parsed.nodeTypes[path]; got != "TextureRect" {
-			t.Errorf("%s type = %q, want TextureRect", path, got)
+	for _, path := range []string{"VLThink/HC/Tail", "VRThink/HC/Tail"} {
+		if got := parsed.nodeTypes[path]; got != "SpxThinkTail" {
+			t.Errorf("%s type = %q, want SpxThinkTail", path, got)
 		}
 	}
 }
@@ -180,6 +188,21 @@ func TestNewSayBubblePlacementUsesRenderedCameraPosition(t *testing.T) {
 	)
 	assertVec2Near(t, "rendered camera tail anchor", placement.position,
 		mathf.NewVec2(20, 35))
+}
+
+func TestNewSayBubblePlacementFallsBackToRequestedCameraPosition(t *testing.T) {
+	setupUIRendering(t)
+	gdx.CameraMgr = uiFallbackRenderCamera{uiRenderCamera{
+		requestedPosition: mathf.NewVec2(300, 400),
+	}}
+	placement := NewSayBubblePlacement(
+		mathf.NewVec2(480, 360),
+		mathf.NewVec2(30, 40),
+		mathf.NewVec2(20, 30),
+		StyleSay,
+	)
+	assertVec2Near(t, "requested camera tail anchor", placement.position,
+		mathf.NewVec2(-270, -345))
 }
 
 func TestSayBubblePlacementEqualityTracksPlacementInputs(t *testing.T) {

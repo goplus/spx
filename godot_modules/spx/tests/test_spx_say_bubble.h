@@ -58,7 +58,8 @@ struct SayBubbleFixture {
 		memdelete(viewport);
 	}
 
-	SpxSayBubble *add_bubble(const Vector2 &p_position, real_t p_text_width,
+	SpxSayBubble *add_uninitialized_bubble(const Vector2 &p_position,
+			real_t p_text_width,
 			bool p_fit_text = true) {
 		SpxSayBubble *bubble = memnew(SpxSayBubble);
 		bubble->set_position(p_position);
@@ -93,6 +94,13 @@ struct SayBubbleFixture {
 		}
 
 		viewport->add_child(bubble);
+		return bubble;
+	}
+
+	SpxSayBubble *add_bubble(const Vector2 &p_position, real_t p_text_width,
+			bool p_fit_text = true) {
+		SpxSayBubble *bubble = add_uninitialized_bubble(
+				p_position, p_text_width, p_fit_text);
 		bubble->set_label_text(SpxSayBubbleType::LeftSay,
 					"Ahhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh!!!!",
 					next_speech_sequence());
@@ -209,6 +217,27 @@ TEST_CASE("[SceneTree][SPX] Say bubble keeps one line when top space is insuffic
 			->emit_signal(SNAME("resized"));
 	fixture.flush_layout();
 	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+}
+
+TEST_CASE("[SceneTree][SPX] Arbitrary wrapping can avoid word-wrap truncation") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(240, 30), 1, true);
+	bubble->set_auto_expand_to_fit(false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	const String text = "MMMMMM MMMMMM MM";
+	const Ref<Font> font = label->get_theme_font(SNAME("font"));
+	const int font_size = label->get_theme_font_size(SNAME("font_size"));
+	const real_t two_line_width = Math::ceil(
+			font->get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x *
+			0.5);
+	bubble->set_ideal_text_width(two_line_width);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay, text,
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
 }
 
 TEST_CASE("[SceneTree][SPX] Truncated text recovers when vertical space returns") {
@@ -592,6 +621,23 @@ TEST_CASE("[SceneTree][SPX] Incomplete say bubble safely skips layout") {
 	ERR_PRINT_ON;
 }
 
+TEST_CASE("[SceneTree][SPX] Say bubble discovers a later active variant") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_uninitialized_bubble(
+			Vector2(240, 180), 160, false);
+	for (int type = 0; type < 4; ++type) {
+		SayBubbleFixture::variant(bubble, static_cast<SpxSayBubbleType>(type))
+				->set_visible(type == static_cast<int>(SpxSayBubbleType::RightThink));
+	}
+	SpxSayBubble *uninitialized = memnew(SpxSayBubble);
+	fixture.viewport->add_child(uninitialized);
+	fixture.flush_layout();
+
+	CHECK(SayBubbleFixture::variant(bubble, SpxSayBubbleType::RightThink)
+			->is_visible_in_tree());
+	CHECK(uninitialized->get_target_global_rect() == Rect2());
+}
+
 TEST_CASE("[SceneTree][SPX] Say bubble expands once and restores its ideal width") {
 	SayBubbleFixture fixture;
 	SpxSayBubble *bubble = fixture.add_bubble(Vector2(40, 50), 60, true);
@@ -628,6 +674,66 @@ TEST_CASE("[SceneTree][SPX] Say bubble expands once and restores its ideal width
 	CHECK(label->get_custom_minimum_size().x == doctest::Approx(60));
 	CHECK(label->get_max_lines_visible() == -1);
 	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+}
+
+TEST_CASE("[SceneTree][SPX] Expanded layout observes both recovery margins") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(40, 50), 60, true);
+	bubble->set_ideal_text_width(60);
+	bubble->set_max_auto_expand_width(260);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay,
+			"one two three four five six seven eight nine ten eleven twelve",
+			fixture.next_speech_sequence());
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	fixture.flush_layout();
+	REQUIRE(label->get_custom_minimum_size().x > 60);
+
+	bubble->set_position(Vector2(414, 50));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x < 64);
+
+	bubble->set_position(Vector2(40, 10));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x > 60);
+
+	bubble->set_position(Vector2(40, 300));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(60));
+}
+
+TEST_CASE("[SceneTree][SPX] Target rect rejects hidden and removed content") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(240, 180), 160, false);
+	Control *variant = SayBubbleFixture::variant(bubble, SpxSayBubbleType::LeftSay);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftSay);
+	fixture.flush_layout();
+	REQUIRE(bubble->get_target_global_rect().has_area());
+
+	bubble->hide();
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	bubble->show();
+	variant->hide();
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	variant->show();
+	label->hide();
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	label->show();
+
+	fixture.viewport->remove_child(bubble);
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	fixture.viewport->add_child(bubble);
+	fixture.flush_layout();
+
+	Node *label_parent = label->get_parent();
+	label_parent->remove_child(label);
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	label_parent->add_child(label);
+	fixture.flush_layout();
+
+	Node *variant_parent = variant->get_parent();
+	variant_parent->remove_child(variant);
+	CHECK(bubble->get_target_global_rect() == Rect2());
+	variant_parent->add_child(variant);
 }
 
 TEST_CASE("[SceneTree][SPX] Direction changes preserve a fitting expanded width") {
@@ -1037,6 +1143,32 @@ TEST_CASE("[SceneTree][SPX] Cached layout is discarded when external text change
 	CHECK(label->get_max_lines_visible() == -1);
 }
 
+TEST_CASE("[SceneTree][SPX] Think bubble returns to its natural width") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_bubble(Vector2(100, 200), 1, true);
+	bubble->set_ideal_text_width(160);
+	bubble->set_auto_expand_to_fit(false);
+	Label *label = SayBubbleFixture::label(bubble, SpxSayBubbleType::LeftThink);
+
+	bubble->set_label_text(SpxSayBubbleType::LeftThink, "Emmm...",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+	const real_t short_width = label->get_custom_minimum_size().x;
+	CHECK(short_width > 1);
+	CHECK(short_width < 160);
+
+	bubble->set_label_text(SpxSayBubbleType::LeftThink,
+			"This longer thought should use the full preferred width.",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+
+	bubble->set_label_text(SpxSayBubbleType::LeftThink, "Emmm...",
+			fixture.next_speech_sequence());
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(short_width));
+}
+
 TEST_CASE("[SPX] Bubble overlap order resolution preserves unrelated order") {
 	using spx_say_bubble_overlap::BubbleLayout;
 
@@ -1116,6 +1248,26 @@ TEST_CASE("[SPX] Bubble overlap order resolution preserves unrelated order") {
 			},
 			0,
 			{ 0, 1, 2 },
+		},
+		{
+			"zero-width speaker",
+			{
+				{ 0, Rect2(0, 0, 0, 100), 0, 100 },
+				{ 1, Rect2(0, 0, 100, 100), 0, 1 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 2 },
+			},
+			0,
+			{ 0, 1, 2 },
+		},
+		{
+			"zero-height candidate",
+			{
+				{ 0, Rect2(0, 0, 100, 100), 0, 100 },
+				{ 1, Rect2(0, 0, 100, 0), 0, 200 },
+				{ 2, Rect2(0, 0, 100, 100), 0, 1 },
+			},
+			0,
+			{ 2, 1, 0 },
 		},
 	};
 
@@ -1466,19 +1618,24 @@ TEST_CASE("[SceneTree][SPX] Overlap promotion rejects hidden and empty bubbles")
 	detached_manager.request_promotion(&detached, 1);
 	CHECK_FALSE(detached_manager.is_promotion_pending());
 	CHECK_FALSE(detached_manager.apply_requested_promotion(&detached));
+	CHECK_FALSE(detached_manager.reconcile_layout(&detached));
 
 	SayBubbleFixture fixture;
 	SpxSayBubble *source = fixture.add_bubble(Vector2(120, 180), 160, false);
 	fixture.add_bubble(Vector2(120, 180), 160, false);
+
+	SpxSayBubbleOverlapManager null_manager;
+	null_manager.request_promotion(source, 10);
+	ERR_PRINT_OFF;
+	CHECK_FALSE(null_manager.apply_requested_promotion(nullptr));
+	CHECK_FALSE(null_manager.reconcile_layout(nullptr));
+	ERR_PRINT_ON;
 
 	SpxSayBubbleOverlapManager hidden_manager;
 	hidden_manager.request_promotion(source, 10);
 	CHECK(hidden_manager.apply_requested_promotion(source));
 	hidden_manager.request_promotion(source, 10);
 	CHECK_FALSE(hidden_manager.apply_requested_promotion(source));
-	ERR_PRINT_OFF;
-	CHECK_FALSE(hidden_manager.apply_requested_promotion(nullptr));
-	ERR_PRINT_ON;
 	fixture.viewport->move_child(source, 0);
 	hidden_manager.request_promotion(source, 10);
 	source->hide();

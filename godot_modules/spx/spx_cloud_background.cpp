@@ -31,110 +31,140 @@
 
 namespace {
 
-constexpr int MIN_LOBE_COUNT = 8;
-constexpr int MAX_LOBE_COUNT = 32;
-constexpr real_t CONTOUR_SAMPLE_SPACING = 2.0;
-constexpr real_t LOBE_GROW_THRESHOLD = 1.20;
-constexpr real_t LOBE_SHRINK_THRESHOLD = 0.80;
+constexpr real_t TEMPLATE_WIDTH = 144.0;
+constexpr real_t TEMPLATE_HEIGHT = 104.0;
+constexpr real_t CORNER_WIDTH = 32.0;
+constexpr real_t CORNER_HEIGHT = 30.0;
+constexpr real_t HORIZONTAL_EDGE_LENGTH = 80.0;
+constexpr real_t VERTICAL_EDGE_LENGTH = 44.0;
+constexpr real_t CURVE_SAMPLE_SPACING = 2.0;
+constexpr real_t TILE_GROW_HYSTERESIS = 0.60;
+constexpr real_t TILE_SHRINK_HYSTERESIS = 0.60;
+constexpr int MAX_EDGE_TILE_COUNT = 32;
 
-struct PerimeterSample {
-	Vector2 position;
-	Vector2 outward_normal;
+struct TemplatePoint {
+	real_t x;
+	real_t y;
 };
 
-struct RoundedRectMetrics {
-	Vector2 half_size;
-	real_t radius = 1.0;
-	real_t horizontal_length = 0.0;
-	real_t vertical_length = 0.0;
-	real_t arc_length = 0.0;
-	real_t perimeter = 0.0;
+struct CubicSegment {
+	TemplatePoint control_1;
+	TemplatePoint control_2;
+	TemplatePoint end;
 };
 
-PerimeterSample sample_rounded_rect(real_t p_distance,
-		const RoundedRectMetrics &p_metrics) {
-	real_t distance = p_distance;
-	const real_t half_x = p_metrics.half_size.x;
-	const real_t half_y = p_metrics.half_size.y;
-	const real_t radius = p_metrics.radius;
+struct PointTransform {
+	Vector2 scale = Vector2(1.0, 1.0);
+	Vector2 offset;
 
-	if (distance < p_metrics.horizontal_length) {
-		const real_t ratio = distance / MAX(p_metrics.horizontal_length, CMP_EPSILON);
-		return {
-			Vector2(Math::lerp(-half_x + radius, half_x - radius, ratio),
-					-half_y),
-			Vector2(0.0, -1.0),
-		};
+	Vector2 apply(const TemplatePoint &p_point) const {
+		return Vector2(p_point.x * scale.x, p_point.y * scale.y) + offset;
 	}
-	distance -= p_metrics.horizontal_length;
+};
 
-	if (distance < p_metrics.arc_length) {
-		const real_t angle = -Math_PI * 0.5 + distance / radius;
-		const Vector2 normal(Math::cos(angle), Math::sin(angle));
-		return {
-			Vector2(half_x - radius, -half_y + radius) + normal * radius,
-			normal,
-		};
+// These paths reproduce the delivered 144 x 104 cloud design.
+constexpr CubicSegment TOP_LEFT[] = {
+	{ { 31.8450, 11.2783 }, { 30.1859, 11.1216 }, { 29.8378, 11.1151 } },
+	{ { 28.7328, 11.0923 }, { 27.6222, 11.1813 }, { 26.5253, 11.3799 } },
+	{ { 21.0705, 12.3872 }, { 16.7753, 14.5215 }, { 13.3022, 19.1306 } },
+	{ { 11.7198, 21.2306 }, { 10.5869, 24.2081 }, { 10.6012, 26.7942 } },
+	{ { 10.6044, 27.5358 }, { 10.8837, 29.2018 }, { 11.0000, 30.0000 } },
+};
+
+constexpr CubicSegment LEFT_EDGE[] = {
+	{ { 10.3893, 30.9010 }, { 9.3100, 31.7378 }, { 8.6109, 32.6865 } },
+	{ { 5.1561, 37.3732 }, { 4.0073, 40.7079 }, { 2.8485, 47.7077 } },
+	{ { 2.5801, 49.4192 }, { 2.5272, 51.0554 }, { 2.6327, 52.8198 } },
+	{ { 3.2149, 61.8884 }, { 6.2550, 69.7759 }, { 11.0000, 74.0000 } },
+};
+
+constexpr CubicSegment BOTTOM_LEFT[] = {
+	{ { 10.9824, 74.1238 }, { 10.6799, 76.3424 }, { 11.0965, 80.1054 } },
+	{ { 12.1511, 84.1203 }, { 15.0573, 87.5099 }, { 18.5907, 89.7409 } },
+	{ { 21.8151, 91.7877 }, { 25.4877, 92.9490 }, { 29.2057, 93.0974 } },
+	{ { 29.2635, 93.1011 }, { 31.0865, 93.1881 }, { 32.0000, 93.0000 } },
+};
+
+constexpr CubicSegment BOTTOM_EDGE[] = {
+	{ { 33.5750, 93.6801 }, { 34.9472, 94.6515 }, { 36.5061, 95.3835 } },
+	{ { 54.1112, 103.6498 }, { 90.8921, 103.6879 }, { 107.8840, 95.0659 } },
+	{ { 109.1132, 94.4423 }, { 110.5722, 93.5099 }, { 112.0000, 93.0000 } },
+};
+
+constexpr CubicSegment BOTTOM_RIGHT[] = {
+	{ { 113.3464, 93.1853 }, { 114.4025, 93.2539 }, { 115.4362, 93.1907 } },
+	{ { 122.5890, 92.7478 }, { 130.1984, 88.3383 }, { 132.6805, 81.2462 } },
+	{ { 133.4904, 78.9319 }, { 133.6159, 76.2862 }, { 133.0000, 74.0000 } },
+};
+
+constexpr CubicSegment RIGHT_EDGE[] = {
+	{ { 135.6443, 71.2187 }, { 137.6744, 68.9704 }, { 139.3953, 64.2114 } },
+	{ { 141.1885, 59.2654 }, { 141.8128, 53.2589 }, { 141.1307, 47.4995 } },
+	{ { 140.3383, 41.0251 }, { 137.7257, 35.3146 }, { 134.6340, 31.7731 } },
+	{ { 134.0975, 31.1587 }, { 133.5385, 30.6146 }, { 133.0000, 30.0000 } },
+};
+
+constexpr CubicSegment TOP_RIGHT[] = {
+	{ { 133.1171, 29.0138 }, { 133.3942, 28.0325 }, { 133.4805, 26.9894 } },
+	{ { 133.7460, 23.6120 }, { 132.3871, 20.2089 }, { 130.1848, 17.6044 } },
+	{ { 126.7234, 13.5114 }, { 121.6391, 11.3335 }, { 116.4219, 10.8867 } },
+	{ { 114.9455, 10.7603 }, { 113.4675, 11.0499 }, { 112.0000, 11.0000 } },
+};
+
+constexpr CubicSegment TOP_EDGE[] = {
+	{ { 111.0543, 11.0347 }, { 108.2429, 9.2415 }, { 107.4499, 8.9262 } },
+	{ { 98.4938, 4.8216 }, { 85.7387, 2.6498 }, { 73.1363, 2.4573 } },
+	{ { 61.0088, 2.2961 }, { 48.5995, 3.9217 }, { 39.2140, 7.4891 } },
+	{ { 36.4623, 8.5268 }, { 34.3922, 9.8172 }, { 32.0000, 11.0000 } },
+};
+
+template <size_t N>
+void append_path(Vector<Point2> &r_contour, Vector2 &r_current,
+		const CubicSegment (&p_segments)[N], const PointTransform &p_transform) {
+	for (size_t segment_index = 0; segment_index < N; ++segment_index) {
+		const CubicSegment &segment = p_segments[segment_index];
+		const Vector2 control_1 = p_transform.apply(segment.control_1);
+		const Vector2 control_2 = p_transform.apply(segment.control_2);
+		const Vector2 end = p_transform.apply(segment.end);
+		const real_t control_length = r_current.distance_to(control_1) +
+				control_1.distance_to(control_2) + control_2.distance_to(end);
+		const int sample_count = CLAMP(
+				static_cast<int>(Math::ceil(control_length /
+						CURVE_SAMPLE_SPACING)),
+				2, 32);
+		for (int sample_index = 1; sample_index <= sample_count; ++sample_index) {
+			const real_t t = static_cast<real_t>(sample_index) / sample_count;
+			const real_t one_minus_t = 1.0 - t;
+			const Vector2 point =
+					r_current * (one_minus_t * one_minus_t * one_minus_t) +
+					control_1 * (3.0 * one_minus_t * one_minus_t * t) +
+					control_2 * (3.0 * one_minus_t * t * t) +
+					end * (t * t * t);
+			r_contour.push_back(point);
+		}
+		r_current = end;
 	}
-	distance -= p_metrics.arc_length;
+}
 
-	if (distance < p_metrics.vertical_length) {
-		const real_t ratio = distance / MAX(p_metrics.vertical_length, CMP_EPSILON);
-		return {
-			Vector2(half_x,
-					Math::lerp(-half_y + radius, half_y - radius, ratio)),
-			Vector2(1.0, 0.0),
-		};
+int update_tile_count(real_t p_length, real_t p_template_length,
+		int p_current_count) {
+	int count = p_current_count;
+	if (count <= 0) {
+		return CLAMP(
+				static_cast<int>(Math::round(p_length / p_template_length)),
+				1, MAX_EDGE_TILE_COUNT);
 	}
-	distance -= p_metrics.vertical_length;
-
-	if (distance < p_metrics.arc_length) {
-		const real_t angle = distance / radius;
-		const Vector2 normal(Math::cos(angle), Math::sin(angle));
-		return {
-			Vector2(half_x - radius, half_y - radius) + normal * radius,
-			normal,
-		};
+	while (count < MAX_EDGE_TILE_COUNT &&
+			p_length >
+					(count + TILE_GROW_HYSTERESIS) * p_template_length) {
+		++count;
 	}
-	distance -= p_metrics.arc_length;
-
-	if (distance < p_metrics.horizontal_length) {
-		const real_t ratio = distance / MAX(p_metrics.horizontal_length, CMP_EPSILON);
-		return {
-			Vector2(Math::lerp(half_x - radius, -half_x + radius, ratio),
-					half_y),
-			Vector2(0.0, 1.0),
-		};
+	while (count > 1 &&
+			p_length <
+					(count - TILE_SHRINK_HYSTERESIS) * p_template_length) {
+		--count;
 	}
-	distance -= p_metrics.horizontal_length;
-
-	if (distance < p_metrics.arc_length) {
-		const real_t angle = Math_PI * 0.5 + distance / radius;
-		const Vector2 normal(Math::cos(angle), Math::sin(angle));
-		return {
-			Vector2(-half_x + radius, half_y - radius) + normal * radius,
-			normal,
-		};
-	}
-	distance -= p_metrics.arc_length;
-
-	if (distance < p_metrics.vertical_length) {
-		const real_t ratio = distance / MAX(p_metrics.vertical_length, CMP_EPSILON);
-		return {
-			Vector2(-half_x,
-					Math::lerp(half_y - radius, -half_y + radius, ratio)),
-			Vector2(-1.0, 0.0),
-		};
-	}
-	distance -= p_metrics.vertical_length;
-
-	const real_t angle = Math_PI +
-			MIN(distance, p_metrics.arc_length) / radius;
-	const Vector2 normal(Math::cos(angle), Math::sin(angle));
-	return {
-		Vector2(-half_x + radius, -half_y + radius) + normal * radius,
-		normal,
-	};
+	return count;
 }
 
 } // namespace
@@ -165,44 +195,9 @@ void SpxCloudBackground::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_outline_width"),
 			&SpxCloudBackground::get_outline_width);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "outline_width",
-						 PROPERTY_HINT_RANGE,
-						 "0,16,0.25,or_greater,suffix:px"),
+					 PROPERTY_HINT_RANGE,
+					 "0,16,0.25,or_greater,suffix:px"),
 			"set_outline_width", "get_outline_width");
-
-	ClassDB::bind_method(D_METHOD("set_corner_radius", "radius"),
-			&SpxCloudBackground::set_corner_radius);
-	ClassDB::bind_method(D_METHOD("get_corner_radius"),
-			&SpxCloudBackground::get_corner_radius);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "corner_radius",
-						 PROPERTY_HINT_RANGE,
-						 "1,96,1,or_greater,suffix:px"),
-			"set_corner_radius", "get_corner_radius");
-
-	ClassDB::bind_method(D_METHOD("set_bump_height", "height"),
-			&SpxCloudBackground::set_bump_height);
-	ClassDB::bind_method(D_METHOD("get_bump_height"),
-			&SpxCloudBackground::get_bump_height);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bump_height",
-						 PROPERTY_HINT_RANGE,
-						 "0,32,0.5,or_greater,suffix:px"),
-			"set_bump_height", "get_bump_height");
-
-	ClassDB::bind_method(D_METHOD("set_bump_spacing", "spacing"),
-			&SpxCloudBackground::set_bump_spacing);
-	ClassDB::bind_method(D_METHOD("get_bump_spacing"),
-			&SpxCloudBackground::get_bump_spacing);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bump_spacing",
-						 PROPERTY_HINT_RANGE,
-						 "12,120,1,or_greater,suffix:px"),
-			"set_bump_spacing", "get_bump_spacing");
-
-	ClassDB::bind_method(D_METHOD("set_hand_drawn_strength", "strength"),
-			&SpxCloudBackground::set_hand_drawn_strength);
-	ClassDB::bind_method(D_METHOD("get_hand_drawn_strength"),
-			&SpxCloudBackground::get_hand_drawn_strength);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "hand_drawn_strength",
-						 PROPERTY_HINT_RANGE, "0,0.6,0.01"),
-			"set_hand_drawn_strength", "get_hand_drawn_strength");
 }
 
 void SpxCloudBackground::_notification(int p_what) {
@@ -215,7 +210,6 @@ void SpxCloudBackground::_notification(int p_what) {
 			if (contour.size() < 3) {
 				break;
 			}
-
 			draw_colored_polygon(contour, fill_color);
 			if (outline_width_pixels > CMP_EPSILON) {
 				Vector<Point2> closed_contour = contour;
@@ -229,87 +223,123 @@ void SpxCloudBackground::_notification(int p_what) {
 	}
 }
 
+void SpxCloudBackground::append_scaled_template(const Size2 &p_size) {
+	const PointTransform transform = {
+		Vector2(p_size.x / TEMPLATE_WIDTH, p_size.y / TEMPLATE_HEIGHT),
+		Vector2(),
+	};
+	Vector2 current = transform.apply({ CORNER_WIDTH, 11.0 });
+	contour.push_back(current);
+	append_path(contour, current, TOP_LEFT, transform);
+	append_path(contour, current, LEFT_EDGE, transform);
+	append_path(contour, current, BOTTOM_LEFT, transform);
+	append_path(contour, current, BOTTOM_EDGE, transform);
+	append_path(contour, current, BOTTOM_RIGHT, transform);
+	append_path(contour, current, RIGHT_EDGE, transform);
+	append_path(contour, current, TOP_RIGHT, transform);
+	append_path(contour, current, TOP_EDGE, transform);
+}
+
 void SpxCloudBackground::rebuild_contour() {
 	contour.clear();
-
-	const Size2 control_size = get_size();
-	if (control_size.x <= CMP_EPSILON || control_size.y <= CMP_EPSILON) {
+	const Size2 size = get_size();
+	if (size.x <= CMP_EPSILON || size.y <= CMP_EPSILON) {
 		queue_redraw();
 		return;
 	}
 
-	const real_t maximum_bump = MIN(
-			bump_height_pixels,
-			MAX((real_t)0.0, MIN(control_size.x, control_size.y) * 0.2));
-	const real_t maximum_displacement =
-			maximum_bump * (1.0 + hand_drawn_strength);
-	const real_t edge_inset = maximum_displacement +
-			outline_width_pixels * 0.5 + 1.0;
-	const Vector2 half_size = Vector2(
-			MAX((real_t)1.0, control_size.x * 0.5 - edge_inset),
-			MAX((real_t)1.0, control_size.y * 0.5 - edge_inset));
-	const real_t radius = CLAMP(
-			corner_radius_pixels, (real_t)1.0, MIN(half_size.x, half_size.y));
-
-	RoundedRectMetrics metrics;
-	metrics.half_size = half_size;
-	metrics.radius = radius;
-	metrics.horizontal_length =
-			MAX((real_t)0.0, (half_size.x - radius) * 2.0);
-	metrics.vertical_length =
-			MAX((real_t)0.0, (half_size.y - radius) * 2.0);
-	metrics.arc_length = Math_PI * radius * 0.5;
-	metrics.perimeter = metrics.horizontal_length * 2.0 +
-			metrics.vertical_length * 2.0 +
-			metrics.arc_length * 4.0;
-
-	update_lobe_count(metrics.perimeter);
-	const int sample_count = CLAMP(
-			static_cast<int>(Math::ceil(metrics.perimeter /
-					CONTOUR_SAMPLE_SPACING)),
-			64, 512);
-	contour.resize(sample_count);
-
-	const Vector2 center = control_size * 0.5;
-	for (int index = 0; index < sample_count; ++index) {
-		const real_t phase = static_cast<real_t>(index) /
-				static_cast<real_t>(sample_count);
-		const real_t perimeter_distance = metrics.perimeter * phase;
-		const PerimeterSample sample =
-				sample_rounded_rect(perimeter_distance, metrics);
-
-		// Fixed harmonics keep the contour deterministic and smooth at lobe valleys.
-		const real_t lobe_wave = 0.5 - 0.5 * Math::cos(Math_TAU * static_cast<real_t>(lobe_count) * phase);
-		const real_t variation = 1.0 + hand_drawn_strength * (0.62 * Math::sin(Math_TAU * 3.0 * phase + 0.7) + 0.38 * Math::sin(Math_TAU * 5.0 * phase + 1.9));
-		const real_t displacement = maximum_bump *
-				(0.12 + 0.88 * lobe_wave) * variation;
-
-		contour.write[index] = center + sample.position +
-				sample.outward_normal * displacement;
-	}
-
-	queue_redraw();
-}
-
-void SpxCloudBackground::update_lobe_count(real_t p_perimeter) {
-	const real_t target_spacing = MAX((real_t)8.0, bump_spacing_pixels);
-	if (lobe_count <= 0) {
-		lobe_count = CLAMP(
-				static_cast<int>(Math::round(p_perimeter / target_spacing)),
-				MIN_LOBE_COUNT, MAX_LOBE_COUNT);
+	if (size.x < CORNER_WIDTH * 2.0 || size.y < CORNER_HEIGHT * 2.0) {
+		horizontal_edge_tile_count = 1;
+		vertical_edge_tile_count = 1;
+		append_scaled_template(size);
+		queue_redraw();
 		return;
 	}
 
-	while (lobe_count < MAX_LOBE_COUNT &&
-			p_perimeter / lobe_count >
-					target_spacing * LOBE_GROW_THRESHOLD) {
-		++lobe_count;
+	const real_t horizontal_length = size.x - CORNER_WIDTH * 2.0;
+	const real_t vertical_length = size.y - CORNER_HEIGHT * 2.0;
+	horizontal_edge_tile_count = update_tile_count(horizontal_length,
+			HORIZONTAL_EDGE_LENGTH, horizontal_edge_tile_count);
+	vertical_edge_tile_count = update_tile_count(vertical_length,
+			VERTICAL_EDGE_LENGTH, vertical_edge_tile_count);
+	const real_t horizontal_tile_width =
+			horizontal_length / horizontal_edge_tile_count;
+	const real_t vertical_tile_height =
+			vertical_length / vertical_edge_tile_count;
+
+	Vector2 current(CORNER_WIDTH, 11.0);
+	contour.push_back(current);
+	append_path(contour, current, TOP_LEFT, PointTransform());
+
+	for (int tile = 0; tile < vertical_edge_tile_count; ++tile) {
+		const real_t scale = vertical_tile_height / VERTICAL_EDGE_LENGTH;
+		const PointTransform transform = {
+			Vector2(1.0, scale),
+			Vector2(0.0,
+					CORNER_HEIGHT + tile * vertical_tile_height -
+							CORNER_HEIGHT * scale),
+		};
+		append_path(contour, current, LEFT_EDGE, transform);
 	}
-	while (lobe_count > MIN_LOBE_COUNT &&
-			p_perimeter / lobe_count <
-					target_spacing * LOBE_SHRINK_THRESHOLD) {
-		--lobe_count;
+
+	const PointTransform bottom_left_transform = {
+		Vector2(1.0, 1.0),
+		Vector2(0.0, size.y - TEMPLATE_HEIGHT),
+	};
+	append_path(contour, current, BOTTOM_LEFT, bottom_left_transform);
+
+	for (int tile = 0; tile < horizontal_edge_tile_count; ++tile) {
+		const real_t scale = horizontal_tile_width / HORIZONTAL_EDGE_LENGTH;
+		const PointTransform transform = {
+			Vector2(scale, 1.0),
+			Vector2(CORNER_WIDTH + tile * horizontal_tile_width -
+						CORNER_WIDTH * scale,
+					size.y - TEMPLATE_HEIGHT),
+		};
+		append_path(contour, current, BOTTOM_EDGE, transform);
 	}
+
+	const PointTransform bottom_right_transform = {
+		Vector2(1.0, 1.0),
+		Vector2(size.x - TEMPLATE_WIDTH, size.y - TEMPLATE_HEIGHT),
+	};
+	append_path(contour, current, BOTTOM_RIGHT, bottom_right_transform);
+
+	for (int tile = 0; tile < vertical_edge_tile_count; ++tile) {
+		const real_t scale = vertical_tile_height / VERTICAL_EDGE_LENGTH;
+		const real_t tile_start =
+				size.y - CORNER_HEIGHT - tile * vertical_tile_height;
+		const PointTransform transform = {
+			Vector2(1.0, scale),
+			Vector2(size.x - TEMPLATE_WIDTH,
+					tile_start - (TEMPLATE_HEIGHT - CORNER_HEIGHT) * scale),
+		};
+		append_path(contour, current, RIGHT_EDGE, transform);
+	}
+
+	const PointTransform top_right_transform = {
+		Vector2(1.0, 1.0),
+		Vector2(size.x - TEMPLATE_WIDTH, 0.0),
+	};
+	append_path(contour, current, TOP_RIGHT, top_right_transform);
+
+	for (int tile = 0; tile < horizontal_edge_tile_count; ++tile) {
+		const real_t scale = horizontal_tile_width / HORIZONTAL_EDGE_LENGTH;
+		const real_t tile_start =
+				size.x - CORNER_WIDTH - tile * horizontal_tile_width;
+		const PointTransform transform = {
+			Vector2(scale, 1.0),
+			Vector2(tile_start - (TEMPLATE_WIDTH - CORNER_WIDTH) * scale,
+					0.0),
+		};
+		append_path(contour, current, TOP_EDGE, transform);
+	}
+
+	if (contour.size() > 1 && // GCOVR_EXCL_BR_LINE
+			contour[contour.size() - 1].is_equal_approx(contour[0])) {
+		contour.resize(contour.size() - 1);
+	}
+	queue_redraw();
 }
 
 void SpxCloudBackground::set_fill_color(const Color &p_color) {
@@ -342,62 +372,21 @@ void SpxCloudBackground::set_outline_width(real_t p_width) {
 		return;
 	}
 	outline_width_pixels = width;
-	rebuild_contour();
+	queue_redraw();
 }
 
 real_t SpxCloudBackground::get_outline_width() const {
 	return outline_width_pixels;
 }
 
-void SpxCloudBackground::set_corner_radius(real_t p_radius) {
-	const real_t radius = MAX((real_t)1.0, p_radius);
-	if (Math::is_equal_approx(corner_radius_pixels, radius)) {
-		return;
-	}
-	corner_radius_pixels = radius;
-	rebuild_contour();
+int SpxCloudBackground::get_horizontal_edge_tile_count() const {
+	return horizontal_edge_tile_count;
 }
 
-real_t SpxCloudBackground::get_corner_radius() const {
-	return corner_radius_pixels;
+int SpxCloudBackground::get_vertical_edge_tile_count() const {
+	return vertical_edge_tile_count;
 }
 
-void SpxCloudBackground::set_bump_height(real_t p_height) {
-	const real_t height = MAX((real_t)0.0, p_height);
-	if (Math::is_equal_approx(bump_height_pixels, height)) {
-		return;
-	}
-	bump_height_pixels = height;
-	rebuild_contour();
-}
-
-real_t SpxCloudBackground::get_bump_height() const {
-	return bump_height_pixels;
-}
-
-void SpxCloudBackground::set_bump_spacing(real_t p_spacing) {
-	const real_t spacing = MAX((real_t)8.0, p_spacing);
-	if (Math::is_equal_approx(bump_spacing_pixels, spacing)) {
-		return;
-	}
-	bump_spacing_pixels = spacing;
-	lobe_count = 0;
-	rebuild_contour();
-}
-
-real_t SpxCloudBackground::get_bump_spacing() const {
-	return bump_spacing_pixels;
-}
-
-void SpxCloudBackground::set_hand_drawn_strength(real_t p_strength) {
-	const real_t strength = CLAMP(p_strength, (real_t)0.0, (real_t)0.6);
-	if (Math::is_equal_approx(hand_drawn_strength, strength)) {
-		return;
-	}
-	hand_drawn_strength = strength;
-	rebuild_contour();
-}
-
-real_t SpxCloudBackground::get_hand_drawn_strength() const {
-	return hand_drawn_strength;
+const Vector<Point2> &SpxCloudBackground::get_contour() const {
+	return contour;
 }

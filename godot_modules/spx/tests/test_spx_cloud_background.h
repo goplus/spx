@@ -37,29 +37,59 @@
 
 namespace TestSpxCloudBackground {
 
-TEST_CASE("[SceneTree][SPX] Cloud background exposes bounded contour settings") {
+static bool contour_contains(const Vector<Point2> &p_contour,
+		const Point2 &p_point) {
+	for (const Point2 &point : p_contour) {
+		if (point.is_equal_approx(p_point)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+TEST_CASE("[SceneTree][SPX] Cloud background tiles edges and preserves corners") {
+	SpxCloudBackground *empty_cloud = memnew(SpxCloudBackground);
+	SceneTree::get_singleton()->get_root()->add_child(empty_cloud);
+	empty_cloud->queue_redraw();
+	SceneTree::get_singleton()->process(0);
+
 	SpxCloudBackground *cloud = memnew(SpxCloudBackground);
 	SceneTree::get_singleton()->get_root()->add_child(cloud);
-	cloud->set_size(Size2(240, 100));
+	cloud->set_size(Size2(144, 104));
 	for (int i = 0; i < 2; ++i) {
 		SceneTree::get_singleton()->process(0);
 	}
 
 	CHECK(cloud->get_mouse_filter() == Control::MOUSE_FILTER_IGNORE);
-	CHECK(cloud->get_fill_color() == Color(1.0, 1.0, 1.0, 1.0));
-	CHECK(cloud->get_outline_color() == Color(0.32, 0.34, 0.35, 1.0));
-	CHECK(cloud->get_outline_width() == 1.0);
-	CHECK(cloud->get_corner_radius() == 24.0);
-	CHECK(cloud->get_bump_height() == 7.0);
-	CHECK(cloud->get_bump_spacing() == 46.0);
-	CHECK(cloud->get_hand_drawn_strength() == doctest::Approx(0.16));
+	CHECK(cloud->get_fill_color() == spx_bubble_style::default_fill_color());
+	CHECK(cloud->get_outline_color() == spx_bubble_style::default_outline_color());
+	CHECK(cloud->get_outline_width() == spx_bubble_style::DEFAULT_OUTLINE_WIDTH);
+	CHECK(cloud->get_horizontal_edge_tile_count() == 1);
+	CHECK(cloud->get_vertical_edge_tile_count() == 1);
+	CHECK(contour_contains(cloud->get_contour(), Point2(32, 11)));
+	CHECK(contour_contains(cloud->get_contour(), Point2(11, 30)));
+	CHECK(contour_contains(cloud->get_contour(), Point2(11, 74)));
+	CHECK(contour_contains(cloud->get_contour(), Point2(32, 93)));
+
+	cloud->set_size(Size2(193, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 2);
+	cloud->set_size(Size2(191, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 2);
+	cloud->set_size(Size2(175, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 1);
+
 	cloud->set_fill_color(cloud->get_fill_color());
 	cloud->set_outline_color(cloud->get_outline_color());
 	cloud->set_outline_width(cloud->get_outline_width());
-	cloud->set_corner_radius(cloud->get_corner_radius());
-	cloud->set_bump_height(cloud->get_bump_height());
-	cloud->set_bump_spacing(cloud->get_bump_spacing());
-	cloud->set_hand_drawn_strength(cloud->get_hand_drawn_strength());
 
 	const Color fill(0.8, 0.9, 1.0, 1.0);
 	const Color outline(0.1, 0.2, 0.3, 1.0);
@@ -69,28 +99,60 @@ TEST_CASE("[SceneTree][SPX] Cloud background exposes bounded contour settings") 
 	CHECK(cloud->get_outline_color() == outline);
 
 	cloud->set_outline_width(-2.0);
-	cloud->set_corner_radius(0.0);
-	cloud->set_bump_height(-3.0);
-	cloud->set_bump_spacing(2.0);
-	cloud->set_hand_drawn_strength(2.0);
 	CHECK(cloud->get_outline_width() == 0.0);
-	CHECK(cloud->get_corner_radius() == 1.0);
-	CHECK(cloud->get_bump_height() == 0.0);
-	CHECK(cloud->get_bump_spacing() == 8.0);
-	CHECK(cloud->get_hand_drawn_strength() == doctest::Approx(0.6));
 
-	cloud->set_size(Size2(10, 0));
+	cloud->set_size(Size2(304, 104));
 	for (int i = 0; i < 2; ++i) {
 		SceneTree::get_singleton()->process(0);
 	}
-	cloud->set_size(Size2(1200, 300));
-	cloud->set_size(Size2(240, 100));
+	CHECK(cloud->get_horizontal_edge_tile_count() == 3);
+	CHECK(cloud->get_vertical_edge_tile_count() == 1);
+	CHECK(contour_contains(cloud->get_contour(), Point2(32, 11)));
+	CHECK(contour_contains(cloud->get_contour(), Point2(11, 30)));
+
+	cloud->set_size(Size2(304, 236));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 3);
+	CHECK(cloud->get_vertical_edge_tile_count() == 4);
+	CHECK(contour_contains(cloud->get_contour(), Point2(32, 11)));
+	CHECK(contour_contains(cloud->get_contour(), Point2(11, 30)));
+
+	cloud->set_size(Size2(144, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 1);
+	CHECK(cloud->get_vertical_edge_tile_count() == 1);
+
+	cloud->set_size(Size2(100, 40));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 1);
+	CHECK(cloud->get_vertical_edge_tile_count() == 1);
+
+	cloud->set_size(Size2(3000, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 32);
+	cloud->set_size(Size2(3100, 104));
+	for (int i = 0; i < 2; ++i) {
+		SceneTree::get_singleton()->process(0);
+	}
+	CHECK(cloud->get_horizontal_edge_tile_count() == 32);
+
+	cloud->set_size(Size2(10, 0));
 	cloud->set_size(Size2(40, 30));
 	cloud->set_size(Size2(1, 1));
 	for (int i = 0; i < 3; ++i) {
 		SceneTree::get_singleton()->process(0);
 	}
+	CHECK(cloud->get_contour().size() >= 3);
 
+	memdelete(empty_cloud);
 	memdelete(cloud);
 }
 

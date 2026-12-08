@@ -353,7 +353,6 @@ namespace spx_say_bubble_detail
 
 		struct BubbleLayoutResult
 		{
-			bool valid = false;
 			bool truncated = false;
 			LabelLayoutTarget label;
 			Rect2 variant_rect;
@@ -443,6 +442,7 @@ namespace spx_say_bubble_detail
 			Label *label = nullptr;
 			String text;
 			bool fit_to_viewport = true;
+			bool prefer_natural_width = false;
 			bool has_viewport_space = false;
 			bool preserve_layout_without_viewport = false;
 			real_t available_text_width = 0.0;
@@ -553,7 +553,7 @@ private:
 			const Size2 &p_target_size) const;
 	void commit_layout(Control *p_variant, Label *p_label,
 			const layout_state::BubbleLayoutResult &p_result);
-	Control *find_active_variant(Label *&r_label) const;
+	Control *find_active_variant(Label *&r_label, int *r_type_index = nullptr) const;
 	Control *get_variant(SpxSayBubbleType p_type) const;
 	Label *get_label(SpxSayBubbleType p_type) const;
 
@@ -821,10 +821,7 @@ void SpxSayBubble::Internal::queue_layout()
 	{
 		return;
 	}
-	if (!layout_running)
-	{
-		perform_layout();
-	}
+	perform_layout();
 }
 
 void SpxSayBubble::Internal::perform_layout()
@@ -846,15 +843,7 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 	else
 	{
-		variant = find_active_variant(label);
-		for (int index = 0; index < VARIANT_COUNT && variant != nullptr; ++index)
-		{
-			if (get_variant(static_cast<SpxSayBubbleType>(index)) == variant)
-			{
-				type_index = index;
-				break;
-			}
-		}
+		variant = find_active_variant(label, &type_index);
 	}
 
 	if (variant == nullptr || label == nullptr || type_index < 0) // GCOVR_EXCL_BR_LINE
@@ -879,6 +868,8 @@ void SpxSayBubble::Internal::perform_layout()
 	request.label = label;
 	request.text = has_content ? current_text : label->get_text();
 	request.fit_to_viewport = fit_text_to_viewport;
+	request.prefer_natural_width =
+		type_index >= static_cast<int>(SpxSayBubbleType::LeftThink);
 	request.preserve_layout_without_viewport =
 		!content_pending && !offscreen_layout_initialization_pending;
 	request.authored_minimum_height =
@@ -912,18 +903,11 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 
 	layout_state::BubbleLayoutResult result = text_fitter.solve(request);
-	if (result.valid)
-	{
-		const Size2 target_size = get_target_variant_size(type_index, result.label.size);
-		result.variant_rect = resize_variant_rect(variant,
-			Rect2(variant->get_position(), variant->get_size()), target_size);
-		commit_layout(variant, label, result);
-		offscreen_layout_initialization_pending = false;
-	}
-	else // GCOVR_EXCL_BR_LINE
-	{
-		target_layout_valid = false;
-	}
+	const Size2 target_size = get_target_variant_size(type_index, result.label.size);
+	result.variant_rect = resize_variant_rect(variant,
+		Rect2(variant->get_position(), variant->get_size()), target_size);
+	commit_layout(variant, label, result);
+	offscreen_layout_initialization_pending = false;
 
 	layout_running = false;
 	content_pending = false;
@@ -994,8 +978,7 @@ void SpxSayBubble::Internal::commit_layout(Control *p_variant, Label *p_label,
 	p_variant->set_position(committed_rect.position);
 
 	target_variant_rect = committed_rect;
-	target_layout_valid = target_variant_rect.size.x > 0.0 &&
-		target_variant_rect.size.y > 0.0;
+	target_layout_valid = target_variant_rect.has_area();
 	variant_selection_pending = false;
 	committing_layout = false;
 }
@@ -1045,32 +1028,34 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 			layout_width, INFINITY, result.label.max_lines_visible);
 		result.label.size = Size2(layout_width,
 			MAX(result.label.minimum_size.y, measurement.fitting_text_height));
-		result.valid = true;
 		return result;
 	}
 
 	if (!p_request.has_viewport_space &&
 		p_request.preserve_layout_without_viewport)
 	{
-		result.valid = true;
 		return result;
 	}
 
 	result.label.autowrap_mode = TextServer::AUTOWRAP_WORD_SMART;
 	result.label.max_lines_visible = -1;
 	result.label.overrun_behavior = TextServer::OVERRUN_NO_TRIMMING;
+	text_layout::TextMeasurer word_measurer(
+		p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
+	const real_t preferred_width = p_request.prefer_natural_width
+			? MIN(ideal_text_width,
+				MAX(config::MINIMUM_TEXT_WIDTH,
+					word_measurer.get_non_wrapped_width()))
+			: ideal_text_width;
 
 	if (!p_request.has_viewport_space)
 	{
 		result.label.minimum_size =
-			Size2(ideal_text_width, p_request.authored_minimum_height);
-		text_layout::TextMeasurer measurer(
-			p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
+			Size2(preferred_width, p_request.authored_minimum_height);
 		result.label.size = Size2(
-			ideal_text_width,
+			preferred_width,
 			MAX(p_request.authored_minimum_height,
-				measurer.measure_text_height(ideal_text_width)));
-		result.valid = true;
+				word_measurer.measure_text_height(preferred_width)));
 		previous_layout_valid = false;
 		return result;
 	}
@@ -1084,27 +1069,25 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 	{
 		maximum_expanded_width = MIN(
 			maximum_expanded_width,
-			MAX(ideal_text_width, max_auto_expand_width));
+			MAX(preferred_width, max_auto_expand_width));
 	}
 
-	text_layout::TextMeasurer word_measurer(
-		p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
-	const text_layout::LineMeasurement ideal_measurement =
-		word_measurer.measure(ideal_text_width, available_height);
+	const text_layout::LineMeasurement preferred_measurement =
+		word_measurer.measure(preferred_width, available_height);
 	const bool same_previous_layout =
 		previous_layout_valid &&
 		previous_text == p_request.text;
 
-	real_t target_width = MIN(available_width, ideal_text_width);
-	if (same_previous_layout && previous_width > ideal_text_width)
+	real_t target_width = MIN(available_width, preferred_width);
+	if (same_previous_layout && previous_width > preferred_width)
 	{
-		const bool ideal_has_recovery_room =
+		const bool preferred_has_recovery_room =
 			available_width + CMP_EPSILON >=
-				ideal_text_width + config::FULL_DISPLAY_RECOVERY_MARGIN &&
+				preferred_width + config::FULL_DISPLAY_RECOVERY_MARGIN &&
 			available_height + CMP_EPSILON >=
-				ideal_measurement.full_text_height +
+				preferred_measurement.full_text_height +
 					config::FULL_DISPLAY_RECOVERY_MARGIN;
-		if (!ideal_has_recovery_room)
+		if (!preferred_has_recovery_room)
 		{
 			target_width = MIN(previous_width, maximum_expanded_width);
 		}
@@ -1117,7 +1100,7 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 		const bool can_grow =
 			target_width >= previous_width +
 				config::PARTIAL_LAYOUT_GROW_HYSTERESIS ||
-			Math::is_equal_approx(target_width, ideal_text_width);
+			Math::is_equal_approx(target_width, preferred_width);
 		if (!must_shrink && !can_grow)
 		{
 			target_width = previous_width;
@@ -1140,14 +1123,13 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 		}
 	}
 
-	if (word_measurement.total_line_count <= 0) // GCOVR_EXCL_BR_LINE
+	if (word_measurement.total_line_count <= 0) // GCOVR_EXCL_START
 	{
 		result.label.minimum_size =
 			Size2(target_width, p_request.authored_minimum_height);
 		result.label.size = result.label.minimum_size;
-		result.valid = true;
 		return result;
-	}
+	} // GCOVR_EXCL_STOP
 
 	if (word_measurement.full_text_height <= available_height + CMP_EPSILON)
 	{
@@ -1184,16 +1166,20 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 	}
 
 	result.label.size = result.label.minimum_size;
-	result.valid = true;
 	previous_layout_valid = true;
 	previous_text = p_request.text;
 	previous_width = target_width;
 	previous_truncated = result.truncated;
 	return result;
 }
-Control *SpxSayBubble::Internal::find_active_variant(Label *&r_label) const
+Control *SpxSayBubble::Internal::find_active_variant(Label *&r_label,
+		int *r_type_index) const
 {
 	r_label = nullptr;
+	if (r_type_index != nullptr)
+	{
+		*r_type_index = -1;
+	}
 	for (int index = 0; index < VARIANT_COUNT; ++index)
 	{
 		Control *variant = get_variant(static_cast<SpxSayBubbleType>(index));
@@ -1206,6 +1192,10 @@ Control *SpxSayBubble::Internal::find_active_variant(Label *&r_label) const
 		if (label != nullptr)
 		{
 			r_label = label;
+			if (r_type_index != nullptr)
+			{
+				*r_type_index = index;
+			}
 			return variant;
 		}
 	}

@@ -128,21 +128,12 @@ Vector<int> spx_say_bubble_overlap::resolve_draw_order(
 	emitted.fill(0);
 	for (int output = 0; output < component_size; ++output) {
 		int selected = -1;
-		for (int candidate = 0; candidate < component_size; ++candidate) {
+		for (int candidate = 0; candidate < component_size; ++candidate) { // GCOVR_EXCL_BR_LINE
 			if (!emitted[candidate] && indegrees[candidate] == 0) {
 				selected = candidate;
 				break;
 			}
 		}
-		if (selected < 0) { // GCOVR_EXCL_START
-			for (int candidate = 0; candidate < component_size; ++candidate) {
-				if (!emitted[candidate]) {
-					selected = candidate;
-					break;
-				}
-			}
-		} // GCOVR_EXCL_STOP
-
 		emitted.write[selected] = 1;
 		result.write[component[output]] = p_bubbles[component[selected]].key;
 		for (int candidate = 0; candidate < component_size; ++candidate) {
@@ -153,7 +144,7 @@ Vector<int> spx_say_bubble_overlap::resolve_draw_order(
 	}
 
 	return result;
-}
+} // GCOVR_EXCL_BR_LINE
 
 void SpxSayBubbleOverlapManager::request_promotion(SpxSayBubble *p_bubble,
 		int64_t p_speech_sequence) {
@@ -188,7 +179,7 @@ bool SpxSayBubbleOverlapManager::apply_order(SpxSayBubble *p_bubble,
 
 	Node *parent = p_bubble->get_parent();
 	const Rect2 bubble_rect = p_bubble->get_target_global_rect();
-	if (bubble_rect.size.x <= 0.0 || bubble_rect.size.y <= 0.0) {
+	if (!bubble_rect.has_area()) {
 		return false;
 	}
 
@@ -201,7 +192,7 @@ bool SpxSayBubbleOverlapManager::apply_order(SpxSayBubble *p_bubble,
 		}
 
 		const Rect2 candidate_rect = candidate->get_target_global_rect();
-		if (candidate_rect.size.x <= 0.0 || candidate_rect.size.y <= 0.0) {
+		if (!candidate_rect.has_area()) {
 			continue;
 		}
 

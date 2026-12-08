@@ -74,10 +74,10 @@ grow_vertical = 0
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
-theme_override_constants/margin_left = 24
-theme_override_constants/margin_top = 24
-theme_override_constants/margin_right = 24
-theme_override_constants/margin_bottom = 24
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 32
 
 [node name="MC" type="MarginContainer" parent="VLThink/BG"]
 layout_mode = 2
@@ -119,10 +119,10 @@ grow_vertical = 0
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
-theme_override_constants/margin_left = 24
-theme_override_constants/margin_top = 24
-theme_override_constants/margin_right = 24
-theme_override_constants/margin_bottom = 24
+theme_override_constants/margin_left = 32
+theme_override_constants/margin_top = 32
+theme_override_constants/margin_right = 32
+theme_override_constants/margin_bottom = 32
 
 [node name="MC" type="MarginContainer" parent="VRThink/BG"]
 layout_mode = 2

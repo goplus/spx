@@ -42,14 +42,11 @@ class SpxCloudBackground : public MarginContainer {
 	Color fill_color = spx_bubble_style::default_fill_color();
 	Color outline_color = spx_bubble_style::default_outline_color();
 	real_t outline_width_pixels = spx_bubble_style::DEFAULT_OUTLINE_WIDTH;
-	real_t corner_radius_pixels = 24.0;
-	real_t bump_height_pixels = 7.0;
-	real_t bump_spacing_pixels = 46.0;
-	real_t hand_drawn_strength = 0.16;
-	int lobe_count = 0;
+	int horizontal_edge_tile_count = 0;
+	int vertical_edge_tile_count = 0;
 
+	void append_scaled_template(const Size2 &p_size);
 	void rebuild_contour();
-	void update_lobe_count(real_t p_perimeter);
 
 protected:
 	static void _bind_methods();
@@ -65,14 +62,10 @@ public:
 	Color get_outline_color() const;
 	void set_outline_width(real_t p_width);
 	real_t get_outline_width() const;
-	void set_corner_radius(real_t p_radius);
-	real_t get_corner_radius() const;
-	void set_bump_height(real_t p_height);
-	real_t get_bump_height() const;
-	void set_bump_spacing(real_t p_spacing);
-	real_t get_bump_spacing() const;
-	void set_hand_drawn_strength(real_t p_strength);
-	real_t get_hand_drawn_strength() const;
+
+	int get_horizontal_edge_tile_count() const;
+	int get_vertical_edge_tile_count() const;
+	const Vector<Point2> &get_contour() const;
 };
 
 #endif // SPX_CLOUD_BACKGROUND_H
