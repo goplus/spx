@@ -16,6 +16,7 @@
  * limitations under the License.
  */
 
+// Command ispx runs spx projects in WebAssembly.
 package main
 
 import (

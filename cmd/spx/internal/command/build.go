@@ -112,10 +112,6 @@ func (cmd *CmdTool) BuildDll() error {
 
 // genGo generates code from the source root without changing the process directory.
 func (cmd *CmdTool) genGo() (string, error) {
-	if err := cmd.ensureBuilderAIModuleFiles(cmd.TargetDir); err != nil {
-		return "", err
-	}
-
 	tagStr := cmd.SafeTagArgs()
 	logDebugf("GenGo tags: %s", tagStr)
 	args := []string{"go"}

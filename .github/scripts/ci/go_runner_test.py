@@ -24,7 +24,6 @@ class GoTestScriptTest(unittest.TestCase):
         self.coverage_script = self.script.with_name("test_go_coverage.sh")
         self.coverage_script.write_text(GO_COVERAGE_SCRIPT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
         self.output = self.root / "github-output"
-        (self.root / "cmd" / "ispx").mkdir(parents=True)
         (self.root / "internal" / "cmd" / "codegen").mkdir(parents=True)
         self.log = self.root / "go-calls.jsonl"
         self.bin = Path(workspace.name) / "bin"
@@ -47,7 +46,7 @@ with log_path.open("a", encoding="utf-8") as log:
 if len(args) == 2 and args[0] == "env":
     print(os.environ["MOCK_" + args[1]])
 elif args == ["list", "./..."]:
-    print(os.environ["MOCK_NESTED_PACKAGES" if directory == "cmd/ispx" else "MOCK_PACKAGES"])
+    print(os.environ["MOCK_PACKAGES"])
 elif args[0] == "test":
     for argument in args[1:]:
         if argument.startswith("-coverprofile="):
@@ -79,7 +78,6 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                 "MOCK_LOG": str(self.log),
                 "MOCK_GOROOT": "/mock/go root",
                 "MOCK_PACKAGES": "\n".join(packages),
-                "MOCK_NESTED_PACKAGES": "github.com/goplus/spx/v4/cmd/ispx",
                 **environment,
             },
         )
@@ -87,7 +85,7 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
     def recorded_calls(self):
         return [json.loads(line) for line in self.log.read_text(encoding="utf-8").splitlines()]
 
-    def test_coverage_preserves_package_selection_arguments_and_module_reports(self):
+    def test_coverage_preserves_package_selection_and_test_arguments(self):
         module = "github.com/goplus/spx/v4"
         included = [
             module, f"{module}/fs", f"{module}/testing", f"{module}/tutorials",
@@ -100,28 +98,21 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
             f"{module}/pkg/ispx/internal/pkg/github.com/goplus/spx/v4",
         ]
         arguments = ("-v", "-coverprofile=coverage.out", "-covermode=atomic", "-run", "Test With Spaces")
-        nested = [f"{module}/cmd/ispx", f"{module}/cmd/ispx/helper"]
         for cover in (False, True):
             with self.subTest(cover=cover):
                 completed = self.run_script(
                     [*included, *excluded], *(["--cover"] if cover else []), *arguments,
-                    MOCK_NESTED_PACKAGES="\n".join(nested),
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
-                root_coverage = ["-coverpkg=" + ",".join(included)] if cover else []
-                nested_coverage = ["-coverpkg=" + ",".join(nested)] if cover else []
+                coverage_options = ["-coverpkg=" + ",".join(included)] if cover else []
                 self.assertEqual(self.recorded_calls(), [
                     {"directory": ".", "args": ["list", "./..."]},
-                    {"directory": ".", "args": ["test", *root_coverage, *arguments, *included]},
-                    {"directory": "cmd/ispx", "args": ["list", "./..."]},
-                    {"directory": "cmd/ispx", "args": ["test", *nested_coverage, *arguments, *nested]},
+                    {"directory": ".", "args": ["test", *coverage_options, *arguments, *included]},
                 ])
-                for directory in (".", "cmd/ispx"):
-                    with self.subTest(directory=directory):
-                        self.assertEqual(
-                            (self.root / directory / "coverage.out").read_text(encoding="utf-8"),
-                            f"mode: atomic\n{directory}/source.go:1.1,2.1 1 1\n",
-                        )
+                self.assertEqual(
+                    (self.root / "coverage.out").read_text(encoding="utf-8"),
+                    "mode: atomic\n./source.go:1.1,2.1 1 1\n",
+                )
 
     def test_discovery_errors_and_empty_selection_stop_before_testing(self):
         for name, packages, environment, code in (
@@ -136,7 +127,7 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                 if code == 1:
                     self.assertIn("No Go packages selected for testing", completed.stderr)
 
-    def test_failed_root_tests_do_not_run_the_second_module(self):
+    def test_go_test_failure_preserves_exit_code(self):
         module = "github.com/goplus/spx/v4"
         completed = self.run_script([module], "-race", MOCK_FAIL_CALL="2")
         self.assertEqual(completed.returncode, 7, completed.stderr)
@@ -144,15 +135,6 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
             {"directory": ".", "args": ["list", "./..."]},
             {"directory": ".", "args": ["test", "-race", module]},
         ])
-
-    def test_nested_discovery_cannot_run_a_partial_selection(self):
-        for environment, code in (({"MOCK_FAIL_CALL": "3"}, 7), ({"MOCK_NESTED_PACKAGES": ""}, 1)):
-            with self.subTest(environment=environment):
-                completed = self.run_script(["github.com/goplus/spx/v4"], "--cover", **environment)
-                self.assertEqual(completed.returncode, code, completed.stderr)
-                calls = self.recorded_calls()
-                self.assertEqual(len(calls), 3)
-                self.assertEqual(calls[-1], {"directory": "cmd/ispx", "args": ["list", "./..."]})
 
     # Expected report paths and package selections, independent of recorded calls.
     coverage_suites = {
@@ -186,12 +168,11 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                 "./internal/cmd/buildctl/engine", "./internal/base/processsupervisor", "./pkg/launcher", "./internal/launchpack",
             ],
         },
-        "web-interpreter": {"cmd/ispx/coverage-web.out": ["./..."]},
+        "web-interpreter": {"coverage-web-interpreter.out": ["./cmd/ispx"]},
         "tools": {"coverage-tools.out": ["./.github/cmd/..."]},
         "codegen": {"internal/cmd/codegen/coverage.out": ["./..."]},
         "native": {
             "coverage.out": ["github.com/goplus/spx/v4"],
-            "cmd/ispx/coverage.out": ["github.com/goplus/spx/v4/cmd/ispx"],
             "coverage-packmode.out": [".", "./internal/engine"],
         },
     }

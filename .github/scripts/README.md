@@ -76,14 +76,15 @@ consumer together when changing them.
   check. Regular CI passes `--check-export-types false` to restore the SPX and
   Scratch compatibility type snapshots after generation; existing local or staged
   snapshot edits are rejected before generation. Run it in a clean worktree.
-- `ci/test_go.sh` runs native Go tests in both modules and forwards Go test arguments.
+- `ci/test_go.sh` runs native Go tests in the root module and forwards Go test arguments.
   Its optional leading `--cover` flag uses the selected test packages as the `-coverpkg` list.
 - `ci/test_go_coverage.sh <suite>` runs the `web`, `web-process`, `web-interpreter`, `tools`, `codegen`, `native`, `macos`, or `windows` suite with atomic coverage. Web suites select `js/wasm` and the Go WebAssembly executor automatically. After all tests succeed, `compact-coverage` merges duplicate blocks in each profile, retaining zero-hit blocks and summing execution counts. Only then does the script report the profiles as newline-separated paths through the `coverage` step output when `GITHUB_OUTPUT` is set.
 - `web` also runs host-independent engine lifecycle tests in `coverage-web-engine.out`,
   including the public Web exit path and repeated resets. Full engine startup tests
   require a Godot JavaScript host and are not part of this Node suite.
-- `native` runs the selected root and `cmd/ispx` module packages once with cross-package
-  instrumentation, producing one `coverage.out` per module. Both testing and
+- `web-interpreter` tests `./cmd/ispx` and writes `coverage-web-interpreter.out`.
+- `native` runs the selected root-module packages with cross-package
+  instrumentation, producing `coverage.out`. Both testing and
   instrumentation reuse `ci/test_go.sh`'s package selection, which excludes examples,
   tutorials, and generated interpreter packages. It also runs the root and engine packages
   with `packmode`, producing `coverage-packmode.out`. Generated files in selected

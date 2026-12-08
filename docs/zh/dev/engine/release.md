@@ -8,7 +8,7 @@ go run ./.github/cmd/runtime-version --json
 
 SPX `v4.0.1` 使用 Go module `github.com/goplus/spx/v4`，配套 runtime `4.0.1`、runtime ABI `4`。从 v3 迁移时，需要同步更新项目的 `go.mod`、Go import 和 `gox.mod` 中的模块路径。`AtFrame`、`CurrentFrame`、`XGot_Game_Reload` 已移除，`Rand__0` 现在返回 `int`；依赖这些接口的代码需要适配。runtime 的回调表布局和导出符号也已变化，v3 runtime 不能与 v4 产品混用。
 
-SPX 发布的 Web 包和 npm 包只包含基础解释器，Builder 自行构建带 AI 的解释器。本地构建、代码生成和测试见[解释器开发说明](../../../../cmd/ispx/README.md)。
+spx 发布的 Web 包和 npm 包包含 Web 解释器。本地构建、代码生成和测试见[解释器开发说明](../../../../cmd/ispx/README.md)。
 
 只需要单值的脚本仍可使用 `--spx-version`、`--runtime-tag`，或默认的 runtime version 输出。发布 CI 使用 `--github-output` 一次描述已校验的 lock 与 release mapping，不再通过多次 JSON 查询重复拼装。
 

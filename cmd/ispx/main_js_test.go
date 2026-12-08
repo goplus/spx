@@ -4,7 +4,6 @@ package main
 
 import (
 	"os"
-	"strings"
 	"syscall/js"
 	"testing"
 
@@ -27,7 +26,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestBaseWebInterpreterBuildsAndRebuildsSPX(t *testing.T) {
+func TestWebInterpreterBuildsAndRebuildsSPX(t *testing.T) {
 	for _, source := range []string{
 		"onStart => { println(\"hello\") }\n",
 		"onStart => { println(\"rebuilt\") }\n",
@@ -35,19 +34,5 @@ func TestBaseWebInterpreterBuildsAndRebuildsSPX(t *testing.T) {
 		if err := ispx.Build(map[string][]byte{"main.spx": []byte(source)}); err != nil {
 			t.Fatalf("build a game with the base interpreter: %v", err)
 		}
-	}
-}
-
-func TestBaseWebInterpreterHasNoAI(t *testing.T) {
-	err := ispx.Build(map[string][]byte{"main.spx": []byte("var player ai.Player\n")})
-	if err == nil || !strings.Contains(err.Error(), "undefined: ai") {
-		t.Fatalf("build with optional AI = %v, want unresolved ai identifier", err)
-	}
-	// Recover from the rejected game and execute a script without starting Godot.
-	if err := ispx.Build(map[string][]byte{"main.xgo": []byte("func main() {}\n")}); err != nil {
-		t.Fatalf("rebuild after rejecting AI: %v", err)
-	}
-	if code, err := ispx.Run(); code != 0 || err != nil {
-		t.Fatalf("run after rejecting AI = %d, %v", code, err)
 	}
 }
