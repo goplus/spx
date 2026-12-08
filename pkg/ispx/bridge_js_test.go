@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall/js"
@@ -431,9 +432,11 @@ func TestEmbeddedInterpreterRecoversFromUnavailableImport(t *testing.T) {
 		files := js.ValueOf(map[string]any{filename: copyBytesToJS([]byte(source))})
 		return ispxBuild([]js.Value{files})
 	}
-	result := build("main.spx", "import _ \"syscall/js\"\n")
-	if err, ok := result.(error); !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
-		t.Fatalf("build error = %v, want unresolved import at source position", result)
+	for _, importPath := range []string{"syscall/js", "net/http"} {
+		result := build("main.spx", "import _ "+strconv.Quote(importPath)+"\n")
+		if err, ok := result.(error); !ok || !strings.Contains(err.Error(), "main.spx:") || !strings.Contains(err.Error(), "not found package") {
+			t.Fatalf("build with %q = %v, want unresolved import at source position", importPath, result)
+		}
 	}
 	if result := build("main.xgo", "func main() {}\n"); result != nil {
 		t.Fatalf("build corrected game: %v", result)

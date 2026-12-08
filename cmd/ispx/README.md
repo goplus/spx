@@ -26,7 +26,11 @@ SPX_ISPX_PROFILE=base make build-wasm
 
 Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
 
-Both Web interpreter commands explicitly register the ixgo binding for `syscall/js`. Hosts embedding `pkg/ispx` can opt into the same project import by adding `import _ "github.com/goplus/ixgo/pkg/syscall/js"` to their WebAssembly entry point.
+The base and AI Web interpreters omit the ixgo bindings for `syscall/js` and `net/http` by default.
+With `syscall/js`, a game can call browser APIs directly.
+If the runner shares an origin with the page hosting it, someone else's game can read or modify that page and access data the site stores in the player's browser.
+With `net/http`, a game can send requests that may carry the player's browser cookies, creating a cross-site request forgery (CSRF) risk.
+Hosts embedding `pkg/ispx` can enable either import for project scripts by blank-importing its binding (`github.com/goplus/ixgo/pkg/syscall/js` or `github.com/goplus/ixgo/pkg/net/http`) in their WebAssembly entry point.
 
 Build selection and failure handling can be tested without downloading Go dependencies:
 

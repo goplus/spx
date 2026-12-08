@@ -96,7 +96,6 @@ import (
 	_ "github.com/goplus/ixgo/pkg/math/rand"
 	_ "github.com/goplus/ixgo/pkg/math/rand/v2"
 	_ "github.com/goplus/ixgo/pkg/mime"
-	_ "github.com/goplus/ixgo/pkg/net/http"
 	_ "github.com/goplus/ixgo/pkg/net/netip"
 	_ "github.com/goplus/ixgo/pkg/net/url"
 	_ "github.com/goplus/ixgo/pkg/os"

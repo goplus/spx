@@ -20,7 +20,6 @@ package main
 
 import (
 	"github.com/goplus/ixgo"
-	_ "github.com/goplus/ixgo/pkg/syscall/js"
 	"github.com/goplus/spx/v4/pkg/ispx"
 )
 

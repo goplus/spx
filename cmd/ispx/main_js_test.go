@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 
 func TestBaseWebInterpreterBuildsAndRebuildsSPX(t *testing.T) {
 	for _, source := range []string{
-		"import _ \"syscall/js\"\nonStart => { println(\"hello\") }\n",
+		"onStart => { println(\"hello\") }\n",
 		"onStart => { println(\"rebuilt\") }\n",
 	} {
 		if err := ispx.Build(map[string][]byte{"main.spx": []byte(source)}); err != nil {
