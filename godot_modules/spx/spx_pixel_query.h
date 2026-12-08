@@ -71,6 +71,8 @@ struct Snapshot {
 	// Preserve atlas mapping and source size for shader-equivalent transforms on cropped frames.
 	Vector4 atlas_uv_rect = Vector4(0, 0, 1, 1);
 	Vector2 shape_effect_texture_size;
+	CanvasItem::TextureRepeat texture_repeat = CanvasItem::TEXTURE_REPEAT_DISABLED;
+	bool atlas_texture = false;
 	real_t collision_alpha_scale = 1.0f;
 	// Capture shader values by name; these fields do not encode execution order.
 	real_t mosaic_amount = 0.0f;
@@ -101,11 +103,17 @@ struct Snapshot {
 				break;
 			case ShapeEffectType::NONE:
 				return std::nullopt;
+			default:
+				return std::nullopt;
 		}
 		if (amount == 0.0f) {
 			return std::nullopt;
 		}
 		return amount;
+	}
+	bool has_shape_effects() const {
+		return mosaic_amount != 0.0f || pixelate_amount != 0.0f ||
+				whirl_amount != 0.0f || fisheye_amount != 0.0f;
 	}
 	void set_shape_effect(ShapeEffectType p_type, real_t p_amount) {
 		switch (p_type) {
@@ -122,6 +130,8 @@ struct Snapshot {
 				fisheye_amount = p_amount;
 				break;
 			case ShapeEffectType::NONE:
+				break;
+			default:
 				break;
 		}
 	}
