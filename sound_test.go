@@ -443,6 +443,9 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	if finished || len(backend.plays) != 1 {
 		t.Fatalf("blocking playback finished = %v, plays = %d; want false and 1", finished, len(backend.plays))
 	}
+	if len(sprite.g.soundMgr.waiting[sprite]) != 1 {
+		t.Fatal("PlayAndWait did not register the sprite's waiting sound")
+	}
 	play := backend.plays[0]
 	if play.soundObj != 77 || play.owner != 42 || play.attenation != 0.35 || play.maxDist != 640 || len(backend.loops) != 0 {
 		t.Fatalf("blocking playback parameters = %+v, loops = %v", play, backend.loops)
@@ -457,6 +460,55 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	currentScheduler.Update()
 	if !finished {
 		t.Fatal("PlayAndWait did not resume after playback completed")
+	}
+	if _, ok := sprite.g.soundMgr.waiting[sprite]; ok {
+		t.Fatal("completed PlayAndWait remained tracked")
+	}
+}
+
+func TestStopOtherScriptsInSpriteStopsOnlyWaitingSoundsForThatSprite(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{
+		"voice":  &coreproject.SoundConfig{Path: "voice.wav"},
+		"effect": &coreproject.SoundConfig{Path: "effect.wav"},
+	}
+	troopa := newCloneLimitSprite(game, "troopa")
+	other := newCloneLimitSprite(game, "other")
+
+	troopaContinued := false
+	troopaWait := scheduler.Create(&troopa.SpriteImpl, func(coroutine.Thread) {
+		troopa.PlayAndWait("voice")
+		troopaContinued = true
+	})
+	scheduler.JoinFirstSlice(troopaWait)
+	troopa.Play__0("effect")
+	otherWait := scheduler.Create(&other.SpriteImpl, func(coroutine.Thread) {
+		other.PlayAndWait("voice")
+	})
+	scheduler.JoinFirstSlice(otherWait)
+
+	stopper := scheduler.Create(&troopa.SpriteImpl, func(coroutine.Thread) {
+		troopa.Stop(OtherScriptsInSprite)
+	})
+	scheduler.Join(stopper)
+	scheduler.Join(troopaWait)
+
+	if troopaContinued {
+		t.Fatal("stopped Troopa script continued after PlayAndWait")
+	}
+	if !slices.Equal(backend.stops, []int64{1}) {
+		t.Fatalf("stopped playback IDs = %v, want only Troopa's waiting sound [1]", backend.stops)
+	}
+	if backend.playing[1] || !backend.playing[2] || !backend.playing[3] {
+		t.Fatalf("playing states = %v, want Troopa wait stopped and other sounds still playing", backend.playing)
+	}
+	if _, ok := game.soundMgr.waiting[&troopa.SpriteImpl]; ok {
+		t.Fatal("Troopa waiting sound remained tracked after stopping its script")
+	}
+	if len(game.soundMgr.waiting[&other.SpriteImpl]) != 1 {
+		t.Fatal("stopping Troopa removed the other sprite's waiting sound")
 	}
 }
 
@@ -514,6 +566,47 @@ func TestStageAndSpriteWaitForSameSoundIndependently(t *testing.T) {
 	scheduler.Update()
 	if opened != [2]bool{true, true} {
 		t.Fatalf("after the sound finished: opened=%v, want stage and sprite to open in this frame", opened)
+	}
+}
+
+func TestStopOtherScriptsInStageStopsOnlyStageWaitingSounds(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"zing": &coreproject.SoundConfig{Path: "zing.wav"}}
+	sprite := newCloneLimitSprite(game, "sprite")
+
+	stageContinued := false
+	stageWait := scheduler.Create(game, func(coroutine.Thread) {
+		game.PlayAndWait("zing")
+		stageContinued = true
+	})
+	scheduler.JoinFirstSlice(stageWait)
+	spriteWait := scheduler.Create(&sprite.SpriteImpl, func(coroutine.Thread) {
+		sprite.PlayAndWait("zing")
+	})
+	scheduler.JoinFirstSlice(spriteWait)
+
+	stopper := scheduler.Create(game, func(coroutine.Thread) {
+		game.Stop(OtherScriptsInSprite)
+	})
+	scheduler.Join(stopper)
+	scheduler.Join(stageWait)
+
+	if stageContinued {
+		t.Fatal("stopped stage script continued after PlayAndWait")
+	}
+	if !slices.Equal(backend.stops, []int64{1}) {
+		t.Fatalf("stopped playback IDs = %v, want only the stage's waiting sound [1]", backend.stops)
+	}
+	if backend.playing[1] || !backend.playing[2] {
+		t.Fatalf("playing states = %v, want stage wait stopped and sprite wait still playing", backend.playing)
+	}
+	if _, ok := game.soundMgr.waiting[game]; ok {
+		t.Fatal("stage waiting sound remained tracked after stopping its script")
+	}
+	if len(game.soundMgr.waiting[&sprite.SpriteImpl]) != 1 {
+		t.Fatal("stopping the stage removed the sprite's waiting sound")
 	}
 }
 
@@ -977,7 +1070,7 @@ func TestSoundManagerFailedAndAlreadyFinishedPlayback(t *testing.T) {
 			if got := mgr.Play(1, "sound", false, true, nil, 0, 0); got != id {
 				t.Fatalf("play=%d,want%d", got, id)
 			}
-			if len(mgr.playbacks) != 0 || len(mgr.current) != 0 || len(mgr.obj2ids) != 0 {
+			if len(mgr.playbacks) != 0 || len(mgr.current) != 0 || len(mgr.obj2ids) != 0 || len(mgr.waiting) != 0 {
 				t.Fatal("failed/completed playback remained tracked")
 			}
 		})

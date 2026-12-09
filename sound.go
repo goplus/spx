@@ -157,7 +157,11 @@ func (p *Game) playSoundInternal(sprite *SpriteImpl, soundObj engine.Object, nam
 	if err != nil {
 		return 0
 	}
-	return p.soundMgr.Play(soundObj, m.Path, isLoop, wait, sprite, attenuation, maxDistance)
+	var target any = p
+	if sprite != nil {
+		target = sprite
+	}
+	return p.soundMgr.Play(soundObj, m.Path, isLoop, wait, target, attenuation, maxDistance)
 }
 
 func (p *Game) withSound(name SoundName, action func(path string)) {
