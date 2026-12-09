@@ -295,6 +295,7 @@ type GDExtensionInterface struct {
 	SpxSpriteSetCollisionEnabled                js.Value
 	SpxSpriteIsCollisionEnabled                 js.Value
 	SpxSpriteSetTriggerRect                     js.Value
+	SpxSpriteSetAutoTriggerRect                 js.Value
 	SpxSpriteSetTriggerCircle                   js.Value
 	SpxSpriteSetTriggerCapsule                  js.Value
 	SpxSpriteSetTriggerPolygon                  js.Value
@@ -638,6 +639,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxSpriteSetCollisionEnabled = resolveJSFunc("gdspx_sprite_set_collision_enabled")
 	x.SpxSpriteIsCollisionEnabled = resolveJSFunc("gdspx_sprite_is_collision_enabled")
 	x.SpxSpriteSetTriggerRect = resolveJSFunc("gdspx_sprite_set_trigger_rect")
+	x.SpxSpriteSetAutoTriggerRect = resolveJSFunc("gdspx_sprite_set_auto_trigger_rect")
 	x.SpxSpriteSetTriggerCircle = resolveJSFunc("gdspx_sprite_set_trigger_circle")
 	x.SpxSpriteSetTriggerCapsule = resolveJSFunc("gdspx_sprite_set_trigger_capsule")
 	x.SpxSpriteSetTriggerPolygon = resolveJSFunc("gdspx_sprite_set_trigger_polygon")

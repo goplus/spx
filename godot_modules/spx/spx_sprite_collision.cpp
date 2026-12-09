@@ -152,9 +152,12 @@ GdBool SpxSprite::is_collision_enabled() {
 	return _is_collision_enabled;
 }
 
-void SpxSprite::set_trigger_rect(GdVec2 p_center, GdVec2 p_size) {
+void SpxSprite::set_trigger_rect(GdVec2 p_center, GdVec2 p_size, const Rect2 *p_costume_bounds) {
 	Ref<RectangleShape2D> rect = memnew(RectangleShape2D);
 	rect->set_size(p_size);
+	if (p_costume_bounds) {
+		rect->set_meta(costume_bounds_meta(), *p_costume_bounds);
+	}
 	apply_shape(trigger2d, rect, p_center);
 }
 

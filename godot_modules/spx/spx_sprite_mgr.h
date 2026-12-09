@@ -271,6 +271,7 @@ public:
 	SPX_BIND GdBool is_collision_enabled(GdObj obj);
 
 	SPX_BIND void set_trigger_rect(GdObj obj, GdVec2 center, GdVec2 size);
+	SPX_BIND void set_auto_trigger_rect(GdObj obj, GdVec2 center, GdVec2 padded_size, GdFloat padding);
 	SPX_BIND void set_trigger_circle(GdObj obj, GdVec2 center, GdFloat radius);
 	SPX_BIND void set_trigger_capsule(GdObj obj, GdVec2 center, GdVec2 size);
 	SPX_BIND void set_trigger_polygon(GdObj obj, GdVec2 center, GdArray points);

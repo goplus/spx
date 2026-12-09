@@ -592,10 +592,10 @@ func (p *PhysicsMgrImpl) CheckTouchedCameraBoundaries(obj gdx.Object) int64 {
 		return binding.target().CheckTouchedCameraBoundaries(obj)
 	})
 }
-func (p *PhysicsMgrImpl) CheckTouchedCameraBoundary(obj gdx.Object, board_type int64) bool {
+func (p *PhysicsMgrImpl) CheckTouchedCameraBoundary(obj gdx.Object, edge_mask int64) bool {
 	binding := p.resolve()
 	return CallInMainThreadValue(func() bool {
-		return binding.target().CheckTouchedCameraBoundary(obj, board_type)
+		return binding.target().CheckTouchedCameraBoundary(obj, edge_mask)
 	})
 }
 func (p *PhysicsMgrImpl) CheckNearestTouchedCameraBoundary(obj gdx.Object) int64 {
@@ -610,10 +610,10 @@ func (p *PhysicsMgrImpl) CheckTouchedStageBoundaries(obj gdx.Object) int64 {
 		return binding.target().CheckTouchedStageBoundaries(obj)
 	})
 }
-func (p *PhysicsMgrImpl) CheckTouchedStageBoundary(obj gdx.Object, board_type int64) bool {
+func (p *PhysicsMgrImpl) CheckTouchedStageBoundary(obj gdx.Object, edge_mask int64) bool {
 	binding := p.resolve()
 	return CallInMainThreadValue(func() bool {
-		return binding.target().CheckTouchedStageBoundary(obj, board_type)
+		return binding.target().CheckTouchedStageBoundary(obj, edge_mask)
 	})
 }
 func (p *PhysicsMgrImpl) CheckNearestTouchedStageBoundary(obj gdx.Object) int64 {
@@ -1646,6 +1646,12 @@ func (s *SpriteMgrImpl) SetTriggerRect(obj gdx.Object, center Vec2, size Vec2) {
 	binding := s.resolve()
 	CallInMainThread(func() {
 		binding.target().SetTriggerRect(obj, center, size)
+	})
+}
+func (s *SpriteMgrImpl) SetAutoTriggerRect(obj gdx.Object, center Vec2, padded_size Vec2, padding float64) {
+	binding := s.resolve()
+	CallInMainThread(func() {
+		binding.target().SetAutoTriggerRect(obj, center, padded_size, padding)
 	})
 }
 func (s *SpriteMgrImpl) SetTriggerCircle(obj gdx.Object, center Vec2, radius float64) {

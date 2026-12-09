@@ -430,8 +430,8 @@ void gdspx_physics_check_touched_camera_boundaries(GdObj obj, GdInt *ret_val) {
 	*ret_val = physicsMgr->check_touched_camera_boundaries(obj);
 }
 EMSCRIPTEN_KEEPALIVE
-void gdspx_physics_check_touched_camera_boundary(GdObj obj, GdInt board_type, GdBool *ret_val) {
-	*ret_val = physicsMgr->check_touched_camera_boundary(obj, board_type);
+void gdspx_physics_check_touched_camera_boundary(GdObj obj, GdInt edge_mask, GdBool *ret_val) {
+	*ret_val = physicsMgr->check_touched_camera_boundary(obj, edge_mask);
 }
 EMSCRIPTEN_KEEPALIVE
 void gdspx_physics_check_nearest_touched_camera_boundary(GdObj obj, GdInt *ret_val) {
@@ -442,8 +442,8 @@ void gdspx_physics_check_touched_stage_boundaries(GdObj obj, GdInt *ret_val) {
 	*ret_val = physicsMgr->check_touched_stage_boundaries(obj);
 }
 EMSCRIPTEN_KEEPALIVE
-void gdspx_physics_check_touched_stage_boundary(GdObj obj, GdInt board_type, GdBool *ret_val) {
-	*ret_val = physicsMgr->check_touched_stage_boundary(obj, board_type);
+void gdspx_physics_check_touched_stage_boundary(GdObj obj, GdInt edge_mask, GdBool *ret_val) {
+	*ret_val = physicsMgr->check_touched_stage_boundary(obj, edge_mask);
 }
 EMSCRIPTEN_KEEPALIVE
 void gdspx_physics_check_nearest_touched_stage_boundary(GdObj obj, GdInt *ret_val) {
@@ -1407,6 +1407,10 @@ void gdspx_sprite_is_collision_enabled(GdObj obj, GdBool *ret_val) {
 EMSCRIPTEN_KEEPALIVE
 void gdspx_sprite_set_trigger_rect(GdObj obj, GdVec2 *center, GdVec2 *size) {
 	 spriteMgr->set_trigger_rect(obj, *center, *size);
+}
+EMSCRIPTEN_KEEPALIVE
+void gdspx_sprite_set_auto_trigger_rect(GdObj obj, GdVec2 *center, GdVec2 *padded_size, GdFloat padding) {
+	 spriteMgr->set_auto_trigger_rect(obj, *center, *padded_size, padding);
 }
 EMSCRIPTEN_KEEPALIVE
 void gdspx_sprite_set_trigger_circle(GdObj obj, GdVec2 *center, GdFloat radius) {

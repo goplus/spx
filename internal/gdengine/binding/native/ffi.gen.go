@@ -291,6 +291,7 @@ type GDExtensionInterface struct {
 	SpxSpriteSetCollisionEnabled                GDExtensionSpxSpriteSetCollisionEnabled
 	SpxSpriteIsCollisionEnabled                 GDExtensionSpxSpriteIsCollisionEnabled
 	SpxSpriteSetTriggerRect                     GDExtensionSpxSpriteSetTriggerRect
+	SpxSpriteSetAutoTriggerRect                 GDExtensionSpxSpriteSetAutoTriggerRect
 	SpxSpriteSetTriggerCircle                   GDExtensionSpxSpriteSetTriggerCircle
 	SpxSpriteSetTriggerCapsule                  GDExtensionSpxSpriteSetTriggerCapsule
 	SpxSpriteSetTriggerPolygon                  GDExtensionSpxSpriteSetTriggerPolygon
@@ -634,6 +635,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxSpriteSetCollisionEnabled = (GDExtensionSpxSpriteSetCollisionEnabled)(resolveCFunc("spx_sprite_set_collision_enabled"))
 	x.SpxSpriteIsCollisionEnabled = (GDExtensionSpxSpriteIsCollisionEnabled)(resolveCFunc("spx_sprite_is_collision_enabled"))
 	x.SpxSpriteSetTriggerRect = (GDExtensionSpxSpriteSetTriggerRect)(resolveCFunc("spx_sprite_set_trigger_rect"))
+	x.SpxSpriteSetAutoTriggerRect = (GDExtensionSpxSpriteSetAutoTriggerRect)(resolveCFunc("spx_sprite_set_auto_trigger_rect"))
 	x.SpxSpriteSetTriggerCircle = (GDExtensionSpxSpriteSetTriggerCircle)(resolveCFunc("spx_sprite_set_trigger_circle"))
 	x.SpxSpriteSetTriggerCapsule = (GDExtensionSpxSpriteSetTriggerCapsule)(resolveCFunc("spx_sprite_set_trigger_capsule"))
 	x.SpxSpriteSetTriggerPolygon = (GDExtensionSpxSpriteSetTriggerPolygon)(resolveCFunc("spx_sprite_set_trigger_polygon"))

@@ -1345,8 +1345,14 @@ func TestProxyCollectionRefreshesAutoShapesWithoutTransformChanges(t *testing.T)
 	if got := buffer.UpdateCount(); got != 0 {
 		t.Fatalf("auto shape refresh batched %d transforms, want 0", got)
 	}
-	if !slices.Equal(mgr.triggerEnabled, []bool{false}) || mgr.rectSize != mathf.NewVec2(44, 64) {
-		t.Fatalf("costume refresh: enabled=%v size=%v", mgr.triggerEnabled, mgr.rectSize)
+	if !slices.Equal(mgr.triggerEnabled, []bool{false}) || mgr.rectSize != mathf.NewVec2(44, 64) || mgr.triggerPadding != 4 {
+		t.Fatalf("costume refresh: enabled=%v size=%v padding=%v", mgr.triggerEnabled, mgr.rectSize, mgr.triggerPadding)
+	}
+	if err := sprite.SetColliderShape(true, collision.ColliderAuto, []float64{22, 32}); err != nil {
+		t.Fatal(err)
+	}
+	if mgr.triggerPadding != 0 {
+		t.Fatalf("explicit trigger inherited auto padding %v", mgr.triggerPadding)
 	}
 }
 
@@ -1635,6 +1641,7 @@ type colliderSpy struct {
 	collisionMask         int64
 	collisionFilterWrites int
 	triggerCenter         mathf.Vec2
+	triggerPadding        float64
 	triggerPoints         []float32
 	triggerEnabled        []bool
 	triggerLayer          int64
@@ -1701,6 +1708,12 @@ func (m *colliderSpy) SetTriggerEnabled(_ pkgengine.Object, enabled bool) {
 func (m *colliderSpy) SetTriggerRect(_ pkgengine.Object, center mathf.Vec2, size mathf.Vec2) {
 	m.rectCalls++
 	m.rectCenter, m.rectSize, m.rectIsTrigger = center, size, true
+	m.triggerPadding = 0
+}
+
+func (m *colliderSpy) SetAutoTriggerRect(id pkgengine.Object, center, size mathf.Vec2, padding float64) {
+	m.SetTriggerRect(id, center, size)
+	m.triggerPadding = padding
 }
 
 func (m *colliderSpy) SetColliderRect(_ pkgengine.Object, center mathf.Vec2, size mathf.Vec2) {
@@ -1905,8 +1918,8 @@ func (f *fakeEdgePhysicsMgr) CheckTouchedCameraBoundaries(obj pkgengine.Object) 
 	return f.cameraTouching
 }
 
-func (f *fakeEdgePhysicsMgr) CheckTouchedCameraBoundary(obj pkgengine.Object, boardType int64) bool {
-	return f.cameraTouching&boardType != 0
+func (f *fakeEdgePhysicsMgr) CheckTouchedCameraBoundary(obj pkgengine.Object, edgeMask int64) bool {
+	return f.cameraTouching&edgeMask != 0
 }
 
 func (f *fakeEdgePhysicsMgr) CheckNearestTouchedCameraBoundary(obj pkgengine.Object) int64 {
@@ -1917,8 +1930,8 @@ func (f *fakeEdgePhysicsMgr) CheckTouchedStageBoundaries(obj pkgengine.Object) i
 	return f.stageTouching
 }
 
-func (f *fakeEdgePhysicsMgr) CheckTouchedStageBoundary(obj pkgengine.Object, boardType int64) bool {
-	return f.stageTouching&boardType != 0
+func (f *fakeEdgePhysicsMgr) CheckTouchedStageBoundary(obj pkgengine.Object, edgeMask int64) bool {
+	return f.stageTouching&edgeMask != 0
 }
 
 func (f *fakeEdgePhysicsMgr) CheckNearestTouchedStageBoundary(obj pkgengine.Object) int64 {

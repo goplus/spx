@@ -307,6 +307,7 @@ type GDExtensionSpxSpriteSetColliderPolygon C.GDExtensionSpxSpriteSetColliderPol
 type GDExtensionSpxSpriteSetCollisionEnabled C.GDExtensionSpxSpriteSetCollisionEnabled
 type GDExtensionSpxSpriteIsCollisionEnabled C.GDExtensionSpxSpriteIsCollisionEnabled
 type GDExtensionSpxSpriteSetTriggerRect C.GDExtensionSpxSpriteSetTriggerRect
+type GDExtensionSpxSpriteSetAutoTriggerRect C.GDExtensionSpxSpriteSetAutoTriggerRect
 type GDExtensionSpxSpriteSetTriggerCircle C.GDExtensionSpxSpriteSetTriggerCircle
 type GDExtensionSpxSpriteSetTriggerCapsule C.GDExtensionSpxSpriteSetTriggerCapsule
 type GDExtensionSpxSpriteSetTriggerPolygon C.GDExtensionSpxSpriteSetTriggerPolygon
@@ -1188,11 +1189,11 @@ func CallPhysicsCheckTouchedCameraBoundaries(
 }
 func CallPhysicsCheckTouchedCameraBoundary(
 	obj GdObj,
-	board_type GdInt,
+	edge_mask GdInt,
 ) GdBool {
 	arg0 := (C.GDExtensionSpxPhysicsCheckTouchedCameraBoundary)(api.SpxPhysicsCheckTouchedCameraBoundary)
 	arg1 := (C.GdObj)(obj)
-	arg2 := (C.GdInt)(board_type)
+	arg2 := (C.GdInt)(edge_mask)
 	var ret_val C.GdBool
 	C.cgo_callfn_GDExtensionSpxPhysicsCheckTouchedCameraBoundary(arg0, arg1, arg2, &ret_val)
 
@@ -1220,11 +1221,11 @@ func CallPhysicsCheckTouchedStageBoundaries(
 }
 func CallPhysicsCheckTouchedStageBoundary(
 	obj GdObj,
-	board_type GdInt,
+	edge_mask GdInt,
 ) GdBool {
 	arg0 := (C.GDExtensionSpxPhysicsCheckTouchedStageBoundary)(api.SpxPhysicsCheckTouchedStageBoundary)
 	arg1 := (C.GdObj)(obj)
-	arg2 := (C.GdInt)(board_type)
+	arg2 := (C.GdInt)(edge_mask)
 	var ret_val C.GdBool
 	C.cgo_callfn_GDExtensionSpxPhysicsCheckTouchedStageBoundary(arg0, arg1, arg2, &ret_val)
 
@@ -3040,6 +3041,21 @@ func CallSpriteSetTriggerRect(
 	arg3 := (C.GdVec2)(size)
 
 	C.cgo_callfn_GDExtensionSpxSpriteSetTriggerRect(arg0, arg1, arg2, arg3)
+
+}
+func CallSpriteSetAutoTriggerRect(
+	obj GdObj,
+	center GdVec2,
+	padded_size GdVec2,
+	padding GdFloat,
+) {
+	arg0 := (C.GDExtensionSpxSpriteSetAutoTriggerRect)(api.SpxSpriteSetAutoTriggerRect)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdVec2)(center)
+	arg3 := (C.GdVec2)(padded_size)
+	arg4 := (C.GdFloat)(padding)
+
+	C.cgo_callfn_GDExtensionSpxSpriteSetAutoTriggerRect(arg0, arg1, arg2, arg3, arg4)
 
 }
 func CallSpriteSetTriggerCircle(
