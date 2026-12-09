@@ -9,6 +9,7 @@ uniform float pixleate_amount : hint_range(0.0, 100.0) = 0.0;
 uniform float whirl_amount : hint_range(-20, 20.0) = 0.0;
 uniform float fisheye_amount = 0.0;
 uniform vec4 atlas_uv_rect2 = vec4(0.0, 0.0, 1.0, 1.0); // offset , size
+uniform bool atlas_frame_enabled = false;
 uniform vec4 repeat_scale = vec4(1.0, 1.0, 0.0, 0.0);
 
 vec3 rgb_to_hsl(vec3 c) {
@@ -93,6 +94,12 @@ void fragment() {
 	
 	// remmap uv to atlas
 	uv = atlas_uv_rect2.xy + uv * atlas_uv_rect2.zw;
+	if (atlas_frame_enabled) {
+		vec2 half_texel = TEXTURE_PIXEL_SIZE * 0.5;
+		vec2 frame_min = atlas_uv_rect2.xy + half_texel;
+		vec2 frame_max = atlas_uv_rect2.xy + atlas_uv_rect2.zw - half_texel;
+		uv = clamp(uv, frame_min, frame_max);
+	}
 
 	vec3 color;
 	float alpha = 1.0;

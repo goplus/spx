@@ -722,6 +722,29 @@ func TestGameBackdropOverloads(t *testing.T) {
 	}
 }
 
+func TestAtlasBackdropRepeatFallsBackToStretch(t *testing.T) {
+	t.Cleanup(func() { wrap.Init(engine.WaitMainThread) })
+	game := setupStageLoadTestGame(t, gameTestFS{})
+	manager := &gameBackdropSpriteMgr{ISpriteMgr: pkgengine.SpriteMgr}
+	pkgengine.SpriteMgr = manager
+	game.costumes = []*costume{{
+		atlas: true,
+		frame: newSizedCostumeFrame(480, 360),
+	}}
+	game.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: 89802}}
+	game.displayState.WorldWidth = 960
+	game.displayState.WorldHeight = 720
+	game.displayState.MapMode = coreproject.MapModeRepeat
+
+	game.applyBackdropLayout()
+	if manager.repeat != (mathf.Vec4{X: 1, Y: 1}) {
+		t.Fatalf("atlas repeat scale = %v, want stretch fallback", manager.repeat)
+	}
+	if !game.displayState.atlasRepeatWarned {
+		t.Fatal("atlas repeat fallback did not record its warning")
+	}
+}
+
 func TestResolveBackdropIndex(t *testing.T) {
 	game := &Game{visualObject: visualObject{costumes: []*costume{{name: "first"}, {name: "second"}}}}
 

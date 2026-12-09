@@ -176,8 +176,11 @@ void SpxSprite::_update_current_frame_shader_uv_rect() {
 	if (material.is_null()) {
 		return;
 	}
+	const Ref<Texture2D> texture = SpxPixelQuery::frame_texture(anim2d);
+	const bool is_atlas_frame = Object::cast_to<AtlasTexture>(texture.ptr()) != nullptr;
 	const Rect2 uv = spx_get_animation_frame_uv_rect(anim2d->get_sprite_frames(), anim2d->get_animation(), anim2d->get_frame());
 	material->set_shader_parameter(SNAME("atlas_uv_rect2"), Vector4(uv.position.x, uv.position.y, uv.size.x, uv.size.y));
+	material->set_shader_parameter(SNAME("atlas_frame_enabled"), is_atlas_frame);
 }
 
 int SpxSprite::_get_required_raster_scale() {

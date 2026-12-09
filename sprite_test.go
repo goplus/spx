@@ -2570,7 +2570,7 @@ func TestWhirlEffectUsesScratchRadians(t *testing.T) {
 	}
 }
 
-func TestMosaicEffectUsesScratchScale(t *testing.T) {
+func TestMosaicEffectNormalization(t *testing.T) {
 	for _, tt := range []struct {
 		value float64
 		want  float64

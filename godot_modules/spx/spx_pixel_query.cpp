@@ -191,6 +191,7 @@ bool capture(AnimatedSprite2D *p_anim2d, bool p_apply_collision_alpha, Snapshot 
 
 	const Vector2 texture_size = r_query.texture->get_size();
 	r_query.atlas_uv_rect = get_shader_vector4(p_anim2d, "atlas_uv_rect2", Vector4(0, 0, 1, 1));
+	r_query.repeat_scale = get_shader_vector4(p_anim2d, "repeat_scale", Vector4(1, 1, 0, 0));
 	AtlasTexture *atlas_texture = Object::cast_to<AtlasTexture>(r_query.texture.ptr());
 	r_query.atlas_texture = atlas_texture != nullptr;
 	r_query.shape_effect_texture_size = atlas_texture != nullptr && atlas_texture->get_atlas().is_valid() ?
@@ -393,7 +394,10 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 				ShapeEffectTransform::apply_whirl(p_query,
 						ShapeEffectTransform::apply_pixelate(p_query,
 								ShapeEffectTransform::apply_mosaic(p_query, r_normalized))));
-	if (p_query.has_shape_effects()) {
+	r_normalized = Vector2(
+			r_normalized.x * p_query.repeat_scale.x + p_query.repeat_scale.z,
+			r_normalized.y * p_query.repeat_scale.y + p_query.repeat_scale.w);
+	if (p_query.has_shape_effects() || p_query.has_repeat_transform()) {
 		if (p_query.atlas_texture) {
 			r_normalized.x = CLAMP(r_normalized.x, 0.0f, 1.0f);
 			r_normalized.y = CLAMP(r_normalized.y, 0.0f, 1.0f);
@@ -425,16 +429,7 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 	return true;
 }
 
-static _FORCE_INLINE_ int nearest_effect_texel(real_t p_normalized, int p_size) {
-	return CLAMP((int)Math::floor(p_normalized * (real_t)p_size), 0, p_size - 1);
-}
-
-static _FORCE_INLINE_ Vector2i sample_pixel(const Snapshot &p_query, const Vector2 &p_normalized) {
-	if (p_query.has_shape_effects() && p_query.image_filter == ImageFilterMode::NEAREST) {
-		return Vector2i(
-				nearest_effect_texel(p_normalized.x, p_query.image_size.x),
-				nearest_effect_texel(p_normalized.y, p_query.image_size.y));
-	}
+static _FORCE_INLINE_ Vector2i scratch_sample_pixel(const Snapshot &p_query, const Vector2 &p_normalized) {
 	return Vector2i(
 			(int)Math::floor(p_normalized.x * (real_t)(p_query.image_size.x - 1)),
 			(int)Math::floor(p_normalized.y * (real_t)(p_query.image_size.y - 1)));
@@ -448,9 +443,8 @@ bool sample(
 	if (!to_normalized_image_coord(p_query, p_world_pos, normalized)) {
 		return false;
 	}
-	// Keep Scratch's original edge mapping without effects; transformed nearest UVs
-	// use the same normalized-coordinate texel selection as the shader sampler.
-	const Vector2i pixel = sample_pixel(p_query, normalized);
+	// Shape effects transform UVs, but Scratch CPU queries keep their size-1 texel grid.
+	const Vector2i pixel = scratch_sample_pixel(p_query, normalized);
 	r_color = p_query.image->get_pixel(pixel.x, pixel.y);
 	r_color.a *= p_query.collision_alpha_scale;
 	return true;
@@ -489,7 +483,7 @@ real_t silhouette_alpha(const Snapshot &p_query, const Vector2 &p_world_pos) {
 	if (!to_normalized_image_coord(p_query, p_world_pos, normalized)) {
 		return 0.0f;
 	}
-	const Vector2i pixel = sample_pixel(p_query, normalized);
+	const Vector2i pixel = scratch_sample_pixel(p_query, normalized);
 	const int px = pixel.x;
 	const int py = pixel.y;
 	real_t alpha = image_alpha(p_query, px, py);
