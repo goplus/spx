@@ -259,6 +259,21 @@ public:
 		check(Math::abs(composed.r - 0.6) < 0.025 && Math::abs(composed.g - 0.85) < 0.025 && Math::abs(composed.b - 0.6) < 0.025,
 				"sensing composites real premultiplied GPU stamp over white without double alpha");
 
+		surface->clear();
+		Ref<Image> grayscale_image = Image::create_empty(16, 16, false, Image::FORMAT_RGBA8);
+		grayscale_image->fill(Color(1, 1, 1));
+		grayscale_image->fill_rect(Rect2i(8, 0, 8, 16), Color(0, 0, 0));
+		Ref<ShaderMaterial> grayscale_material;
+		grayscale_material.instantiate();
+		grayscale_material->set_shader(effect_shader);
+		grayscale_material->set_shader_parameter("color_amount", 0.5);
+		AnimatedSprite2D *grayscale_sprite = sprite(grayscale_image, Vector2(), grayscale_material);
+		surface->draw_stamp(grayscale_sprite);
+		memdelete(grayscale_sprite);
+		image = capture("spx_grayscale_color_effect");
+		pixel(image, Vector2i(-4, 0), Color(0.91, 1, 1), "SPX color effect slightly saturates white pixels");
+		pixel(image, Vector2i(4, 0), Color(0, 0.055, 0.055), "SPX color effect lifts black pixels before rotating hue");
+
 		SubViewport *target = Object::cast_to<SubViewport>(surface->get_node_or_null(NodePath("pen_render_target")));
 		check(target != nullptr, "pen render target is available for deferred rendering checks");
 		if (target != nullptr) {

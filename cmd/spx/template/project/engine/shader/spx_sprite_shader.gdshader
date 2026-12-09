@@ -102,6 +102,15 @@ void fragment() {
 
 	if (color_amount != 0.0) {
 		vec3 hsl = rgb_to_hsl(color);
+		// Give grayscale pixels enough color for hue changes to remain visible,
+		// matching Scratch's color effect.
+		const float min_value = 0.11 / 2.0;
+		const float min_saturation = 0.09;
+		if (hsl.z < min_value) {
+			hsl = vec3(0.0, 1.0, min_value);
+		} else if (hsl.y < min_saturation) {
+			hsl = vec3(0.0, min_saturation, hsl.z);
+		}
 		hsl.x = mod(hsl.x + color_amount, 1.0); // color effect
 		color = hsl_to_rgb(hsl);
 	}
