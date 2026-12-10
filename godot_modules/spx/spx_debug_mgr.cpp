@@ -38,6 +38,15 @@
 
 Mutex SpxDebugMgr::lock;
 
+void SpxDebugMgr::_clear_debug_nodes() {
+	if (!debug_root) {
+		return;
+	}
+	for (int i = 0; i < debug_root->get_child_count(); ++i) {
+		debug_root->get_child(i)->queue_free();
+	}
+}
+
 void SpxDebugMgr::on_awake() {
 	debug_root = memnew(Node2D);
 	debug_root->set_name("debug_root");
@@ -64,15 +73,6 @@ void SpxDebugMgr::on_destroy() {
 
 void SpxDebugMgr::on_reset(int reset_code) {
 	_clear_debug_nodes();
-}
-
-void SpxDebugMgr::_clear_debug_nodes() {
-	if (!debug_root) {
-		return;
-	}
-	for (int i = 0; i < debug_root->get_child_count(); ++i) {
-		debug_root->get_child(i)->queue_free();
-	}
 }
 
 void SpxDebugMgr::debug_draw_circle(GdVec2 pos, GdFloat radius, GdColor color) {

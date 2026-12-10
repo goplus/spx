@@ -162,33 +162,6 @@ void SpxPenCanvas::_draw_line_batch(int p_begin, int p_end) {
 void SpxPenCanvas::_bind_methods() {
 }
 
-void SpxPenCanvas::submit(bool p_append) {
-	if (!p_append) {
-		_clear_draw_items();
-	}
-
-	RenderingServer *server = RenderingServer::get_singleton();
-	for (int i = 0; i < pending_commands.size();) {
-		const DrawCommand &command = pending_commands[i];
-		int end = i + 1;
-		if (command.type == DrawCommand::LINE) {
-			while (end < pending_commands.size() && pending_commands[end].type == DrawCommand::LINE) {
-				end++;
-			}
-			_draw_line_batch(i, end);
-		} else {
-			RID item = _create_draw_item(command.texture, command.material);
-			server->canvas_item_set_transform(item, command.transform);
-			server->canvas_item_set_material(item, command.material.is_valid() ? command.material->get_rid() : RID());
-			server->canvas_item_set_default_texture_filter(item, RS::CanvasItemTextureFilter(command.texture_filter));
-			server->canvas_item_set_default_texture_repeat(item, RS::CanvasItemTextureRepeat(command.texture_repeat));
-			command.texture->draw_rect_region(item, command.rect, Rect2(Vector2(), command.texture->get_size()), command.color);
-		}
-		i = end;
-	}
-	pending_commands.clear();
-}
-
 void SpxPenCanvas::add_line(const Vector2 &p_from, const Vector2 &p_to, float p_width, const Color &p_color, bool p_draw_start_cap) {
 	DrawCommand command;
 	command.type = DrawCommand::LINE;
@@ -243,8 +216,39 @@ void SpxPenCanvas::clear_commands() {
 	_clear_draw_items();
 }
 
+void SpxPenCanvas::submit(bool p_append) {
+	if (!p_append) {
+		_clear_draw_items();
+	}
+
+	RenderingServer *server = RenderingServer::get_singleton();
+	for (int i = 0; i < pending_commands.size();) {
+		const DrawCommand &command = pending_commands[i];
+		int end = i + 1;
+		if (command.type == DrawCommand::LINE) {
+			while (end < pending_commands.size() && pending_commands[end].type == DrawCommand::LINE) {
+				end++;
+			}
+			_draw_line_batch(i, end);
+		} else {
+			RID item = _create_draw_item(command.texture, command.material);
+			server->canvas_item_set_transform(item, command.transform);
+			server->canvas_item_set_material(item, command.material.is_valid() ? command.material->get_rid() : RID());
+			server->canvas_item_set_default_texture_filter(item, RS::CanvasItemTextureFilter(command.texture_filter));
+			server->canvas_item_set_default_texture_repeat(item, RS::CanvasItemTextureRepeat(command.texture_repeat));
+			command.texture->draw_rect_region(item, command.rect, Rect2(Vector2(), command.texture->get_size()), command.color);
+		}
+		i = end;
+	}
+	pending_commands.clear();
+}
+
 SpxPenCanvas::~SpxPenCanvas() {
 	_clear_draw_items();
+}
+
+bool SpxPenSurface::_is_render_pending() const {
+	return RenderingServer::get_singleton()->viewport_get_update_mode(render_target->get_viewport_rid()) == RS::VIEWPORT_UPDATE_ONCE;
 }
 
 void SpxPenSurface::_bind_methods() {
@@ -318,17 +322,17 @@ void SpxPenSurface::draw_stamp(const Ref<Texture2D> &p_texture, const Vector2 &p
 	canvas->add_stamp(p_texture, p_position, p_rotation, p_scale);
 }
 
+void SpxPenSurface::draw_stamp(AnimatedSprite2D *p_sprite) {
+	ERR_FAIL_NULL(canvas);
+	ERR_FAIL_NULL(p_sprite);
+	canvas->add_stamp(p_sprite, get_global_transform().affine_inverse() * p_sprite->get_global_transform());
+}
+
 void SpxPenSurface::clear() {
 	if (canvas != nullptr) {
 		canvas->clear_commands();
 	}
 	clear_requested = true;
-}
-
-void SpxPenSurface::draw_stamp(AnimatedSprite2D *p_sprite) {
-	ERR_FAIL_NULL(canvas);
-	ERR_FAIL_NULL(p_sprite);
-	canvas->add_stamp(p_sprite, get_global_transform().affine_inverse() * p_sprite->get_global_transform());
 }
 
 void SpxPenSurface::flush() {
@@ -346,10 +350,6 @@ void SpxPenSurface::flush() {
 	render_target->set_update_mode(SubViewport::UPDATE_ONCE);
 	collision_image.unref();
 	clear_requested = false;
-}
-
-bool SpxPenSurface::_is_render_pending() const {
-	return RenderingServer::get_singleton()->viewport_get_update_mode(render_target->get_viewport_rid()) == RS::VIEWPORT_UPDATE_ONCE;
 }
 
 bool SpxPenSurface::capture(const Rect2 &p_query_bounds, SpxPixelQuery::Snapshot &r_snapshot) {

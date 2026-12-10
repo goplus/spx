@@ -63,6 +63,14 @@ void SpxPlatformMgr::on_reset(int reset_code) {
 	set_stretch(false, 0, 0);
 }
 
+void SpxPlatformMgr::_set_persistent_data_dir(String path) {
+	persistent_data_dir = path;
+}
+
+String SpxPlatformMgr::_get_persistent_data_dir() {
+	return persistent_data_dir;
+}
+
 void SpxPlatformMgr::set_stretch(GdBool enabled, GdInt content_width, GdInt content_height) {
 	auto root = get_root();
 	if (root == nullptr) {
@@ -157,20 +165,20 @@ GdBool SpxPlatformMgr::is_main_thread() {
 	return Thread::is_main_thread();
 }
 
-void SpxPlatformMgr::set_time_scale(GdFloat time_scale) {
-	Engine::get_singleton()->set_time_scale(time_scale);
-}
-
 GdFloat SpxPlatformMgr::get_time_scale() {
 	return Engine::get_singleton()->get_time_scale();
 }
 
-void SpxPlatformMgr::set_max_fps(GdInt fps) {
-	Engine::get_singleton()->set_max_fps(fps);
+void SpxPlatformMgr::set_time_scale(GdFloat time_scale) {
+	Engine::get_singleton()->set_time_scale(time_scale);
 }
 
 GdInt SpxPlatformMgr::get_max_fps() {
 	return Engine::get_singleton()->get_max_fps();
+}
+
+void SpxPlatformMgr::set_max_fps(GdInt fps) {
+	Engine::get_singleton()->set_max_fps(fps);
 }
 
 GdString SpxPlatformMgr::get_persistent_data_dir() {
@@ -178,13 +186,6 @@ GdString SpxPlatformMgr::get_persistent_data_dir() {
 	return SpxReturnStr(value);
 }
 
-String SpxPlatformMgr::_get_persistent_data_dir() {
-	return persistent_data_dir;
-}
-
-void SpxPlatformMgr::_set_persistent_data_dir(String path) {
-	persistent_data_dir = path;
-}
 void SpxPlatformMgr::set_persistent_data_dir(GdString path) {
 	auto path_str = SpxStr(path);
 	_set_persistent_data_dir(path_str);

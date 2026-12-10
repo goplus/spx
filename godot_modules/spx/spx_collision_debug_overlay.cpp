@@ -50,28 +50,6 @@ void update_debug_overlays(Node *p_node, bool p_enabled) {
 
 } // namespace
 
-Color spx_collision_debug_shape_color(const Color &p_color, bool p_disabled) {
-	if (!p_disabled) {
-		return p_color;
-	}
-
-	Color draw_color = p_color;
-	const float value = draw_color.get_v();
-	draw_color.r = value;
-	draw_color.g = value;
-	draw_color.b = value;
-	draw_color.a *= 0.5;
-	return draw_color;
-}
-
-Color spx_collision_debug_one_way_color(const Color &p_color, bool p_disabled) {
-	Color draw_color = p_color.inverted();
-	if (p_disabled) {
-		draw_color = draw_color.darkened(0.25);
-	}
-	return draw_color;
-}
-
 CollisionShape2D *SpxCollisionDebugOverlay::_get_target() const {
 	return Object::cast_to<CollisionShape2D>(ObjectDB::get_instance(target_id));
 }
@@ -190,6 +168,28 @@ void SpxCollisionDebugOverlay::set_requested_visible(bool p_visible) {
 SpxCollisionDebugOverlay::SpxCollisionDebugOverlay() {
 	set_visible(false);
 	set_process(false);
+}
+
+Color spx_collision_debug_shape_color(const Color &p_color, bool p_disabled) {
+	if (!p_disabled) {
+		return p_color;
+	}
+
+	Color draw_color = p_color;
+	const float value = draw_color.get_v();
+	draw_color.r = value;
+	draw_color.g = value;
+	draw_color.b = value;
+	draw_color.a *= 0.5;
+	return draw_color;
+}
+
+Color spx_collision_debug_one_way_color(const Color &p_color, bool p_disabled) {
+	Color draw_color = p_color.inverted();
+	if (p_disabled) {
+		draw_color = draw_color.darkened(0.25);
+	}
+	return draw_color;
 }
 
 SpxCollisionDebugOverlay *spx_find_collision_debug_overlay(CollisionShape2D *p_target) {

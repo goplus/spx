@@ -64,8 +64,37 @@ constexpr size_t array_element_size(int32_t type) {
 
 } // namespace
 
-void SpxAbi::free_return_cstr(GdString str_ptr) {
-	free((void *)str_ptr);
+void *SpxAbi::_get_array(GdArray array, int64_t index, int type_size,
+		int32_t expected_type) {
+#ifdef __EMSCRIPTEN__
+	if (!gdspx_validate_array_info(array)) {
+		return nullptr;
+	}
+#endif
+	if (!array || index < 0 || array->size <= 0 ||
+			array->size > SPX_MAX_ARRAY_ELEMENTS || index >= array->size ||
+			type_size <= 0 || array->data == nullptr) {
+		return nullptr;
+	}
+
+	const bool compatible_type = array->type == expected_type ||
+			(expected_type == GD_ARRAY_TYPE_INT64 &&
+					array->type == GD_ARRAY_TYPE_GDOBJ) ||
+			(expected_type == GD_ARRAY_TYPE_BOOL &&
+					array->type == GD_ARRAY_TYPE_BYTE);
+	if (!compatible_type) {
+		return nullptr;
+	}
+
+	const size_t element_size = array_element_size(array->type);
+	if (element_size == 0 || element_size != static_cast<size_t>(type_size) ||
+			static_cast<uint64_t>(index) >
+					std::numeric_limits<size_t>::max() / element_size) {
+		return nullptr;
+	}
+
+	const size_t offset = static_cast<size_t>(index) * element_size;
+	return static_cast<char *>(array->data) + offset;
 }
 
 GdString SpxAbi::to_return_cstr(const String &ret_val) {
@@ -76,6 +105,10 @@ GdString SpxAbi::to_return_cstr(const String &ret_val) {
 	}
 	strcpy(result, cstr.get_data());
 	return result;
+}
+
+void SpxAbi::free_return_cstr(GdString str_ptr) {
+	free((void *)str_ptr);
 }
 
 GdArray SpxAbi::create_array(int32_t type, int32_t size) {
@@ -142,37 +175,4 @@ void SpxAbi::free_array(GdArray array) {
 	}
 	free(array);
 #endif
-}
-
-void *SpxAbi::_get_array(GdArray array, int64_t index, int type_size,
-		int32_t expected_type) {
-#ifdef __EMSCRIPTEN__
-	if (!gdspx_validate_array_info(array)) {
-		return nullptr;
-	}
-#endif
-	if (!array || index < 0 || array->size <= 0 ||
-			array->size > SPX_MAX_ARRAY_ELEMENTS || index >= array->size ||
-			type_size <= 0 || array->data == nullptr) {
-		return nullptr;
-	}
-
-	const bool compatible_type = array->type == expected_type ||
-			(expected_type == GD_ARRAY_TYPE_INT64 &&
-					array->type == GD_ARRAY_TYPE_GDOBJ) ||
-			(expected_type == GD_ARRAY_TYPE_BOOL &&
-					array->type == GD_ARRAY_TYPE_BYTE);
-	if (!compatible_type) {
-		return nullptr;
-	}
-
-	const size_t element_size = array_element_size(array->type);
-	if (element_size == 0 || element_size != static_cast<size_t>(type_size) ||
-			static_cast<uint64_t>(index) >
-					std::numeric_limits<size_t>::max() / element_size) {
-		return nullptr;
-	}
-
-	const size_t offset = static_cast<size_t>(index) * element_size;
-	return static_cast<char *>(array->data) + offset;
 }

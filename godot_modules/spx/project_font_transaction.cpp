@@ -90,6 +90,28 @@ bool strings_from_array(GdArray p_values, const String &p_name, Vector<String> &
 	return true;
 }
 
+bool validate_preferences(const Vector<String> &p_preferences, const HashSet<String> &p_families, String &r_error) {
+	HashSet<String> seen_preferences;
+	for (int i = 0; i < p_preferences.size(); i++) {
+		const String &preference = p_preferences[i];
+		if (preference.is_empty()) {
+			r_error = "Font preference at index " + itos(i) + " must not be empty.";
+			return false;
+		}
+		const String folded_preference = fold_family(preference);
+		if (!p_families.has(folded_preference)) {
+			r_error = "Font preference " + preference + " is not an available font family.";
+			return false;
+		}
+		if (seen_preferences.has(folded_preference)) {
+			r_error = "Font preference " + preference + " is duplicated after ASCII case folding.";
+			return false;
+		}
+		seen_preferences.insert(folded_preference);
+	}
+	return true;
+}
+
 static bool load_font_data(const String &p_path, const String &p_engine_path, Vector<uint8_t> &r_font_data, String &r_error) {
 	if (ResourceLoader::exists(p_path, "FontFile")) {
 		Ref<FontFile> imported_font = ResourceLoader::load(p_path, "FontFile");
@@ -245,28 +267,6 @@ bool validate_request(Request &r_request, String &r_error) {
 	}
 
 	return validate_preferences(r_request.preferences, available_families, r_error);
-}
-
-bool validate_preferences(const Vector<String> &p_preferences, const HashSet<String> &p_families, String &r_error) {
-	HashSet<String> seen_preferences;
-	for (int i = 0; i < p_preferences.size(); i++) {
-		const String &preference = p_preferences[i];
-		if (preference.is_empty()) {
-			r_error = "Font preference at index " + itos(i) + " must not be empty.";
-			return false;
-		}
-		const String folded_preference = fold_family(preference);
-		if (!p_families.has(folded_preference)) {
-			r_error = "Font preference " + preference + " is not an available font family.";
-			return false;
-		}
-		if (seen_preferences.has(folded_preference)) {
-			r_error = "Font preference " + preference + " is duplicated after ASCII case folding.";
-			return false;
-		}
-		seen_preferences.insert(folded_preference);
-	}
-	return true;
 }
 
 bool prepare(const Request &p_request, SpxResMgr &p_res_mgr, Prepared &r_prepared, String &r_error) {

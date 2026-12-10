@@ -103,6 +103,77 @@ int append_bus(AudioServer *p_audio_server) {
 }
 }
 
+int SpxAudioBusPool::ensure_bus(const StringName &p_name) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	ERR_FAIL_NULL_V(audio_server, -1);
+
+	int bus_id = audio_server->get_bus_index(p_name);
+	if (bus_id >= 0) {
+		return bus_id;
+	}
+
+	bus_id = append_bus(audio_server);
+	ERR_FAIL_COND_V(bus_id < 0, -1);
+	audio_server->set_bus_name(bus_id, p_name);
+	created_buses.insert(p_name);
+	return bus_id;
+}
+
+void SpxAudioBusPool::expand_buses(int p_count) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	ERR_FAIL_NULL(audio_server);
+
+	int name_index = 0;
+	for (int i = 0; i < p_count; i++) {
+		String bus_name;
+		do {
+			bus_name = String(SPX_BUS_PREFIX) + itos(name_index++);
+		} while (audio_server->get_bus_index(bus_name) >= 0);
+
+		const int bus_id = append_bus(audio_server);
+		ERR_FAIL_COND(bus_id < 0);
+		audio_server->set_bus_name(bus_id, bus_name);
+		created_buses.insert(bus_name);
+		pooled_buses.insert(bus_name);
+		free_buses.push_back(bus_name);
+	}
+}
+
+void SpxAudioBusPool::reset_bus(int p_id) {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	ERR_FAIL_NULL(audio_server);
+	ERR_FAIL_INDEX(p_id, audio_server->get_bus_count());
+
+	audio_server->set_bus_volume_db(p_id, 0.0);
+	Ref<AudioEffectPanner> panner = find_panner(audio_server, p_id);
+	if (panner.is_valid()) {
+		panner->set_pan(0.0);
+	}
+#ifdef WEB_ENABLED
+	spx_audio_sample_bus_set_pan(p_id, 0.0f);
+#endif
+}
+
+int SpxAudioBusPool::get_valid_bus_id(const StringName &p_name) const {
+	AudioServer *audio_server = AudioServer::get_singleton();
+	if (audio_server == nullptr) {
+		return -1;
+	}
+
+	const int bus_id = audio_server->get_bus_index(p_name);
+	if (bus_id < 0) {
+		print_error("Unknown SPX audio bus: " + String(p_name));
+		return -1;
+	}
+
+	if (p_name != STR_BUS_SFX && p_name != STR_BUS_MUSIC && !active_buses.has(p_name)) {
+		print_error("SPX audio bus is not active: " + String(p_name));
+		return -1;
+	}
+
+	return bus_id;
+}
+
 SpxAudioBusPool *SpxAudioBusPool::get_singleton() {
 	return singleton;
 }
@@ -273,75 +344,4 @@ GdFloat SpxAudioBusPool::get_pan(const StringName &p_name) {
 
 	Ref<AudioEffectPanner> panner = find_panner(AudioServer::get_singleton(), bus_id);
 	return panner.is_valid() ? panner->get_pan() : 0.0f;
-}
-
-int SpxAudioBusPool::ensure_bus(const StringName &p_name) {
-	AudioServer *audio_server = AudioServer::get_singleton();
-	ERR_FAIL_NULL_V(audio_server, -1);
-
-	int bus_id = audio_server->get_bus_index(p_name);
-	if (bus_id >= 0) {
-		return bus_id;
-	}
-
-	bus_id = append_bus(audio_server);
-	ERR_FAIL_COND_V(bus_id < 0, -1);
-	audio_server->set_bus_name(bus_id, p_name);
-	created_buses.insert(p_name);
-	return bus_id;
-}
-
-void SpxAudioBusPool::expand_buses(int p_count) {
-	AudioServer *audio_server = AudioServer::get_singleton();
-	ERR_FAIL_NULL(audio_server);
-
-	int name_index = 0;
-	for (int i = 0; i < p_count; i++) {
-		String bus_name;
-		do {
-			bus_name = String(SPX_BUS_PREFIX) + itos(name_index++);
-		} while (audio_server->get_bus_index(bus_name) >= 0);
-
-		const int bus_id = append_bus(audio_server);
-		ERR_FAIL_COND(bus_id < 0);
-		audio_server->set_bus_name(bus_id, bus_name);
-		created_buses.insert(bus_name);
-		pooled_buses.insert(bus_name);
-		free_buses.push_back(bus_name);
-	}
-}
-
-void SpxAudioBusPool::reset_bus(int p_id) {
-	AudioServer *audio_server = AudioServer::get_singleton();
-	ERR_FAIL_NULL(audio_server);
-	ERR_FAIL_INDEX(p_id, audio_server->get_bus_count());
-
-	audio_server->set_bus_volume_db(p_id, 0.0);
-	Ref<AudioEffectPanner> panner = find_panner(audio_server, p_id);
-	if (panner.is_valid()) {
-		panner->set_pan(0.0);
-	}
-#ifdef WEB_ENABLED
-	spx_audio_sample_bus_set_pan(p_id, 0.0f);
-#endif
-}
-
-int SpxAudioBusPool::get_valid_bus_id(const StringName &p_name) const {
-	AudioServer *audio_server = AudioServer::get_singleton();
-	if (audio_server == nullptr) {
-		return -1;
-	}
-
-	const int bus_id = audio_server->get_bus_index(p_name);
-	if (bus_id < 0) {
-		print_error("Unknown SPX audio bus: " + String(p_name));
-		return -1;
-	}
-
-	if (p_name != STR_BUS_SFX && p_name != STR_BUS_MUSIC && !active_buses.has(p_name)) {
-		print_error("SPX audio bus is not active: " + String(p_name));
-		return -1;
-	}
-
-	return bus_id;
 }

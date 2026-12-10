@@ -48,6 +48,15 @@ void SpxInputMgr::on_start() {
 	get_spx_root()->add_child(input_proxy);
 }
 
+void SpxInputMgr::on_reset(int reset_code) {
+	// Stop input immediately while keeping the proxy for the next run.
+	if (input_proxy && input_proxy->get_parent()) {
+		input_proxy->get_parent()->remove_child(input_proxy);
+	}
+	action_names.clear();
+	action_ids.clear();
+}
+
 void SpxInputMgr::on_destroy() {
 	if (input_proxy) {
 		if (input_proxy->get_parent()) {
@@ -58,22 +67,9 @@ void SpxInputMgr::on_destroy() {
 	}
 }
 
-void SpxInputMgr::on_reset(int reset_code) {
-	// Stop input immediately while keeping the proxy for the next run.
-	if (input_proxy && input_proxy->get_parent()) {
-		input_proxy->get_parent()->remove_child(input_proxy);
-	}
-	action_names.clear();
-	action_ids.clear();
-}
-
 GdVec2 SpxInputMgr::get_global_mouse_pos() {
 	auto mouse_pos = cameraMgr->get_global_mouse_position();
 	return godot_to_spx_vec2(mouse_pos);
-}
-
-GdBool SpxInputMgr::get_mouse_state(GdInt mouse_id) {
-	return Input::get_singleton()->is_mouse_button_pressed((MouseButton)mouse_id);
 }
 
 GdBool SpxInputMgr::get_key(GdInt key) {
@@ -83,6 +79,10 @@ GdBool SpxInputMgr::get_key(GdInt key) {
 	}
 	return input->is_key_pressed((Key)key) ||
 			input->is_key_label_pressed((Key)key);
+}
+
+GdBool SpxInputMgr::get_mouse_state(GdInt mouse_id) {
+	return Input::get_singleton()->is_mouse_button_pressed((MouseButton)mouse_id);
 }
 
 GdInt SpxInputMgr::get_key_state(GdInt key) {

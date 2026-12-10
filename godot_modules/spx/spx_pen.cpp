@@ -38,21 +38,6 @@ const int PEN_PROPERTY_SATURATION = 0;
 const int PEN_PROPERTY_BRIGHTNESS = 1;
 const int PEN_PROPERTY_TRANSPARENCY = 2;
 
-void SpxPen::on_create(GdInt, Node *p_root) {
-	surface = static_cast<SpxPenSurface *>(p_root);
-	is_pen_down = false;
-	needs_start_cap = true;
-	pen_properties.transparency = 1.0f;
-	stamp_texture_path = String();
-}
-
-void SpxPen::on_destroy() {
-	surface = nullptr;
-	needs_start_cap = true;
-	is_pen_down = false;
-	move_by_mouse = false;
-}
-
 void SpxPen::_draw_line(GdVec2 from, GdVec2 to, float size, Color color, bool draw_start_cap) {
 	if (surface != nullptr) {
 		surface->draw_line(from, to, size, color, draw_start_cap);
@@ -102,23 +87,6 @@ Color SpxPen::_get_current_color() const {
 	return final_color;
 }
 
-void SpxPen::on_update(float delta) {
-	if (move_by_mouse) {
-		_append_current_point_if_needed(Input::get_singleton()->get_mouse_position());
-	}
-}
-
-void SpxPen::on_reset(int reset_code) {
-	needs_start_cap = true;
-	is_pen_down = false;
-	move_by_mouse = false;
-}
-
-void SpxPen::on_erase_all() {
-	needs_start_cap = true;
-	last_draw_pos = _get_draw_position(current_pen_pos, pen_properties.size);
-}
-
 void SpxPen::_stamp_texture(const Ref<Texture2D> &texture, GdVec2 position, GdFloat rotation_radians, GdVec2 scale) {
 	if (!texture.is_valid()) {
 		return;
@@ -138,20 +106,36 @@ Ref<Texture2D> SpxPen::_resolve_stamp_texture(const String &texture_path) {
 	return stamp_texture;
 }
 
-void SpxPen::stamp() {
-	_stamp_texture(stamp_texture, current_pen_pos, 0.0f, Vector2(1.0f, 1.0f));
-}
-
-void SpxPen::move_to(GdVec2 position) {
-	_append_current_point_if_needed(position);
-}
-
-void SpxPen::restore_state(GdVec2 position, GdBool is_down) {
-	// Dragging and cloning must not add a pen-down dot.
-	current_pen_pos = position;
-	last_draw_pos = _get_draw_position(position, pen_properties.size);
+void SpxPen::on_create(GdInt, Node *p_root) {
+	surface = static_cast<SpxPenSurface *>(p_root);
+	is_pen_down = false;
 	needs_start_cap = true;
-	is_pen_down = is_down;
+	pen_properties.transparency = 1.0f;
+	stamp_texture_path = String();
+}
+
+void SpxPen::on_destroy() {
+	surface = nullptr;
+	needs_start_cap = true;
+	is_pen_down = false;
+	move_by_mouse = false;
+}
+
+void SpxPen::on_update(float delta) {
+	if (move_by_mouse) {
+		_append_current_point_if_needed(Input::get_singleton()->get_mouse_position());
+	}
+}
+
+void SpxPen::on_reset(int reset_code) {
+	needs_start_cap = true;
+	is_pen_down = false;
+	move_by_mouse = false;
+}
+
+void SpxPen::on_erase_all() {
+	needs_start_cap = true;
+	last_draw_pos = _get_draw_position(current_pen_pos, pen_properties.size);
 }
 
 void SpxPen::on_down(GdBool p_move_by_mouse) {
@@ -166,6 +150,22 @@ void SpxPen::on_down(GdBool p_move_by_mouse) {
 void SpxPen::on_up() {
 	is_pen_down = false;
 	needs_start_cap = true;
+}
+
+void SpxPen::stamp() {
+	_stamp_texture(stamp_texture, current_pen_pos, 0.0f, Vector2(1.0f, 1.0f));
+}
+
+void SpxPen::move_to(GdVec2 position) {
+	_append_current_point_if_needed(position);
+}
+
+void SpxPen::restore_state(GdVec2 position, GdBool is_down) {
+	// Dragging and cloning must not add a pen-down dot.
+	current_pen_pos = position;
+	last_draw_pos = _get_draw_position(position, pen_properties.size);
+	needs_start_cap = true;
+	is_pen_down = is_down;
 }
 
 void SpxPen::set_color_to(GdColor color) {

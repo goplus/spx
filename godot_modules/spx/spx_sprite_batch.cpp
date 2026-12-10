@@ -104,6 +104,21 @@ bool validate_batch_length(int length, int header, int count, int stride, const 
 
 } // namespace
 
+void SpxSpriteMgr::set_pixel_collision_sampling_step(GdInt step) {
+	ERR_FAIL_COND_MSG(step > INT_MAX, "Pixel collision sampling step exceeds the supported integer range.");
+	// Clamp to valid range (minimum 1, as 0 or negative would cause infinite loop)
+	if (step < 1) {
+		pixel_collision_sampling_step = 1;
+		print_error("pixel_collision_sampling_step must be at least 1. Setting to 1.");
+	} else {
+		pixel_collision_sampling_step = step;
+	}
+}
+
+GdInt SpxSpriteMgr::get_pixel_collision_sampling_step() {
+	return pixel_collision_sampling_step;
+}
+
 void SpxSpriteMgr::batch_update_transforms(const float *buffer_data, int len) {
 	ERR_FAIL_COND_MSG(!Thread::is_main_thread(), "SPX transform batches may only be applied on the engine main thread.");
 	const char *op_name = "batch_update_transforms";
@@ -423,19 +438,4 @@ void SpxSpriteMgr::batch_update_physics(const float *buffer_data, int len) {
 		}
 		idx += SPX_PHYSICS_BATCH_FIELDS;
 	}
-}
-
-void SpxSpriteMgr::set_pixel_collision_sampling_step(GdInt step) {
-	ERR_FAIL_COND_MSG(step > INT_MAX, "Pixel collision sampling step exceeds the supported integer range.");
-	// Clamp to valid range (minimum 1, as 0 or negative would cause infinite loop)
-	if (step < 1) {
-		pixel_collision_sampling_step = 1;
-		print_error("pixel_collision_sampling_step must be at least 1. Setting to 1.");
-	} else {
-		pixel_collision_sampling_step = step;
-	}
-}
-
-GdInt SpxSpriteMgr::get_pixel_collision_sampling_step() {
-	return pixel_collision_sampling_step;
 }

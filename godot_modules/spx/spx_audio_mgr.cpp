@@ -40,10 +40,38 @@
 #include "spx_sprite.h"
 #include "spx_sprite_mgr.h"
 
+SpxAudio *SpxAudioMgr::_get_aid_audio(GdInt aid) {
+	if (unlikely(!_require_main_thread(__func__))) {
+		return nullptr;
+	}
+	const GdObj *owner = aid_owners.getptr(aid);
+	if (owner == nullptr) {
+		return nullptr;
+	}
+	SpxAudio *audio = _find_object(*owner);
+	if (audio == nullptr || !audio->has_audio(aid)) {
+		if (audio != nullptr) {
+			audio->stop(aid);
+		}
+		aid_owners.erase(aid);
+		return nullptr;
+	}
+	return audio;
+}
+
 void SpxAudioMgr::on_awake() {
 	SpxAudioBusPool::init();
 	_create_root("audio_root");
 	g_audio_id = 0;
+}
+
+void SpxAudioMgr::on_destroy() {
+	if (unlikely(!_require_main_thread(__func__))) {
+		return;
+	}
+	aid_owners.clear();
+	_destroy_objects_and_root();
+	SpxAudioBusPool::shutdown();
 }
 
 void SpxAudioMgr::on_update(float delta) {
@@ -73,19 +101,6 @@ void SpxAudioMgr::on_reset(int reset_code) {
 	SpxAudioBusPool::reset();
 }
 
-void SpxAudioMgr::on_destroy() {
-	if (unlikely(!_require_main_thread(__func__))) {
-		return;
-	}
-	aid_owners.clear();
-	_destroy_objects_and_root();
-	SpxAudioBusPool::shutdown();
-}
-
-GdObj SpxAudioMgr::create_audio() {
-	return _create_object();
-}
-
 void SpxAudioMgr::stop_all() {
 	if (unlikely(!_require_main_thread(__func__))) {
 		return;
@@ -102,6 +117,10 @@ void SpxAudioMgr::stop_all() {
 		}
 	}
 	aid_owners.clear();
+}
+
+GdObj SpxAudioMgr::create_audio() {
+	return _create_object();
 }
 
 void SpxAudioMgr::destroy_audio(GdObj obj) {
@@ -162,10 +181,6 @@ GdFloat SpxAudioMgr::get_volume(GdObj obj) {
 	});
 }
 
-GdInt SpxAudioMgr::play(GdObj obj, GdString path) {
-	return play_with_attenuation(obj, path, 0, 2000, 1);
-}
-
 GdInt SpxAudioMgr::play_with_attenuation(GdObj obj, GdString path, GdObj owner_id, GdFloat attenuation, GdFloat max_distance) {
 	if (unlikely(!_require_main_thread(__func__))) {
 		return 0;
@@ -195,9 +210,8 @@ GdInt SpxAudioMgr::play_with_attenuation(GdObj obj, GdString path, GdObj owner_i
 	return aid;
 }
 
-GdBool SpxAudioMgr::is_playing(GdInt aid) {
-	SpxAudio *audio = _get_aid_audio(aid);
-	return audio != nullptr && audio->is_playing(aid);
+GdInt SpxAudioMgr::play(GdObj obj, GdString path) {
+	return play_with_attenuation(obj, path, 0, 2000, 1);
 }
 
 void SpxAudioMgr::pause(GdInt aid) {
@@ -259,21 +273,7 @@ void SpxAudioMgr::set_timer(GdInt aid, GdFloat time) {
 	}
 }
 
-SpxAudio *SpxAudioMgr::_get_aid_audio(GdInt aid) {
-	if (unlikely(!_require_main_thread(__func__))) {
-		return nullptr;
-	}
-	const GdObj *owner = aid_owners.getptr(aid);
-	if (owner == nullptr) {
-		return nullptr;
-	}
-	SpxAudio *audio = _find_object(*owner);
-	if (audio == nullptr || !audio->has_audio(aid)) {
-		if (audio != nullptr) {
-			audio->stop(aid);
-		}
-		aid_owners.erase(aid);
-		return nullptr;
-	}
-	return audio;
+GdBool SpxAudioMgr::is_playing(GdInt aid) {
+	SpxAudio *audio = _get_aid_audio(aid);
+	return audio != nullptr && audio->is_playing(aid);
 }

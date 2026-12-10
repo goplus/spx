@@ -41,8 +41,27 @@ struct PreservedConnection {
 };
 } // namespace
 
-Control *SpxUiBinding::get_control() const {
-	return Object::cast_to<Control>(ObjectDB::get_instance(control_id));
+void SpxUiBinding::_notification(int p_what) {
+	if (p_what != NOTIFICATION_PREDELETE || listener == nullptr) {
+		return;
+	}
+
+	SpxUiBindingListener *callback = listener;
+	const GdObj callback_gid = gid;
+	const ObjectID binding_id = get_instance_id();
+	listener = nullptr;
+	gid = 0;
+	control_id = ObjectID();
+	callback->on_spx_ui_destroyed(callback_gid, binding_id);
+}
+
+void SpxUiBinding::_on_pressed() {
+	SpxUiBindingListener *callback = listener;
+	const GdObj callback_gid = gid;
+	const ObjectID binding_id = get_instance_id();
+	if (callback != nullptr) {
+		callback->on_spx_ui_clicked(callback_gid, binding_id);
+	}
 }
 
 Error SpxUiBinding::_connect_pressed_first(Control *p_control) {
@@ -127,25 +146,6 @@ void SpxUiBinding::detach() {
 	control_id = ObjectID();
 }
 
-void SpxUiBinding::_on_pressed() {
-	SpxUiBindingListener *callback = listener;
-	const GdObj callback_gid = gid;
-	const ObjectID binding_id = get_instance_id();
-	if (callback != nullptr) {
-		callback->on_spx_ui_clicked(callback_gid, binding_id);
-	}
-}
-
-void SpxUiBinding::_notification(int p_what) {
-	if (p_what != NOTIFICATION_PREDELETE || listener == nullptr) {
-		return;
-	}
-
-	SpxUiBindingListener *callback = listener;
-	const GdObj callback_gid = gid;
-	const ObjectID binding_id = get_instance_id();
-	listener = nullptr;
-	gid = 0;
-	control_id = ObjectID();
-	callback->on_spx_ui_destroyed(callback_gid, binding_id);
+Control *SpxUiBinding::get_control() const {
+	return Object::cast_to<Control>(ObjectDB::get_instance(control_id));
 }

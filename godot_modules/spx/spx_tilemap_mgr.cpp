@@ -41,24 +41,13 @@ void SpxTilemapMgr::on_reset(int reset_code) {
 	close_draw_tiles();
 }
 
-void SpxTilemapMgr::open_draw_tiles() {
-	open_draw_tiles_with_size(16); // default tile_size = 16
+SpxDrawTiles *SpxTilemapMgr::_ensure_draw_tiles() {
+	if (draw_tiles == nullptr) {
+		open_draw_tiles();
+	}
+	return draw_tiles;
 }
 
-void SpxTilemapMgr::set_layer_offset(GdInt index, GdVec2 offset) {
-	if (draw_tiles == nullptr) {
-		print_error("The draw tiles not exist");
-		return;
-	}
-	draw_tiles->set_layer_offset_spx(index, offset);
-}
-GdVec2 SpxTilemapMgr::get_layer_offset(GdInt index) {
-	if (draw_tiles == nullptr) {
-		print_error("The draw tiles not exist");
-		return GdVec2();
-	}
-	return draw_tiles->get_layer_offset_spx(index);
-}
 void SpxTilemapMgr::open_draw_tiles_with_size(GdInt tile_size) {
 	if (draw_tiles != nullptr) {
 		return;
@@ -68,19 +57,18 @@ void SpxTilemapMgr::open_draw_tiles_with_size(GdInt tile_size) {
 	get_spx_root()->add_child(draw_tiles);
 }
 
-SpxDrawTiles *SpxTilemapMgr::_ensure_draw_tiles() {
-	if (draw_tiles == nullptr) {
-		open_draw_tiles();
-	}
-	return draw_tiles;
+void SpxTilemapMgr::open_draw_tiles() {
+	open_draw_tiles_with_size(16); // default tile_size = 16
 }
 
 void SpxTilemapMgr::set_layer_index(GdInt index) {
 	_ensure_draw_tiles()->set_layer_index_spx(index);
 }
+
 void SpxTilemapMgr::set_tile(GdString texture_path, GdBool with_collision) {
 	_ensure_draw_tiles()->set_tile_texture_spx(texture_path, with_collision ? &SpxDrawTiles::default_collision_rect : &SpxDrawTiles::no_collision_array);
 }
+
 void SpxTilemapMgr::set_tile_with_collision_info(GdString texture_path, GdArray collision_points) {
 	Vector<Vector2> points = {};
 	auto len = collision_points == nullptr ? 0 : collision_points->size;
@@ -101,9 +89,26 @@ void SpxTilemapMgr::set_tile_with_collision_info(GdString texture_path, GdArray 
 	_ensure_draw_tiles()->set_tile_texture_spx(texture_path, &points);
 }
 
+void SpxTilemapMgr::set_layer_offset(GdInt index, GdVec2 offset) {
+	if (draw_tiles == nullptr) {
+		print_error("The draw tiles not exist");
+		return;
+	}
+	draw_tiles->set_layer_offset_spx(index, offset);
+}
+
+GdVec2 SpxTilemapMgr::get_layer_offset(GdInt index) {
+	if (draw_tiles == nullptr) {
+		print_error("The draw tiles not exist");
+		return GdVec2();
+	}
+	return draw_tiles->get_layer_offset_spx(index);
+}
+
 void SpxTilemapMgr::place_tiles(GdArray positions, GdString texture_path) {
 	_ensure_draw_tiles()->place_tiles_spx(positions, texture_path);
 }
+
 void SpxTilemapMgr::place_tiles_with_layer(GdArray positions, GdString texture_path, GdInt layer_index) {
 	_ensure_draw_tiles()->place_tiles_spx(positions, texture_path, layer_index);
 }
