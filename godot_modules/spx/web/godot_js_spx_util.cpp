@@ -15,8 +15,8 @@
 
 static ObjectPool<GdVec2> vec2Pool(100);
 static ObjectPool<GdString> stringPool(100);
-static ObjectPool<GdObj> objPool(100);
-static ObjectPool<GdInt> intPool(100);
+static ObjectPool<GdObj, true> objPool(100);
+static ObjectPool<GdInt, true> intPool(100);
 static ObjectPool<GdFloat> floatPool(100);
 static ObjectPool<GdBool> boolPool(100);
 static ObjectPool<GdVec3> vec3Pool(100);
@@ -543,195 +543,120 @@ void cfree(void *ptr) {
     free(ptr);
 }
 
-// bool functions
+// Scalar and geometry wrappers share the same pool lifecycle.
 EMSCRIPTEN_KEEPALIVE
-GdBool* gdspx_alloc_bool() {
+GdBool *gdspx_alloc_bool() {
     return boolPool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_bool(GdBool* b) {
-	if (b == nullptr || !boolPool.is_active(b)) {
-		return;
-	}
-    boolPool.release(b);
+void gdspx_free_bool(GdBool *value) {
+    boolPool.release(value);
 }
 
-
-// float functions
 EMSCRIPTEN_KEEPALIVE
-GdFloat* gdspx_alloc_float() {
+GdFloat *gdspx_alloc_float() {
     return floatPool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_float(GdFloat* f) {
-	if (f == nullptr || !floatPool.is_active(f)) {
-		return;
-	}
-    floatPool.release(f);
+void gdspx_free_float(GdFloat *value) {
+    floatPool.release(value);
 }
 
-// int functions
 EMSCRIPTEN_KEEPALIVE
-GdInt* gdspx_alloc_int() {
+GdInt *gdspx_alloc_int() {
     return intPool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_int(GdInt* i) {
-    if (i == nullptr || !intPool.is_active(i)) {
-        return;
-    }
-    *i = 0;
-    intPool.release(i);
+void gdspx_free_int(GdInt *value) {
+    intPool.release(value);
 }
 
-// object functions
 EMSCRIPTEN_KEEPALIVE
-GdObj* gdspx_alloc_obj() {
+GdObj *gdspx_alloc_obj() {
     return objPool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_obj(GdObj* obj) {
-    if (obj == nullptr || !objPool.is_active(obj)) {
-        return;
-    }
-    *obj = 0;
-    objPool.release(obj);
+void gdspx_free_obj(GdObj *value) {
+    objPool.release(value);
 }
 
-// vec2 functions
 EMSCRIPTEN_KEEPALIVE
-GdVec2* gdspx_alloc_vec2() {
+GdVec2 *gdspx_alloc_vec2() {
     return vec2Pool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-GdVec2* gdspx_new_vec2(float x, float y) {
-    GdVec2* ptr = gdspx_alloc_vec2();
-    if (ptr == nullptr) {
-        return nullptr;
-    }
-    ptr->x = x;
-    ptr->y = y;
-    return ptr;
+GdVec2 *gdspx_new_vec2(float x, float y) {
+    return vec2Pool.acquire(GdVec2{x, y});
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_vec2(GdVec2* vec) {
-	if (vec == nullptr || !vec2Pool.is_active(vec)) {
-		return;
-	}
-    vec2Pool.release(vec);
+void gdspx_free_vec2(GdVec2 *value) {
+    vec2Pool.release(value);
 }
 
-// vec3 functions
 EMSCRIPTEN_KEEPALIVE
-GdVec3* gdspx_alloc_vec3() {
+GdVec3 *gdspx_alloc_vec3() {
     return vec3Pool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-GdVec3* gdspx_new_vec3(float x, float y, float z) {
-    GdVec3* ptr= gdspx_alloc_vec3();
-    if (ptr == nullptr) {
-        return nullptr;
-    }
-    ptr->x = x;
-    ptr->y = y;
-    ptr->z = z;
-    return ptr;
+GdVec3 *gdspx_new_vec3(float x, float y, float z) {
+    return vec3Pool.acquire(GdVec3{x, y, z});
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_vec3(GdVec3* vec) {
-	if (vec == nullptr || !vec3Pool.is_active(vec)) {
-		return;
-	}
-    vec3Pool.release(vec);
+void gdspx_free_vec3(GdVec3 *value) {
+    vec3Pool.release(value);
 }
 
-// vec4 functions
 EMSCRIPTEN_KEEPALIVE
-GdVec4* gdspx_alloc_vec4() {
+GdVec4 *gdspx_alloc_vec4() {
     return vec4Pool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-GdVec4* gdspx_new_vec4(float x, float y, float z, float w) {
-    GdVec4* ptr = gdspx_alloc_vec4();
-    if (ptr == nullptr) {
-        return nullptr;
-    }
-    ptr->x = x;
-    ptr->y = y;
-    ptr->z = z;
-    ptr->w = w;
-    return ptr;
+GdVec4 *gdspx_new_vec4(float x, float y, float z, float w) {
+    return vec4Pool.acquire(GdVec4{x, y, z, w});
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_vec4(GdVec4* vec) {
-	if (vec == nullptr || !vec4Pool.is_active(vec)) {
-		return;
-	}
-    vec4Pool.release(vec);
+void gdspx_free_vec4(GdVec4 *value) {
+    vec4Pool.release(value);
 }
 
-// color functions
 EMSCRIPTEN_KEEPALIVE
-GdColor* gdspx_alloc_color() {
+GdColor *gdspx_alloc_color() {
     return colorPool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-GdColor* gdspx_new_color(float r, float g, float b, float a) {
-    GdColor* ptr = gdspx_alloc_color();
-    if (ptr == nullptr) {
-        return nullptr;
-    }
-    ptr->r = r;
-    ptr->g = g;
-    ptr->b = b;
-    ptr->a = a;
-    return ptr;
+GdColor *gdspx_new_color(float r, float g, float b, float a) {
+    return colorPool.acquire(GdColor{r, g, b, a});
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_color(GdColor* color) {
-	if (color == nullptr || !colorPool.is_active(color)) {
-		return;
-	}
-    colorPool.release(color);
+void gdspx_free_color(GdColor *value) {
+    colorPool.release(value);
 }
 
-// rect2 functions
 EMSCRIPTEN_KEEPALIVE
-GdRect2* gdspx_alloc_rect2() {
+GdRect2 *gdspx_alloc_rect2() {
     return rect2Pool.acquire();
 }
 
 EMSCRIPTEN_KEEPALIVE
-GdRect2* gdspx_new_rect2(float x, float y, float width, float height) {
-    GdRect2* ptr = gdspx_alloc_rect2();
-    if (ptr == nullptr) {
-        return nullptr;
-    }
-    ptr->position.x = x;
-    ptr->position.y = y;
-    ptr->size.width = width;
-    ptr->size.height = height;
-    return ptr;
+GdRect2 *gdspx_new_rect2(float x, float y, float width, float height) {
+    return rect2Pool.acquire(GdRect2{x, y, width, height});
 }
 
 EMSCRIPTEN_KEEPALIVE
-void gdspx_free_rect2(GdRect2* rect) {
-	if (rect == nullptr || !rect2Pool.is_active(rect)) {
-		return;
-	}
-    rect2Pool.release(rect);
+void gdspx_free_rect2(GdRect2 *value) {
+    rect2Pool.release(value);
 }
 
 // string functions

@@ -6,6 +6,9 @@
 using real_t = float;
 
 struct Vector2 {
+    Vector2() = default;
+    Vector2(real_t p_x, real_t p_y) : x(p_x), y(p_y) {}
+
     union {
         real_t x = 0;
         real_t width;
@@ -37,10 +40,10 @@ struct Color {
 };
 
 struct Rect2 {
+    Rect2() = default;
+    Rect2(real_t p_x, real_t p_y, real_t p_width, real_t p_height) :
+            position(p_x, p_y), size(p_width, p_height) {}
+
     Vector2 position;
     Vector2 size;
 };
-
-inline void print_error(const char *) {
-}
-

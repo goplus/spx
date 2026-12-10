@@ -30,7 +30,7 @@ const GdArrayInfo *gdspx_get_array_info(GdArray *wrapper);
 }
 #endif
 
-template <typename T>
+template <typename T, bool clear_on_release = false>
 class ObjectPool {
 public:
     explicit ObjectPool(size_t size) {
@@ -63,6 +63,14 @@ public:
         }
     }
 
+    T *acquire(const T &value) {
+        T *obj = acquire();
+        if (obj != nullptr) {
+            *obj = value;
+        }
+        return obj;
+    }
+
     bool is_active(T *obj) const {
         if (obj == nullptr || std::find(allocated.begin(), allocated.end(), obj) == allocated.end()) {
             return false;
@@ -70,18 +78,12 @@ public:
         return std::find(pool.begin(), pool.end(), obj) == pool.end();
     }
 
-    void release(T* obj) {
-        if(obj == nullptr) {
-            print_error("ObjectPool::release called with null pointer");
+    void release(T *obj) {
+        if (!is_active(obj)) {
             return;
         }
-        if (std::find(pool.begin(), pool.end(), obj) != pool.end()) {
-            print_error("ObjectPool::release called twice for the same pointer");
-            return;
-        }
-        if (std::find(allocated.begin(), allocated.end(), obj) == allocated.end()) {
-            print_error("ObjectPool::release called for an unowned pointer");
-            return;
+        if constexpr (clear_on_release) {
+            *obj = T{};
         }
         pool.push_back(obj);
     }
