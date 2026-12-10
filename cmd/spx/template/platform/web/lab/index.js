@@ -1334,7 +1334,6 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 	runnerWindow.spxIsForceDebugLog = true
 	await prepareBaselineCaptureTarget(captureState.rootHandle, captureSession)
 	syncCaptureHost()
-	configureAIInteraction(unzipped)
 	if (captureState.rootHandle) {
 		updateCaptureStatus(`Output · ${captureState.rootHandle.name} / ${captureSession.projectKey}`)
 	}
@@ -1347,37 +1346,4 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 	}
 	await runnerWindow.initGame(files)
 	await runnerWindow.startGame(startOptions)
-}
-
-function resolveAIEndpointParam(value) {
-	if (!value) return null
-	try {
-		const resolvedAIEndpoint = new URL(value, window.location.href)
-		if (!['http:', 'https:'].includes(resolvedAIEndpoint.protocol)) {
-			console.warn('Ignoring aiEndpoint query parameter with unsupported protocol', value)
-			return null
-		}
-		if (resolvedAIEndpoint.origin !== window.location.origin) {
-			console.warn('Ignoring cross-origin aiEndpoint query parameter', value)
-			return null
-		}
-		return `${resolvedAIEndpoint.pathname}${resolvedAIEndpoint.search}${resolvedAIEndpoint.hash}`
-	} catch (error) {
-		console.warn('Ignoring invalid aiEndpoint query parameter', value, error)
-		return null
-	}
-}
-
-function configureAIInteraction(unzipped) {
-	const params = new URLSearchParams(window.location.search)
-	const aiEndpoint = resolveAIEndpointParam(params.get('aiEndpoint'))
-	if (runnerWindow.xbuilder_set_ai_interaction_api_endpoint) {
-		runnerWindow.xbuilder_set_ai_interaction_api_endpoint(aiEndpoint || '')
-	}
-
-	const descriptionFile = unzipped['builder-ai-description.md'] || unzipped['builder-ai-description']
-	if (runnerWindow.xbuilder_set_ai_description) {
-		const description = descriptionFile ? new TextDecoder('utf-8').decode(descriptionFile) : ''
-		runnerWindow.xbuilder_set_ai_description(description)
-	}
 }

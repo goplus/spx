@@ -29,7 +29,6 @@ import (
 	"strings"
 	"time"
 
-	builderai "github.com/goplus/spx/v4/cmd/spx/internal/command/builderai"
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
@@ -228,7 +227,7 @@ func (cmd *CmdTool) adaptGoMod() error {
 }
 
 func (cmd *CmdTool) shouldRunGoModTidy() bool {
-	return cmd.findSpxRoot() == "" || builderai.HasDescription(cmd.TargetDir)
+	return cmd.findSpxRoot() == ""
 }
 
 func (cmd *CmdTool) shouldSkipProjectImport() bool {

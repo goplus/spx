@@ -80,8 +80,7 @@ case "${1:-}" in
       ./internal/cmd/buildctl/engine ./internal/base/processsupervisor ./pkg/launcher ./internal/launchpack
     ;;
   web-interpreter)
-    cd cmd/ispx
-    covered_web_test coverage-web.out ./...
+    covered_web_test coverage-web-interpreter.out ./cmd/ispx
     ;;
   codegen)
     cd internal/cmd/codegen
@@ -93,7 +92,7 @@ case "${1:-}" in
     ;;
   native)
     bash .github/scripts/ci/test_go.sh --cover -v -coverprofile=coverage.out -covermode=atomic
-    coverage_files=(coverage.out cmd/ispx/coverage.out)
+    coverage_files+=(coverage.out)
     covered_test coverage-packmode.out -v -tags packmode . ./internal/engine
     ;;
   *)

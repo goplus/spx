@@ -9,7 +9,7 @@ animation, and sound catalogs.
 | --- | --- |
 | Stage and shared calls | [Events and input](#events-and-input), [timing and loops](#timing-loops-and-random-numbers), [backdrops and navigation](#backdrops-effects-and-navigation), [sound](#sound) |
 | Sprite calls | [Motion](#sprite-motion), [appearance and animation](#sprite-appearance-and-animation), [sensing and clones](#sprite-sensing-and-clones), [physics](#sprite-physics) |
-| Other objects and data | [Camera and monitors](#camera-and-monitors), [lists and values](#scratch-lists-and-values), [Builder equivalents](#adapting-builder-scripts), [Builder AI players](gameplay.md#builder-ai-interactions) |
+| Other objects and data | [Camera and monitors](#camera-and-monitors), [lists and values](#scratch-lists-and-values), [XBuilder equivalents](#adapting-xbuilder-scripts) |
 
 ## Events and input
 
@@ -168,13 +168,13 @@ SPX also exposes `List` as a compatibility alias. Declare a field such as
 | `v := newValue(2)`, `v.set 1` | Create a dynamic `Value` or update it. |
 | `v.equal("2")`, `v.int`, `v.float`, `v.string`, `v.raw` | Compare using Scratch coercion, convert for arithmetic or display, or read the underlying value. |
 
-## Adapting Builder scripts
+## Adapting XBuilder scripts
 
-For Builder scripts that use `mouseHitItem`, handle clicks on the sprite
+For XBuilder scripts that use `mouseHitItem`, handle clicks on the sprite
 with `onClick`. To poll whether a known sprite overlaps the pointer,
 use `touching(Mouse)` in that sprite. [Events and input](#events-and-input)
 
-To replace `MovingInfo` and `TurningInfo` in Builder examples, capture
+To replace `MovingInfo` and `TurningInfo` in XBuilder examples, capture
 `oldX, oldY, oldDir := xpos, ypos, heading` before the movement. Afterward,
 `dx, dy := xpos-oldX, ypos-oldY` gives the displacement. Use
 `dir := heading-oldDir` to match the old `TurningInfo.Dir()` calculation.
@@ -182,4 +182,4 @@ A heading change from 170° to −170° gives −340° with that calculation.
 
 For additional overloads, run `go doc github.com/goplus/spx/v4.Sprite`
 or `go doc github.com/goplus/spx/v4.Game` in the game's module.
-The original names and overload families come from the [Builder API catalog](https://github.com/goplus/builder/blob/d378a09697bf8f63e460db60b4cd14c7dbb5a805/gui/src/utils/spx/skills/spx-project/references/apis.md).
+The original names and overload families come from the [XBuilder API catalog](https://github.com/goplus/builder/blob/d378a09697bf8f63e460db60b4cd14c7dbb5a805/gui/src/utils/spx/skills/spx-project/references/apis.md).

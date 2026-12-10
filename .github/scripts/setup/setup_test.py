@@ -216,24 +216,24 @@ class ProductActionsTest(ActionScriptTest):
                 self.assertLess(builders[0], consumers[0])
                 self.assertEqual(steps[consumers[0]]["env"]["BUILDCTL"], "${{ steps." + steps[builders[0]]["id"] + ".outputs.path }}")
 
-    def test_web_execution_passes_explicit_product_profile_and_optional_assets(self):
+    def test_web_execution_passes_optional_engine_assets(self):
         action = load_workflow(ROOT / ".github/actions/build-web-bundle/action.yml")
         step = next(step for step in action["runs"]["steps"] if "WEB_MODE" in step.get("env", {}))
         buildctl = self.tool("buildctl", '''import json, os, sys
 with open(os.environ["TRACE"], "a") as trace:
-    trace.write(json.dumps({"args": sys.argv[1:], "gowork": os.environ["GOWORK"], "profile": os.environ["SPX_ISPX_PROFILE"]}) + "\\n")
+    trace.write(json.dumps({"args": sys.argv[1:], "gowork": os.environ["GOWORK"]}) + "\\n")
 ''')
         script = self.root / "build-web.sh"
         script.write_text(step["run"])
         for assets in ("", str(self.root / "engine assets")):
             with self.subTest(assets=assets):
                 result = self.run_script(script, BUILDCTL=str(buildctl), WEB_MODE="worker", ENGINE_ASSET_DIR=assets,
-                                         GOWORK=step["env"]["GOWORK"], SPX_ISPX_PROFILE=step["env"]["SPX_ISPX_PROFILE"])
+                                         GOWORK=step["env"]["GOWORK"])
                 self.assertEqual(result.returncode, 0, result.stderr)
                 expected = ["setup", "web", "--mode", "worker", "--export-bundle"]
                 if assets:
                     expected += ["--asset-dir", assets]
-                self.assertEqual(self.calls()[-1], {"args": expected, "gowork": "off", "profile": "base"})
+                self.assertEqual(self.calls()[-1], {"args": expected, "gowork": "off"})
 
 
 if __name__ == "__main__":

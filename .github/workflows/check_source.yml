@@ -103,7 +103,7 @@ jobs:
             go run ./.github/cmd/runtime-digest "$digest" HEAD >/dev/null
           done
 
-      - name: Test Go modules
+      - name: Test native Go packages
         id: go-tests
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh native
