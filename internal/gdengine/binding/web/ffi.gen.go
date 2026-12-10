@@ -345,6 +345,7 @@ type GDExtensionInterface struct {
 	SpxUiGetType                                js.Value
 	SpxUiSetText                                js.Value
 	SpxUiSetTextMaxWidth                        js.Value
+	SpxUiSetSayBubbleText                       js.Value
 	SpxUiSetListItems                           js.Value
 	SpxUiSetRange                               js.Value
 	SpxUiGetRangeValue                          js.Value
@@ -689,6 +690,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxUiGetType = resolveJSFunc("gdspx_ui_get_type")
 	x.SpxUiSetText = resolveJSFunc("gdspx_ui_set_text")
 	x.SpxUiSetTextMaxWidth = resolveJSFunc("gdspx_ui_set_text_max_width")
+	x.SpxUiSetSayBubbleText = resolveJSFunc("gdspx_ui_set_say_bubble_text")
 	x.SpxUiSetListItems = resolveJSFunc("gdspx_ui_set_list_items")
 	x.SpxUiSetRange = resolveJSFunc("gdspx_ui_set_range")
 	x.SpxUiGetRangeValue = resolveJSFunc("gdspx_ui_get_range_value")

@@ -36,7 +36,7 @@ const maxClones = 300
 
 type sceneObjects struct {
 	proxies       proxyQueue
-	bubbles       bubbleLayout
+	bubbles       bubbleVisuals
 	layersDirty   bool
 	cloneCount    int
 	pendingClones int
@@ -108,9 +108,6 @@ func (s *sceneObjects) add(shape Shape) {
 			s.cloneCount++
 		}
 		s.proxies.trackExistingDirtySprite(sprite)
-	}
-	if bubble, ok := shape.(*textBubble); ok {
-		s.bubbles.ensureLayoutID(bubble)
 	}
 	s.items = append(s.items, shape)
 	clear(s.named)

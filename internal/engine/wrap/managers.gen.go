@@ -1954,6 +1954,12 @@ func (u *UiMgrImpl) SetTextMaxWidth(obj gdx.Object, text string, max_width float
 		return binding.target().SetTextMaxWidth(obj, text, max_width)
 	})
 }
+func (u *UiMgrImpl) SetSayBubbleText(obj gdx.Object, bubble_type int64, text string, speech_sequence int64) {
+	binding := u.resolve()
+	CallInMainThread(func() {
+		binding.target().SetSayBubbleText(obj, bubble_type, text, speech_sequence)
+	})
+}
 func (u *UiMgrImpl) SetListItems(obj gdx.Object, label string, items gdx.Array, color Color) {
 	binding := u.resolve()
 	CallInMainThread(func() {

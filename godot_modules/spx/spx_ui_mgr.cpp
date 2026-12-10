@@ -39,6 +39,7 @@
 #include "spx_list_monitor.h"
 #include "spx_object_access.h"
 #include "spx_res_mgr.h"
+#include "spx_say_bubble.h"
 
 #define SPX_CALLBACK SpxEngine::get_singleton()->get_callbacks()
 
@@ -215,6 +216,10 @@ ESpxUiType SpxUiMgr::get_node_type(Node *obj) {
 		return ESpxUiType::Slider;
 	}
 
+	if (Object::cast_to<SpxSayBubble>(obj)) {
+		return ESpxUiType::Control;
+	}
+
 	if (Object::cast_to<SpxControl>(obj)) {
 		return ESpxUiType::Control;
 	}
@@ -336,6 +341,16 @@ void SpxUiMgr::set_text(GdObj obj, GdString text) {
 GdFloat SpxUiMgr::set_text_max_width(GdObj obj, GdString text, GdFloat max_width) {
 	SPX_REQUIRE_UI_RETURN(0)
 	return node->set_text_max_width(text, max_width);
+}
+
+void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text,
+		GdInt speech_sequence) {
+	SPX_REQUIRE_UI_VOID()
+	ERR_FAIL_INDEX(bubble_type, 4);
+	SpxSayBubble *bubble = Object::cast_to<SpxSayBubble>(node->get_control_item());
+	ERR_FAIL_NULL_MSG(bubble, "The UI node is not an SpxSayBubble.");
+	bubble->set_label_text(static_cast<SpxSayBubbleType>(bubble_type), SpxStr(text),
+			speech_sequence);
 }
 
 void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {

@@ -40,14 +40,17 @@
 
 #include "gdextension_spx_ext.h"
 #include "spx_callback_proxy.h"
+#include "spx_cloud_background.h"
 #include "spx_collision_debug_overlay.h"
 #include "spx_draw_tiles.h"
 #include "spx_engine.h"
 #include "spx_input_proxy.h"
-#include "spx_path_finder.h"
-#include "spx_sprite.h"
-#include "spx_ui.h"
 #include "spx_list_monitor.h"
+#include "spx_path_finder.h"
+#include "spx_say_bubble.h"
+#include "spx_sprite.h"
+#include "spx_think_tail.h"
+#include "spx_ui.h"
 
 // Simple node class for initialization
 class SpxEngineNode : public Node {
@@ -126,7 +129,10 @@ void Spx::set_debug_mode(bool enable) {
 }
 
 void Spx::register_types() {
+	ClassDB::register_class<SpxCloudBackground>();
 	ClassDB::register_class<SpxListMonitor>();
+	ClassDB::register_class<SpxSayBubble>();
+	ClassDB::register_class<SpxThinkTail>();
 	ClassDB::register_class<SpxSprite>();
 	ClassDB::register_internal_class<SpxCollisionDebugOverlay>();
 	ClassDB::register_class<SpxInputProxy>();

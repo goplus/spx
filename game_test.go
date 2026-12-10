@@ -2245,14 +2245,18 @@ const (
 	sayScenePath = "res://engine/ui/UiSay.tscn"
 )
 
-type bubbleLayoutCameraMgr struct{ pkgengine.ICameraMgr }
+type bubblePlacementCameraMgr struct{ pkgengine.ICameraMgr }
 
-func (bubbleLayoutCameraMgr) GetCameraPosition() mathf.Vec2 { return mathf.Vec2{} }
+func (bubblePlacementCameraMgr) GetCameraPosition() mathf.Vec2 { return mathf.Vec2{} }
 
-func (bubbleLayoutCameraMgr) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(1, 1) }
+func (bubblePlacementCameraMgr) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(1, 1) }
 
-func (bubbleLayoutCameraMgr) GetViewportRect() mathf.Rect2 {
+func (bubblePlacementCameraMgr) GetViewportRect() mathf.Rect2 {
 	return mathf.NewRect2(0, 0, 480, 360)
+}
+
+func (bubblePlacementCameraMgr) GetGlobalCameraRect() mathf.Rect2 {
+	return mathf.NewRect2(-240, -180, 480, 360)
 }
 
 type askTestBinding struct {
@@ -2308,6 +2312,11 @@ func (m *askTestUiMgr) SetText(id pkgengine.Object, text string) {
 	m.text[id] = text
 }
 
+func (m *askTestUiMgr) SetTextMaxWidth(id pkgengine.Object, text string, maxWidth float64) float64 {
+	m.SetText(id, text)
+	return maxWidth
+}
+
 func (m *askTestUiMgr) GetText(id pkgengine.Object) string {
 	return m.text[id]
 }
@@ -2320,13 +2329,24 @@ func (m *askTestUiMgr) newID() pkgengine.Object {
 
 type bubbleRenderTestUiMgr struct {
 	*askTestUiMgr
-	positions map[pkgengine.Object]mathf.Vec2
-	sizes     map[pkgengine.Object]mathf.Vec2
+	positions       map[pkgengine.Object]mathf.Vec2
+	sizes           map[pkgengine.Object]mathf.Vec2
+	positionUpdates int
+	scaleUpdates    int
+	sayUpdates      int
 }
 
-func (*bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {}
+func (m *bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {
+	m.scaleUpdates++
+}
+
+func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string, _ int64) {
+	m.sayUpdates++
+	m.SetText(id, text)
+}
 
 func (m *bubbleRenderTestUiMgr) SetPosition(id pkgengine.Object, position mathf.Vec2) {
+	m.positionUpdates++
 	m.positions[id] = position
 }
 
@@ -2403,11 +2423,13 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 		t.Fatal("text bubble renewal did not invalidate its pending removal")
 	}
 	component.expireText(renewedText)
-	content := component.textObj.content
 	sameText := component.upsertText("renewed", ui.StyleThink)
+	if component.textObj.speechSequence != 3 {
+		t.Fatalf("identical text speech sequence = %d, want 3", component.textObj.speechSequence)
+	}
 	component.expireText(renewedText)
 	component.textObj.flushPendingRemoval(clock.Frame() + 1)
-	if component.textObj == nil || sameText.bubble != renewedText.bubble || sameText.generation != renewedText.generation+1 || component.textObj.timedRemovalPending || component.textObj.content != content {
+	if component.textObj == nil || sameText.bubble != renewedText.bubble || sameText.generation != renewedText.generation+1 || component.textObj.timedRemovalPending || component.textObj.msg != "renewed" || component.textObj.style != ui.StyleThink {
 		t.Fatal("identical text did not renew the current bubble and cancel older removal")
 	}
 	component.textObj.generation = ^uint64(0)
@@ -2456,6 +2478,24 @@ func TestBubbleEntryPointsCreateAndRenewBubbles(t *testing.T) {
 	sprite.Quote__3("quote", "description", 0)
 	sprite.QuoteMsg("", 0)
 	component.stopAll()
+}
+
+func TestTextBubbleSpeechSequenceIsSharedByTheGame(t *testing.T) {
+	installAskTestUiMgr(t)
+	game, _, first := newBubbleTestSprite()
+	secondSprite := &SpriteImpl{g: game}
+	secondSprite.spriteState.isVisible = true
+	second := &bubbleComponent{sprite: secondSprite}
+	secondSprite.components.bubble = second
+
+	first.upsertText("first", ui.StyleSay)
+	second.upsertText("second", ui.StyleSay)
+	first.upsertText("first again", ui.StyleSay)
+
+	if first.textObj.speechSequence != 3 || second.textObj.speechSequence != 2 {
+		t.Fatalf("speech sequences = first %d, second %d; want 3 and 2",
+			first.textObj.speechSequence, second.textObj.speechSequence)
+	}
 }
 
 func TestBubbleDurationOverloadsDistinguishExplicitZero(t *testing.T) {
@@ -2966,36 +3006,47 @@ func TestBubbleVisualsAreDeferredUntilFrameEnd(t *testing.T) {
 	}
 }
 
-func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
+func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	mgr := &bubbleRenderTestUiMgr{
 		askTestUiMgr: installAskTestUiMgr(t),
 		positions:    make(map[pkgengine.Object]mathf.Vec2), sizes: make(map[pkgengine.Object]mathf.Vec2),
 	}
 	pkgengine.UiMgr = mgr
 	originalCamera, originalScale := pkgengine.CameraMgr, engine.WindowScale()
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	engine.SetWindowScale(1)
 	t.Cleanup(func() { pkgengine.CameraMgr = originalCamera; engine.SetWindowScale(originalScale) })
 	sprite := newRenderOffsetTestSprite()
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
 	sprite.spriteState.isVisible = true
-	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true}, panel: ui.NewUiSay(), content: ui.NewSayBubbleContent("first", ui.StyleSay)}
+	bubble := &textBubble{
+		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		panel:      ui.NewUiSay(),
+		msg:        "first",
+		style:      ui.StyleSay,
+	}
 	manager := sceneObjects{}
 	sprite.spriteState.isVisible = false
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
-	if bubble.hasLayout || !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
-		t.Fatal("hidden bubble initialized or rendered its layout")
+	if bubble.hasPlacement || !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
+		t.Fatal("hidden bubble initialized or rendered its placement")
 	}
 	sprite.spriteState.isVisible = true
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatalf("text bubble was not rendered: dirty=%v text=%v", bubble.isDirty, mgr.text)
 	}
-	layout := ui.NewSayBubbleLayoutContext(mathf.NewVec2(480, 360)).NewLayout(1, mathf.Vec2{}, mathf.NewVec2(20, 20), ui.NewSayBubbleContent("planned", ui.StyleThink))
-	bubble.setLayout(layout)
+	updates := mgr.sayUpdates
+	bubble.onUpdate()
+	if mgr.sayUpdates != updates {
+		t.Fatal("unchanged bubble was rendered again")
+	}
+	bubble.msg = "planned"
+	bubble.style = ui.StyleThink
+	bubble.markDirty()
 	bubble.onUpdate()
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "planned") {
-		t.Fatal("precomputed layout did not replace the visible text")
+		t.Fatal("current bubble input did not replace the visible text")
 	}
 	sprite.spriteState.isVisible = false
 	bubble.markDirty()
@@ -3018,137 +3069,82 @@ func TestBubbleRefreshUsesCurrentTextLayoutAndQuoteBounds(t *testing.T) {
 	}
 }
 
-// Bubble layout and identity.
-
-func TestLayoutTextBubblesPreservesEmptyActiveSlice(t *testing.T) {
-	for _, active := range [][]*textBubble{nil, {}} {
-		shapes := bubbleLayout{activeTextBubbles: active, textBubbles: active}
-		shapes.collectBubbles(nil)
-		shapes.layoutTextBubbles()
-		if len(shapes.activeTextBubbles) != 0 || (shapes.activeTextBubbles == nil) != (active == nil) {
-			t.Fatalf("empty topology changed active slice: before=%#v after=%#v", active, shapes.activeTextBubbles)
-		}
-		if len(shapes.textBubbles) != 0 || (shapes.textBubbles == nil) != (active == nil) {
-			t.Fatalf("empty topology changed collected slice: before=%#v after=%#v", active, shapes.textBubbles)
-		}
+func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
+	renderMgr := &bubbleRenderTestUiMgr{
+		askTestUiMgr: installAskTestUiMgr(t),
+		positions:    make(map[pkgengine.Object]mathf.Vec2),
+		sizes:        make(map[pkgengine.Object]mathf.Vec2),
 	}
-}
-
-func TestLayoutTextBubblesTracksPointerIdentity(t *testing.T) {
-	setupImmediateEngineCalls(t)
-	original := pkgengine.CameraMgr
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
-	t.Cleanup(func() { pkgengine.CameraMgr = original })
-	newBubble := func(id uint64) *textBubble {
-		sprite := newRenderOffsetTestSprite()
-		sprite.spriteState.isVisible = true
-		sprite.g.displayState.WindowWidth = 480
-		sprite.g.displayState.WindowHeight = 360
-		return &textBubble{
-			bubbleBase: bubbleBase{sprite: sprite},
-			layoutID:   id,
-			panel:      &ui.UiSay{},
-			content:    ui.NewSayBubbleContent("same message", ui.StyleSay),
-		}
-	}
-	first, second := newBubble(1), newBubble(2)
-	shapes := sceneObjects{}
-	layout := func(items []Shape) {
-		shapes.bubbles.collectBubbles(items)
-		shapes.bubbles.layoutTextBubbles()
-	}
-	layout([]Shape{second, first})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{first, second}) || !first.hasLayout || !second.hasLayout {
-		t.Fatal("new bubbles were not laid out in stable ID order")
-	}
-	storage := &shapes.bubbles.activeTextBubbles[0]
-	firstLayout, secondLayout := first.layout, second.layout
-	layout([]Shape{first, second})
-	if &shapes.bubbles.activeTextBubbles[0] != storage || first.layout != firstLayout || second.layout != secondLayout {
-		t.Fatal("unchanged bubble identities replaced storage or resolved cached layouts")
-	}
-
-	replacement := *first
-	layout([]Shape{second, &replacement})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{&replacement, second}) {
-		t.Fatal("equal-valued replacement bubble was not detected by pointer identity")
-	}
-	second.sprite.spriteState.isVisible = false
-	layout([]Shape{&replacement, second})
-	if !slices.Equal(shapes.bubbles.activeTextBubbles, []*textBubble{&replacement}) {
-		t.Fatal("hidden bubble remained active")
-	}
-	if shapes.bubbles.activeTextBubbles[:2][1] != nil || shapes.bubbles.textBubbles[:2][1] != nil {
-		t.Fatal("removed bubble reference was retained in reusable storage")
-	}
-	replacement.panel = nil
-	layout([]Shape{&replacement, second})
-	if len(shapes.bubbles.activeTextBubbles) != 0 || shapes.bubbles.activeTextBubbles[:1][0] != nil {
-		t.Fatal("panel removal did not clear the final active bubble")
-	}
-	for _, bubble := range shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)] {
-		if bubble != nil {
-			t.Fatal("filtered bubble remained in collected storage")
-		}
-	}
-
-	for _, reason := range []string{"hidden", "panel-less"} {
-		for removed, position := range []string{"first", "middle", "last"} {
-			t.Run(reason+"/"+position, func(t *testing.T) {
-				first, second, third := newBubble(1), newBubble(2), newBubble(3)
-				bubbles := []*textBubble{first, second, third}
-				if reason == "hidden" {
-					bubbles[removed].sprite.spriteState.isVisible = false
-				} else {
-					bubbles[removed].panel = nil
-				}
-				var shapes sceneObjects
-				shapes.bubbles.collectBubbles([]Shape{first, second, third})
-				storage := shapes.bubbles.textBubbles[:cap(shapes.bubbles.textBubbles)]
-				shapes.bubbles.layoutTextBubbles()
-				want := slices.Delete(slices.Clone(bubbles), removed, removed+1)
-				if !slices.Equal(shapes.bubbles.textBubbles, want) || &shapes.bubbles.textBubbles[0] != &storage[0] || storage[2] != nil {
-					t.Fatal("filtering lost order, replaced storage, or retained removed bubble")
-				}
-				shapes.bubbles.collectBubbles(nil)
-				shapes.bubbles.layoutTextBubbles()
-				shapes.init()
-				for _, bubble := range storage {
-					if bubble != nil {
-						t.Fatal("empty frame and reset retained bubble")
-					}
-				}
-			})
-		}
-	}
-}
-
-func TestBubbleLayoutIDWrapsWithoutUsingZero(t *testing.T) {
-	manager := sceneObjects{bubbles: bubbleLayout{nextTextBubbleLayoutID: ^uint64(0)}}
-	bubble := &textBubble{}
-	manager.add(bubble)
-	if bubble.layoutID != 1 {
-		t.Fatalf("wrapped layout ID = %d, want 1", bubble.layoutID)
-	}
-}
-
-func TestSceneObjectsRelayoutsChangedBubbleInput(t *testing.T) {
-	mgr := setupCameraTestMgr(t)
-	mgr.zoom = mathf.NewVec2(1, 1)
+	pkgengine.UiMgr = renderMgr
+	previousCamera := pkgengine.CameraMgr
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	previousScale := engine.WindowScale()
 	engine.SetWindowScale(1)
-	t.Cleanup(func() { engine.SetWindowScale(previousScale) })
+	t.Cleanup(func() {
+		pkgengine.CameraMgr = previousCamera
+		engine.SetWindowScale(previousScale)
+	})
 	sprite := newRenderOffsetTestSprite()
 	sprite.spriteState.isVisible = true
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
-	bubble := &textBubble{bubbleBase: bubbleBase{sprite: sprite}, layoutID: 1, panel: &ui.UiSay{}, content: ui.NewSayBubbleContent("hello", ui.StyleSay)}
-	manager := bubbleLayout{textBubbles: []*textBubble{bubble}}
-	manager.layoutTextBubbles()
-	previous := bubble.layout
-	sprite.SetXYpos(80, 60)
-	manager.layoutTextBubbles()
-	if bubble.layout.SameInput(previous) {
-		t.Fatal("moving bubble owner did not refresh cached layout input")
+	bubble := &textBubble{
+		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		panel:      &ui.UiSay{},
+		msg:        "hello",
+		style:      ui.StyleSay,
+	}
+	bubble.onUpdate()
+	initialSayUpdates := renderMgr.sayUpdates
+	initialPositionUpdates := renderMgr.positionUpdates
+	initialScaleUpdates := renderMgr.scaleUpdates
+	previous := bubble.placement
+	sameSideX := 80.0
+	if previous.TailOnLeft() {
+		sameSideX = -80
+	}
+	sprite.SetXYpos(sameSideX, 60)
+	bubble.onUpdate()
+	if bubble.placement.Equal(previous) {
+		t.Fatal("moving bubble owner did not refresh its placement")
+	}
+	if bubble.placement.TailOnLeft() != previous.TailOnLeft() {
+		t.Fatal("same-side movement unexpectedly changed the bubble direction")
+	}
+	if renderMgr.sayUpdates != initialSayUpdates {
+		t.Fatal("moving bubble owner resent unchanged speech content")
+	}
+	if renderMgr.positionUpdates != initialPositionUpdates+1 {
+		t.Fatalf("moving bubble owner updated position %d times, want 1",
+			renderMgr.positionUpdates-initialPositionUpdates)
+	}
+	if renderMgr.scaleUpdates != initialScaleUpdates+1 {
+		t.Fatalf("moving bubble owner updated scale %d times, want 1",
+			renderMgr.scaleUpdates-initialScaleUpdates)
+	}
+
+	previous = bubble.placement
+	sprite.SetXYpos(-sameSideX, 60)
+	bubble.onUpdate()
+	if bubble.placement.TailOnLeft() == previous.TailOnLeft() {
+		t.Fatal("crossing the stage center did not change the bubble direction")
+	}
+	if renderMgr.sayUpdates != initialSayUpdates+1 {
+		t.Fatal("changing the bubble direction did not update its content variant")
+	}
+
+	positionUpdates := renderMgr.positionUpdates
+	scaleUpdates := renderMgr.scaleUpdates
+	bubble.speechSequence++
+	bubble.markDirty()
+	bubble.onUpdate()
+	if renderMgr.sayUpdates != initialSayUpdates+2 {
+		t.Fatal("new speech sequence did not update bubble content")
+	}
+	if renderMgr.positionUpdates != positionUpdates {
+		t.Fatal("new speech sequence rewrote unchanged bubble placement")
+	}
+	if renderMgr.scaleUpdates != scaleUpdates {
+		t.Fatal("new speech sequence rewrote unchanged bubble scale")
 	}
 }
 
@@ -3369,7 +3365,7 @@ func setupGameWidgetUi(t *testing.T) *gameWidgetUiMgr {
 	t.Helper()
 	base := installAskTestUiMgr(t)
 	previousCamera := pkgengine.CameraMgr
-	pkgengine.CameraMgr = bubbleLayoutCameraMgr{}
+	pkgengine.CameraMgr = bubblePlacementCameraMgr{}
 	t.Cleanup(func() { pkgengine.CameraMgr = previousCamera })
 	manager := &gameWidgetUiMgr{askTestUiMgr: base}
 	pkgengine.UiMgr = manager

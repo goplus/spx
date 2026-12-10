@@ -38,7 +38,6 @@
 class Node;
 class CanvasLayer;
 class SpxUiMgr : public SpxManager, private SpxUiBindingListener {
-
 private:
 	RBMap<GdObj, SpxUi *> id_objects;
 	CanvasLayer *canvas_layer = nullptr;
@@ -75,6 +74,7 @@ public:
 	SPX_BIND GdInt get_type(GdObj obj);
 	SPX_BIND void set_text(GdObj obj, GdString text);
 	SPX_BIND GdFloat set_text_max_width(GdObj obj, GdString text, GdFloat max_width);
+	SPX_BIND void set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence);
 	SPX_BIND void set_list_items(GdObj obj, GdString label, GdArray items, GdColor color);
 	SPX_BIND void set_range(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value);
 	SPX_BIND GdFloat get_range_value(GdObj obj);

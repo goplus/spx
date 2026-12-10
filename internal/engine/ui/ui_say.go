@@ -16,17 +16,10 @@
 
 package ui
 
-import (
-	"strings"
-
-	"github.com/goplus/spx/v4/internal/engine"
-)
+import "github.com/goplus/spx/v4/internal/engine"
 
 const (
-	sayMsgSpliteWidth   = 25
-	sayMsgLineHeight    = 26
-	sayMsgDefaultHeight = 77
-	thinkScale          = 0.8
+	thinkScale = 0.8
 )
 
 const (
@@ -34,17 +27,9 @@ const (
 	StyleThink = 2
 )
 
-// sayNodes holds the UI nodes for a specific style and direction
-type sayNodes struct {
-	vbox  *UiNode
-	label *UiNode
-}
-
 // UiSay represents the UI component for displaying say and think bubbles
 type UiSay struct {
 	UiNode
-	// Ordered by style, then direction: say left/right, think left/right.
-	variants [4]sayNodes
 }
 
 // NewUiSay creates a new UiSay instance
@@ -52,50 +37,31 @@ func NewUiSay() *UiSay {
 	return engine.NewUiNode[UiSay]()
 }
 
-// OnStart binds UI nodes in the engine callback context.
-func (s *UiSay) OnStart() {
-	for i, paths := range [4]struct{ vbox, label string }{
-		{"VL", "VL/BG/Label"},
-		{"VR", "VR/BG/Label"},
-		{"VLThink", "VLThink/BG/MC/Label"},
-		{"VRThink", "VRThink/BG/MC/Label"},
-	} {
-		s.variants[i] = sayNodes{
-			vbox:  engine.BindUIForType[UiNode](s.GetId(), paths.vbox),
-			label: engine.BindUIForType[UiNode](s.GetId(), paths.label),
-		}
-	}
-
-	// Think nodes are visible by default in UiSay.tscn. Keep every variant
-	// hidden until the first layout is applied so a newly-created bubble cannot
-	// briefly render both clouds at the scene origin.
-	for _, nodes := range s.variants {
-		engine.Managers().UiMgr.SetVisible(nodes.vbox.GetId(), false)
-	}
+// UpdatePlacement passes only the anchor and scale to Godot.
+func (s *UiSay) UpdatePlacement(placement SayBubblePlacement) {
+	engine.Managers().UiMgr.SetScale(s.GetId(), placement.renderScale)
+	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(placement.position))
 }
 
-// SetTextLayout applies a layout resolved together with the other active bubbles.
-func (s *UiSay) SetTextLayout(layout SayBubbleLayout) {
-	selected := 0
-	if !layout.isLeft {
-		selected++
-	}
-	if layout.content.style == StyleThink {
-		selected += 2
-	}
-	selectedNodes := s.variants[selected]
-	for i, nodes := range s.variants {
-		engine.Managers().UiMgr.SetVisible(nodes.vbox.GetId(), i == selected)
-	}
-	label := selectedNodes.label.GetId()
-	engine.Managers().UiMgr.SetScale(s.GetId(), layout.renderScale)
-	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(layout.position))
-	engine.Managers().UiMgr.SetText(label, layout.content.formattedMessage)
+// UpdateContent passes a new speech event to Godot. SpxSayBubble owns text
+// measurement, wrapping, sizing, and overlap promotion.
+func (s *UiSay) UpdateContent(message string, style int, tailOnLeft bool, speechSequence int64) {
+	engine.Managers().UiMgr.SetSayBubbleText(
+		s.GetId(),
+		sayBubbleType(style, tailOnLeft),
+		message,
+		speechSequence,
+	)
 }
 
-func formatSayMessage(msg string) string {
-	if strings.ContainsRune(msg, '\n') {
-		return msg
+// sayBubbleType maps the Go placement decision to SpxSayBubbleType.
+func sayBubbleType(style int, tailOnLeft bool) int64 {
+	var bubbleType int64
+	if !tailOnLeft {
+		bubbleType++
 	}
-	return splitTextLines(msg, sayMsgSpliteWidth)
+	if style == StyleThink {
+		bubbleType += 2
+	}
+	return bubbleType
 }

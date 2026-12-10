@@ -99,10 +99,6 @@ func ResolveWorldWindowMetrics(worldWidth, worldHeight, windowWidth, windowHeigh
 	}
 }
 
-func IsWindowWorldSizeEqual(worldWidth, worldHeight, windowWidth, windowHeight int) bool {
-	return worldHeight == windowHeight && worldWidth == windowWidth
-}
-
 func ResolvePlatformLayout(in PlatformLayoutInput) PlatformLayout {
 	scale := in.WindowScale
 	fullscreen := in.IsMobile || in.Fullscreen
