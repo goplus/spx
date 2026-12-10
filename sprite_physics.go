@@ -43,12 +43,14 @@ const (
 type ColliderShapeType = int64
 
 const (
-	RectCollider      ColliderShapeType = collision.ColliderRect
-	CircleCollider    ColliderShapeType = collision.ColliderCircle
-	CapsuleCollider   ColliderShapeType = collision.ColliderCapsule
-	PolygonCollider   ColliderShapeType = collision.ColliderPolygon
-	TriggerExtraPixel float64           = 2.0
+	RectCollider    ColliderShapeType = collision.ColliderRect
+	CircleCollider  ColliderShapeType = collision.ColliderCircle
+	CapsuleCollider ColliderShapeType = collision.ColliderCapsule
+	PolygonCollider ColliderShapeType = collision.ColliderPolygon
 )
+
+// TriggerExtraPixel is added to both the width and height of automatic triggers for onTouchStart.
+const TriggerExtraPixel float64 = 2.0
 
 type physicsComponent struct {
 	sprite *SpriteImpl
@@ -69,6 +71,8 @@ type colliderConfig struct {
 	Type   ColliderShapeType
 	Pivot  mathf.Vec2
 	Params []float64
+
+	triggerPadding float64 // Extra width and height already included in Params.
 }
 
 func (p *SpriteImpl) SetPhysicsMode(mode PhysicsMode) {
@@ -318,6 +322,7 @@ func (p *physicsComponent) setColliderShape(isTrigger bool, shapeType ColliderSh
 	candidate := *config
 	candidate.Type = shapeType
 	candidate.Params = params
+	candidate.triggerPadding = 0
 
 	if err := candidate.validateShape(); err != nil {
 		return err
@@ -459,7 +464,12 @@ func (cfg *colliderConfig) syncShape(proxy *engine.Sprite, isTrigger bool, sprit
 		}
 	case collision.ColliderRect, collision.ColliderAuto:
 		if len(cfg.Params) >= 2 {
-			proxy.SetColliderShapeRect(isTrigger, pivot, mathf.NewVec2(cfg.Params[0]*scale, cfg.Params[1]*scale))
+			size := mathf.NewVec2(cfg.Params[0]*scale, cfg.Params[1]*scale)
+			if cfg.triggerPadding != 0 {
+				proxy.SetAutoTriggerRect(pivot, size, cfg.triggerPadding*scale)
+			} else {
+				proxy.SetColliderShapeRect(isTrigger, pivot, size)
+			}
 		}
 	case collision.ColliderCapsule:
 		if len(cfg.Params) >= 2 {
@@ -483,12 +493,12 @@ func (cfg *colliderConfig) defaultEnabled(isTrigger bool, sprite *SpriteImpl) bo
 
 func (cfg *colliderConfig) updateAutoBounds(sprite *SpriteImpl, isTrigger bool) {
 	pivot, size := getCostumeBoundByAlpha(sprite)
+	cfg.triggerPadding = 0
 	if isTrigger {
-		size.X += TriggerExtraPixel
-		size.Y += TriggerExtraPixel
+		cfg.triggerPadding = TriggerExtraPixel
 	}
 	cfg.Pivot = pivot
-	cfg.Params = []float64{size.X, size.Y}
+	cfg.Params = []float64{size.X + cfg.triggerPadding, size.Y + cfg.triggerPadding}
 }
 
 func (cfg *colliderConfig) shapePivot(sprite *SpriteImpl) mathf.Vec2 {

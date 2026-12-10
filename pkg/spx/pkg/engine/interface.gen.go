@@ -150,10 +150,10 @@ type IPhysicsMgr interface {
 	Raycast(from Vec2, to Vec2, collision_mask int64) Object
 	CheckCollision(from Vec2, to Vec2, collision_mask int64, collide_with_areas bool, collide_with_bodies bool) bool
 	CheckTouchedCameraBoundaries(obj Object) int64
-	CheckTouchedCameraBoundary(obj Object, board_type int64) bool
+	CheckTouchedCameraBoundary(obj Object, edge_mask int64) bool
 	CheckNearestTouchedCameraBoundary(obj Object) int64
 	CheckTouchedStageBoundaries(obj Object) int64
-	CheckTouchedStageBoundary(obj Object, board_type int64) bool
+	CheckTouchedStageBoundary(obj Object, edge_mask int64) bool
 	CheckNearestTouchedStageBoundary(obj Object) int64
 	SetCollisionSystemType(is_collision_by_alpha bool)
 	SetGlobalGravity(gravity float64)
@@ -337,6 +337,7 @@ type ISpriteMgr interface {
 	SetCollisionEnabled(obj Object, enabled bool)
 	IsCollisionEnabled(obj Object) bool
 	SetTriggerRect(obj Object, center Vec2, size Vec2)
+	SetAutoTriggerRect(obj Object, center Vec2, padded_size Vec2, padding float64)
 	SetTriggerCircle(obj Object, center Vec2, radius float64)
 	SetTriggerCapsule(obj Object, center Vec2, size Vec2)
 	SetTriggerPolygon(obj Object, center Vec2, points Array)

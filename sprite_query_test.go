@@ -1256,6 +1256,9 @@ func (s *touchingSyncSpriteMgr) SetTriggerEnabled(pkgengine.Object, bool) {}
 
 func (s *touchingSyncSpriteMgr) SetTriggerRect(pkgengine.Object, mathf.Vec2, mathf.Vec2) {}
 
+func (s *touchingSyncSpriteMgr) SetAutoTriggerRect(pkgengine.Object, mathf.Vec2, mathf.Vec2, float64) {
+}
+
 func (s *touchingSyncSpriteMgr) SetCollisionEnabled(pkgengine.Object, bool) {}
 
 func (s *touchingSyncSpriteMgr) SetMaterialParamsVec4(obj pkgengine.Object, effect string, vec4 mathf.Vec4) {

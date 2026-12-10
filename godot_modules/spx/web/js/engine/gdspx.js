@@ -715,12 +715,12 @@ gdspx_physics_check_touched_camera_boundaries(obj_low,obj_high) {
 		if (_resultPtr) FreeGdInt(_resultPtr);
 	}
 }
-gdspx_physics_check_touched_camera_boundary(obj_low,obj_high,board_type_low,board_type_high) {
+gdspx_physics_check_touched_camera_boundary(obj_low,obj_high,edge_mask_low,edge_mask_high) {
 	var _call = Module['_gdspx_physics_check_touched_camera_boundary'];
 	var _resultPtr;
 	try {
 		_resultPtr = AllocGdBool();
-		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(board_type_low, board_type_high), _resultPtr);
+		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(edge_mask_low, edge_mask_high), _resultPtr);
 		return ToJsBool(_resultPtr);
 	} finally {
 		if (_resultPtr) FreeGdBool(_resultPtr);
@@ -748,12 +748,12 @@ gdspx_physics_check_touched_stage_boundaries(obj_low,obj_high) {
 		if (_resultPtr) FreeGdInt(_resultPtr);
 	}
 }
-gdspx_physics_check_touched_stage_boundary(obj_low,obj_high,board_type_low,board_type_high) {
+gdspx_physics_check_touched_stage_boundary(obj_low,obj_high,edge_mask_low,edge_mask_high) {
 	var _call = Module['_gdspx_physics_check_touched_stage_boundary'];
 	var _resultPtr;
 	try {
 		_resultPtr = AllocGdBool();
-		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(board_type_low, board_type_high), _resultPtr);
+		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(edge_mask_low, edge_mask_high), _resultPtr);
 		return ToJsBool(_resultPtr);
 	} finally {
 		if (_resultPtr) FreeGdBool(_resultPtr);
@@ -2460,6 +2460,19 @@ gdspx_sprite_set_trigger_rect(obj_low,obj_high,center,size) {
 		if (_arg2) FreeGdVec2(_arg2);
 	}
 }
+gdspx_sprite_set_auto_trigger_rect(obj_low,obj_high,center,padded_size,padding) {
+	var _call = Module['_gdspx_sprite_set_auto_trigger_rect'];
+	var _arg1;
+	var _arg2;
+	try {
+		_arg1 = ToGdVec2(center);
+		_arg2 = ToGdVec2(padded_size);
+		_call(GdInt64FromParts(obj_low, obj_high), _arg1, _arg2, padding);
+	} finally {
+		if (_arg1) FreeGdVec2(_arg1);
+		if (_arg2) FreeGdVec2(_arg2);
+	}
+}
 gdspx_sprite_set_trigger_circle(obj_low,obj_high,center,radius) {
 	var _call = Module['_gdspx_sprite_set_trigger_circle'];
 	var _arg1;
@@ -3586,6 +3599,7 @@ GdspxFuncs.prototype['gdspx_sprite_set_collider_polygon'] = GdspxFuncs.prototype
 GdspxFuncs.prototype['gdspx_sprite_set_collision_enabled'] = GdspxFuncs.prototype.gdspx_sprite_set_collision_enabled;
 GdspxFuncs.prototype['gdspx_sprite_is_collision_enabled'] = GdspxFuncs.prototype.gdspx_sprite_is_collision_enabled;
 GdspxFuncs.prototype['gdspx_sprite_set_trigger_rect'] = GdspxFuncs.prototype.gdspx_sprite_set_trigger_rect;
+GdspxFuncs.prototype['gdspx_sprite_set_auto_trigger_rect'] = GdspxFuncs.prototype.gdspx_sprite_set_auto_trigger_rect;
 GdspxFuncs.prototype['gdspx_sprite_set_trigger_circle'] = GdspxFuncs.prototype.gdspx_sprite_set_trigger_circle;
 GdspxFuncs.prototype['gdspx_sprite_set_trigger_capsule'] = GdspxFuncs.prototype.gdspx_sprite_set_trigger_capsule;
 GdspxFuncs.prototype['gdspx_sprite_set_trigger_polygon'] = GdspxFuncs.prototype.gdspx_sprite_set_trigger_polygon;

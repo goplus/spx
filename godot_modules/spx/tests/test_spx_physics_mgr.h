@@ -52,6 +52,9 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 	sprites->set_trigger_rect(id, Vector2(), Vector2(10, 10));
 	CHECK(physics->check_touched_stage_boundaries(id) == 0);
 	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+	sprites->set_position(id, Vector2(95, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_RIGHT);
 	const Vector2 positions[] = { Vector2(-98, 0), Vector2(0, 48), Vector2(98, 0), Vector2(0, -48) };
 	const int edges[] = { BOUND_LEFT, BOUND_TOP, BOUND_RIGHT, BOUND_BOTTOM };
 	for (int i = 0; i < 4; ++i) {
@@ -71,6 +74,20 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 	CHECK(physics->check_touched_camera_boundary(id, BOUND_LEFT));
 	CHECK((physics->check_touched_camera_boundaries(id) & BOUND_LEFT) != 0);
 	CHECK(physics->check_nearest_touched_camera_boundary(id) == BOUND_LEFT);
+	// Rotating a circle expands its transformed bounding box, but its radius
+	// still reaches exactly five units to the left.
+	sprites->set_trigger_circle(id, Vector2(), 5);
+	sprites->set_rotation(id, Math_PI / 4);
+	sprites->set_position(id, Vector2(-95, 0));
+	CHECK_FALSE(physics->check_touched_stage_boundary(id, BOUND_LEFT));
+	sprites->set_position(id, Vector2(-95.25, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == BOUND_LEFT);
+	// At 45 degrees the ellipse's horizontal radius is sqrt((10^2 + 5^2) / 2).
+	sprites->set_scale(id, Vector2(2, 1));
+	sprites->set_position(id, Vector2(-92, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	sprites->set_position(id, Vector2(-93, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == BOUND_LEFT);
 	sprites->get_sprite(id)->get_trigger()->set_shape(Ref<Shape2D>());
 	CHECK(physics->check_touched_stage_boundaries(id) == 0);
 	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
@@ -78,6 +95,60 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 	CHECK(physics->check_touched_stage_boundaries(0) == 0);
 	CHECK(physics->check_nearest_touched_stage_boundary(0) == 0);
 	ERR_PRINT_ON;
+}
+
+TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and camera edge queries") {
+	TestSpx::EngineScene scene;
+	auto *physics = scene.engine->get_physics();
+	auto *camera = scene.engine->get_camera();
+	auto *sprites = scene.engine->get_sprite();
+	camera->set_camera_limit(SIDE_LEFT, -240);
+	camera->set_camera_limit(SIDE_RIGHT, 240);
+	camera->set_camera_limit(SIDE_TOP, -180);
+	camera->set_camera_limit(SIDE_BOTTOM, 180);
+	const GdObj grape = sprites->create_bare_sprite(Vector2(-200, 0));
+	// The costume's left edge is half a pixel inside the stage at spawn.
+	sprites->set_auto_trigger_rect(grape, Vector2(-19.5, -16), Vector2(42, 58), 2);
+	CHECK(physics->check_touched_stage_boundaries(grape) == 0);
+	const GdObj other = sprites->create_bare_sprite(Vector2(-240, -16));
+	sprites->set_trigger_rect(other, Vector2(), Vector2(0.5, 1));
+	CHECK(sprites->check_collision(grape, other, true, true));
+
+	sprites->set_position(grape, Vector2(-200.5, 0));
+	CHECK_FALSE(physics->check_touched_stage_boundary(grape, BOUND_LEFT));
+	CHECK(physics->check_nearest_touched_stage_boundary(grape) == BOUND_LEFT);
+	sprites->set_position(grape, Vector2(-201, 0));
+	CHECK(physics->check_touched_stage_boundaries(grape) == BOUND_LEFT);
+	sprites->set_position(grape, Vector2(240, -137));
+	CHECK(physics->check_touched_stage_boundaries(grape) == (BOUND_RIGHT | BOUND_BOTTOM));
+	sprites->set_position(grape, Vector2(0, 250));
+	CHECK(physics->check_touched_stage_boundaries(grape) == BOUND_TOP);
+
+	auto *node = Object::cast_to<Camera2D>(scene.root->get_node(NodePath("SpxCamera2D")));
+	REQUIRE(node);
+	node->force_update_scroll();
+	const Rect2 view = camera->get_global_camera_rect();
+	sprites->set_position(grape, Vector2(view.position.x + 40, -view.get_center().y));
+	CHECK_FALSE(physics->check_touched_camera_boundary(grape, BOUND_LEFT));
+	sprites->set_position(grape, Vector2(view.position.x + 39, -view.get_center().y));
+	CHECK((physics->check_touched_camera_boundaries(grape) & BOUND_LEFT) != 0);
+
+	// At double size and 45 degrees the unpadded half-width is 14 / sqrt(2).
+	sprites->set_auto_trigger_rect(grape, Vector2(), Vector2(24, 12), 4);
+	sprites->set_rotation(grape, Math_PI / 4);
+	sprites->set_position(grape, Vector2(-230, 0));
+	CHECK(physics->check_touched_stage_boundaries(grape) == 0);
+
+	// A fully transparent costume contributes only padding.
+	sprites->set_auto_trigger_rect(grape, Vector2(), Vector2(2, 2), 2);
+	sprites->set_position(grape, Vector2(-241, 0));
+	CHECK(physics->check_touched_stage_boundaries(grape) == 0);
+
+	// An explicit rectangle on the same trigger uses its full size.
+	sprites->set_trigger_rect(grape, Vector2(), Vector2(2, 2));
+	sprites->set_rotation(grape, 0);
+	sprites->set_position(grape, Vector2(-239.5, 0));
+	CHECK(physics->check_touched_stage_boundaries(grape) == BOUND_LEFT);
 }
 
 TEST_CASE("[SceneTree][SPX] Physics queries respect masks, exclusions and SPX coordinates") {

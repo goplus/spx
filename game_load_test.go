@@ -110,6 +110,8 @@ func (*gameTestSpriteMgr) SetColliderRect(pkgengine.Object, mathf.Vec2, mathf.Ve
 
 func (*gameTestSpriteMgr) SetTriggerRect(pkgengine.Object, mathf.Vec2, mathf.Vec2) {}
 
+func (*gameTestSpriteMgr) SetAutoTriggerRect(pkgengine.Object, mathf.Vec2, mathf.Vec2, float64) {}
+
 func (m *gameTestSpriteMgr) SetPixelCollisionSamplingStep(step int64) {
 	m.pixelCollisionSamplingSteps = append(m.pixelCollisionSamplingSteps, step)
 }

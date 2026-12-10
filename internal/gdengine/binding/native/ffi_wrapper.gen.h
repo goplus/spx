@@ -492,11 +492,11 @@ void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedCameraBoundaries(const GDExtens
 	}
 	fn(obj, ret_val);
 }
-void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedCameraBoundary(const GDExtensionSpxPhysicsCheckTouchedCameraBoundary fn, GdObj obj, GdInt board_type, GdBool* ret_val) {
+void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedCameraBoundary(const GDExtensionSpxPhysicsCheckTouchedCameraBoundary fn, GdObj obj, GdInt edge_mask, GdBool* ret_val) {
 	if (!fn) {
 		return;
 	}
-	fn(obj, board_type, ret_val);
+	fn(obj, edge_mask, ret_val);
 }
 void cgo_callfn_GDExtensionSpxPhysicsCheckNearestTouchedCameraBoundary(const GDExtensionSpxPhysicsCheckNearestTouchedCameraBoundary fn, GdObj obj, GdInt* ret_val) {
 	if (!fn) {
@@ -510,11 +510,11 @@ void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedStageBoundaries(const GDExtensi
 	}
 	fn(obj, ret_val);
 }
-void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedStageBoundary(const GDExtensionSpxPhysicsCheckTouchedStageBoundary fn, GdObj obj, GdInt board_type, GdBool* ret_val) {
+void cgo_callfn_GDExtensionSpxPhysicsCheckTouchedStageBoundary(const GDExtensionSpxPhysicsCheckTouchedStageBoundary fn, GdObj obj, GdInt edge_mask, GdBool* ret_val) {
 	if (!fn) {
 		return;
 	}
-	fn(obj, board_type, ret_val);
+	fn(obj, edge_mask, ret_val);
 }
 void cgo_callfn_GDExtensionSpxPhysicsCheckNearestTouchedStageBoundary(const GDExtensionSpxPhysicsCheckNearestTouchedStageBoundary fn, GdObj obj, GdInt* ret_val) {
 	if (!fn) {
@@ -1541,6 +1541,12 @@ void cgo_callfn_GDExtensionSpxSpriteSetTriggerRect(const GDExtensionSpxSpriteSet
 		return;
 	}
 	fn(obj, center, size);
+}
+void cgo_callfn_GDExtensionSpxSpriteSetAutoTriggerRect(const GDExtensionSpxSpriteSetAutoTriggerRect fn, GdObj obj, GdVec2 center, GdVec2 padded_size, GdFloat padding) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, center, padded_size, padding);
 }
 void cgo_callfn_GDExtensionSpxSpriteSetTriggerCircle(const GDExtensionSpxSpriteSetTriggerCircle fn, GdObj obj, GdVec2 center, GdFloat radius) {
 	if (!fn) {

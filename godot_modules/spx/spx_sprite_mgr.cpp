@@ -1014,6 +1014,14 @@ void SpxSpriteMgr::set_trigger_rect(GdObj obj, GdVec2 center, GdVec2 size) {
 	sprite->set_trigger_rect(center, size);
 }
 
+void SpxSpriteMgr::set_auto_trigger_rect(GdObj obj, GdVec2 center, GdVec2 padded_size, GdFloat padding) {
+	SPX_REQUIRE_SPRITE_VOID()
+	// The physics trigger includes the onTouchStart margin. Edge queries use the costume bounds.
+	const Vector2 costume_size = padded_size - Vector2(padding, padding);
+	const Rect2 costume_bounds(-costume_size * 0.5, costume_size);
+	sprite->set_trigger_rect(center, padded_size, &costume_bounds);
+}
+
 void SpxSpriteMgr::set_trigger_circle(GdObj obj, GdVec2 center, GdFloat radius) {
 	SPX_REQUIRE_SPRITE_VOID()
 	sprite->set_trigger_circle(center, radius);

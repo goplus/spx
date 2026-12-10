@@ -48,22 +48,6 @@
 #include "spx_sprite.h"
 #include "spx_sprite_mgr.h"
 
-// Ray-query arrays encode coordinates and normals as fixed-point integers.
-static GdInt pack_query_float(GdFloat value) {
-	return (GdInt)(value * 10000);
-}
-
-GdArray SpxPhysicsMgr::RayHit::to_array() const {
-	GdArray result_array = SpxAbi::create_array(GD_ARRAY_TYPE_INT64, 6);
-	SpxAbi::set_array(result_array, 0, (GdInt)collide);
-	SpxAbi::set_array(result_array, 1, (GdInt)sprite_id);
-	SpxAbi::set_array(result_array, 2, pack_query_float(position.x));
-	SpxAbi::set_array(result_array, 3, pack_query_float(position.y));
-	SpxAbi::set_array(result_array, 4, pack_query_float(normal.x));
-	SpxAbi::set_array(result_array, 5, pack_query_float(normal.y));
-	return result_array;
-}
-
 void SpxPhysicsDefine::set_global_gravity(GdFloat gravity) {
 	SpxPhysicsDefine::global_gravity = gravity;
 }
@@ -88,8 +72,60 @@ GdFloat SpxPhysicsDefine::get_global_air_drag() {
 	return SpxPhysicsDefine::global_air_drag;
 }
 
-void SpxPhysicsMgr::on_awake() {
-	is_collision_by_pixel = true;
+// Ray-query arrays encode coordinates and normals as fixed-point integers.
+static GdInt pack_query_float(GdFloat value) {
+	return (GdInt)(value * 10000);
+}
+
+GdArray SpxPhysicsMgr::RayHit::to_array() const {
+	GdArray result_array = SpxAbi::create_array(GD_ARRAY_TYPE_INT64, 6);
+	SpxAbi::set_array(result_array, 0, (GdInt)collide);
+	SpxAbi::set_array(result_array, 1, (GdInt)sprite_id);
+	SpxAbi::set_array(result_array, 2, pack_query_float(position.x));
+	SpxAbi::set_array(result_array, 3, pack_query_float(position.y));
+	SpxAbi::set_array(result_array, 4, pack_query_float(normal.x));
+	SpxAbi::set_array(result_array, 5, pack_query_float(normal.y));
+	return result_array;
+}
+
+PhysicsDirectSpaceState2D *SpxPhysicsMgr::_get_space_state() {
+	Window *viewport = get_root();
+	return viewport != nullptr ? viewport->get_world_2d()->get_direct_space_state() : nullptr;
+}
+
+GdArray SpxPhysicsMgr::_query_shape(RID shape, GdVec2 pos, GdInt collision_mask) {
+	PhysicsDirectSpaceState2D *space_state = _get_space_state();
+	if (!space_state) {
+		return SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, 0);
+	}
+
+	Transform2D query_transform(0, spx_to_godot_vec2(pos));
+
+	PhysicsDirectSpaceState2D::ShapeParameters params;
+	params.shape_rid = shape;
+	params.transform = query_transform;
+	params.collision_mask = (uint32_t)collision_mask;
+	params.collide_with_areas = true;
+	params.collide_with_bodies = true;
+	params.motion = Vector2(0, 0);
+	params.margin = 0.0;
+
+	constexpr int MAX_QUERY_HITS = 32;
+	PhysicsDirectSpaceState2D::ShapeResult results[MAX_QUERY_HITS];
+	const int result_count = space_state->intersect_shape(params, results, MAX_QUERY_HITS);
+	GdObj ids[MAX_QUERY_HITS];
+	int count = 0;
+	for (int i = 0; i < result_count; i++) {
+		SpxSprite *sprite = Object::cast_to<SpxSprite>(results[i].collider);
+		if (sprite != nullptr) {
+			ids[count++] = sprite->get_gid();
+		}
+	}
+	GdArray result_array = SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, count);
+	for (int i = 0; i < count; i++) {
+		SpxAbi::set_array(result_array, i, ids[i]);
+	}
+	return result_array;
 }
 
 SpxPhysicsMgr::RayHit SpxPhysicsMgr::_query_ray(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies) {
@@ -143,13 +179,83 @@ SpxPhysicsMgr::RayHit SpxPhysicsMgr::_query_ray(GdVec2 from, GdVec2 to, GdArray 
 	return info;
 }
 
-PhysicsDirectSpaceState2D *SpxPhysicsMgr::_get_space_state() {
-	Window *viewport = get_root();
-	return viewport != nullptr ? viewport->get_world_2d()->get_direct_space_state() : nullptr;
+static CollisionShape2D *get_sprite_trigger(GdObj obj) {
+	SpxSprite *sprite = spriteMgr->get_sprite(obj);
+	ERR_FAIL_NULL_V_MSG(sprite, nullptr, "try to get property of a null sprite gid=" + itos(obj));
+	return sprite->get_trigger();
 }
 
-GdArray SpxPhysicsMgr::raycast_with_details(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies) {
-	return _query_ray(from, to, ignore_sprites, collision_mask, collide_with_areas, collide_with_bodies).to_array();
+static Rect2 get_boundary_limits(bool use_stage_limits) {
+	return use_stage_limits ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
+}
+
+GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limits) {
+	CollisionShape2D *trigger = get_sprite_trigger(obj);
+	const Ref<Shape2D> shape = trigger ? trigger->get_shape() : Ref<Shape2D>();
+	if (shape.is_null()) {
+		return 0;
+	}
+	const Transform2D transform = trigger->get_global_transform();
+	const Rect2 limits = get_boundary_limits(use_stage_limits);
+
+	if (shape->has_meta(SpxSprite::costume_bounds_meta())) {
+		const Rect2 local_bounds = shape->get_meta(SpxSprite::costume_bounds_meta());
+		if (!local_bounds.has_area()) {
+			return 0;
+		}
+		const Rect2 bounds = transform.xform(local_bounds);
+		return (bounds.position.x < limits.position.x ? BOUND_LEFT : 0) |
+				(bounds.position.y < limits.position.y ? BOUND_TOP : 0) |
+				(bounds.get_end().x > limits.get_end().x ? BOUND_RIGHT : 0) |
+				(bounds.get_end().y > limits.get_end().y ? BOUND_BOTTOM : 0);
+	}
+
+	auto crossed_edge = [&](BoundaryType edge, const Vector2 &inward_normal, const Vector2 &point_on_edge) {
+		// In shape-local coordinates the edge satisfies local_normal.dot(x) == plane_offset.
+		const Vector2 local_normal = transform.basis_xform_inv(inward_normal);
+		const real_t plane_offset = inward_normal.dot(point_on_edge - transform.get_origin());
+		const real_t normal_length_squared = local_normal.length_squared();
+		if (normal_length_squared == 0) {
+			return plane_offset > 0 ? edge : 0;
+		}
+		const Vector2 local_point = local_normal * (plane_offset / normal_length_squared);
+		const Transform2D plane_transform(local_normal, -local_normal.orthogonal(), local_point);
+		return shape->collide(Transform2D(), boundary_plane, plane_transform) ? edge : 0;
+	};
+	return crossed_edge(BOUND_LEFT, Vector2(1, 0), limits.position) |
+			crossed_edge(BOUND_TOP, Vector2(0, 1), limits.position) |
+			crossed_edge(BOUND_RIGHT, Vector2(-1, 0), limits.get_end()) |
+			crossed_edge(BOUND_BOTTOM, Vector2(0, -1), limits.get_end());
+}
+
+GdInt SpxPhysicsMgr::_first_touched_boundary(GdObj obj, GdBool use_stage_limits) {
+	CollisionShape2D *trigger = get_sprite_trigger(obj);
+	if (!trigger || trigger->get_shape().is_null()) {
+		return 0;
+	}
+
+	// BounceOffEdge uses the full trigger bounds, including exact contact.
+	const Rect2 bounds = trigger->get_global_transform().xform(trigger->get_shape()->get_rect());
+	const Rect2 limits = get_boundary_limits(use_stage_limits);
+	if (bounds.position.x <= limits.position.x) {
+		return BOUND_LEFT;
+	}
+	if (bounds.position.y <= limits.position.y) {
+		return BOUND_TOP;
+	}
+	if (bounds.get_end().x >= limits.get_end().x) {
+		return BOUND_RIGHT;
+	}
+	if (bounds.get_end().y >= limits.get_end().y) {
+		return BOUND_BOTTOM;
+	}
+	return 0;
+}
+
+void SpxPhysicsMgr::on_awake() {
+	is_collision_by_pixel = true;
+	boundary_plane.instantiate();
+	boundary_plane->set_normal(Vector2(1, 0));
 }
 
 GdObj SpxPhysicsMgr::raycast(GdVec2 from, GdVec2 to, GdInt collision_mask) {
@@ -160,138 +266,28 @@ GdBool SpxPhysicsMgr::check_collision(GdVec2 from, GdVec2 to, GdInt collision_ma
 	return _query_ray(from, to, nullptr, collision_mask, collide_with_areas, collide_with_bodies).collide;
 }
 
-// Internal helper function for boundary checking
-GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limits) {
-	auto sprite = spriteMgr->get_sprite(obj);
-	if (sprite == nullptr) {
-		print_error("try to get property of a null sprite gid=" + itos(obj));
-		return false;
-	}
-
-	CollisionShape2D *collision_shape = sprite->get_trigger();
-	if (!collision_shape) {
-		return false;
-	}
-	Ref<Shape2D> sprite_shape = collision_shape->get_shape();
-	if (sprite_shape.is_null()) {
-		return false;
-	}
-	Transform2D shape_transform = collision_shape->get_global_transform();
-
-	// Get boundary rect from camera manager
-	Rect2 boundary_rect = use_stage_limits ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
-
-	real_t bound_left = boundary_rect.position.x;
-	real_t bound_top = boundary_rect.position.y;
-	real_t bound_right = boundary_rect.position.x + boundary_rect.size.x;
-	real_t bound_bottom = boundary_rect.position.y + boundary_rect.size.y;
-	real_t width = boundary_rect.size.x;
-	real_t height = boundary_rect.size.y;
-	Vector2 center_pos = boundary_rect.get_center();
-
-	Ref<RectangleShape2D> vertical_edge_shape;
-	vertical_edge_shape.instantiate();
-	// Use full boundary size * 2 to handle rotation and scaling
-	vertical_edge_shape->set_size(Vector2(2, height * 2));
-
-	Ref<RectangleShape2D> horizontal_edge_shape;
-	horizontal_edge_shape.instantiate();
-	horizontal_edge_shape->set_size(Vector2(width * 2, 2));
-
-	Transform2D left_edge_transform(0, Vector2(bound_left, center_pos.y));
-	Transform2D right_edge_transform(0, Vector2(bound_right, center_pos.y));
-	Transform2D top_edge_transform(0, Vector2(center_pos.x, bound_top));
-	Transform2D bottom_edge_transform(0, Vector2(center_pos.x, bound_bottom));
-
-	bool is_colliding_left = sprite_shape->collide(shape_transform, vertical_edge_shape, left_edge_transform);
-	bool is_colliding_right = sprite_shape->collide(shape_transform, vertical_edge_shape, right_edge_transform);
-	bool is_colliding_top = sprite_shape->collide(shape_transform, horizontal_edge_shape, top_edge_transform);
-	bool is_colliding_bottom = sprite_shape->collide(shape_transform, horizontal_edge_shape, bottom_edge_transform);
-
-	GdInt result = 0;
-	result += is_colliding_top ? BOUND_TOP : 0;
-	result += is_colliding_right ? BOUND_RIGHT : 0;
-	result += is_colliding_bottom ? BOUND_BOTTOM : 0;
-	result += is_colliding_left ? BOUND_LEFT : 0;
-	return result;
-}
-
-GdBool SpxPhysicsMgr::_check_touched_boundary(GdObj obj, GdInt board_type, GdBool use_stage_limits) {
-	auto result = _check_touched_boundaries(obj, use_stage_limits);
-	return (result & board_type) != 0;
-}
-
 GdInt SpxPhysicsMgr::check_touched_camera_boundaries(GdObj obj) {
 	return _check_touched_boundaries(obj, false);
 }
 
-GdBool SpxPhysicsMgr::check_touched_camera_boundary(GdObj obj, GdInt board_type) {
-	return _check_touched_boundary(obj, board_type, false);
-}
-
-GdInt SpxPhysicsMgr::_check_nearest_touched_boundary(GdObj obj, GdBool use_stage_limits) {
-	auto sprite = spriteMgr->get_sprite(obj);
-	if (sprite == nullptr) {
-		print_error("try to get property of a null sprite gid=" + itos(obj));
-		return 0;
-	}
-
-	// Get sprite's bounding box
-	CollisionShape2D *collision_shape = sprite->get_trigger();
-	if (!collision_shape) {
-		return 0;
-	}
-
-	Ref<Shape2D> sprite_shape = collision_shape->get_shape();
-	if (sprite_shape.is_null()) {
-		return 0;
-	}
-
-	Transform2D shape_transform = collision_shape->get_global_transform();
-	Rect2 world_rect = shape_transform.xform(sprite_shape->get_rect());
-	real_t left = world_rect.position.x;
-	real_t right = world_rect.position.x + world_rect.size.x;
-	real_t top = world_rect.position.y;
-	real_t bottom = world_rect.position.y + world_rect.size.y;
-
-	// Get boundary rect from camera manager
-	Rect2 boundary_rect = use_stage_limits ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
-	real_t bound_left = boundary_rect.position.x;
-	real_t bound_top = boundary_rect.position.y;
-	real_t bound_right = boundary_rect.position.x + boundary_rect.size.x;
-	real_t bound_bottom = boundary_rect.position.y + boundary_rect.size.y;
-
-	// Positive distances never count as a touch. The first touched edge wins,
-	// preserving the left/top/right/bottom tie order at corners.
-	if (left - bound_left <= 0) {
-		return BOUND_LEFT;
-	}
-	if (top - bound_top <= 0) {
-		return BOUND_TOP;
-	}
-	if (bound_right - right <= 0) {
-		return BOUND_RIGHT;
-	}
-	if (bound_bottom - bottom <= 0) {
-		return BOUND_BOTTOM;
-	}
-	return 0;
+GdBool SpxPhysicsMgr::check_touched_camera_boundary(GdObj obj, GdInt edge_mask) {
+	return (check_touched_camera_boundaries(obj) & edge_mask) != 0;
 }
 
 GdInt SpxPhysicsMgr::check_nearest_touched_camera_boundary(GdObj obj) {
-	return _check_nearest_touched_boundary(obj, false);
+	return _first_touched_boundary(obj, false);
 }
 
 GdInt SpxPhysicsMgr::check_touched_stage_boundaries(GdObj obj) {
 	return _check_touched_boundaries(obj, true);
 }
 
-GdBool SpxPhysicsMgr::check_touched_stage_boundary(GdObj obj, GdInt board_type) {
-	return _check_touched_boundary(obj, board_type, true);
+GdBool SpxPhysicsMgr::check_touched_stage_boundary(GdObj obj, GdInt edge_mask) {
+	return (check_touched_stage_boundaries(obj) & edge_mask) != 0;
 }
 
 GdInt SpxPhysicsMgr::check_nearest_touched_stage_boundary(GdObj obj) {
-	return _check_nearest_touched_boundary(obj, true);
+	return _first_touched_boundary(obj, true);
 }
 
 //
@@ -327,40 +323,6 @@ GdFloat SpxPhysicsMgr::get_global_air_drag() {
 	return SpxPhysicsDefine::get_global_air_drag();
 }
 
-GdArray SpxPhysicsMgr::_query_shape(RID shape, GdVec2 pos, GdInt collision_mask) {
-	PhysicsDirectSpaceState2D *space_state = _get_space_state();
-	if (!space_state) {
-		return SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, 0);
-	}
-
-	Transform2D query_transform(0, spx_to_godot_vec2(pos));
-
-	PhysicsDirectSpaceState2D::ShapeParameters params;
-	params.shape_rid = shape;
-	params.transform = query_transform;
-	params.collision_mask = (uint32_t)collision_mask;
-	params.collide_with_areas = true;
-	params.collide_with_bodies = true;
-	params.motion = Vector2(0, 0);
-	params.margin = 0.0;
-
-	constexpr int MAX_QUERY_HITS = 32;
-	PhysicsDirectSpaceState2D::ShapeResult results[MAX_QUERY_HITS];
-	const int result_count = space_state->intersect_shape(params, results, MAX_QUERY_HITS);
-	GdObj ids[MAX_QUERY_HITS];
-	int count = 0;
-	for (int i = 0; i < result_count; i++) {
-		SpxSprite *sprite = Object::cast_to<SpxSprite>(results[i].collider);
-		if (sprite != nullptr) {
-			ids[count++] = sprite->get_gid();
-		}
-	}
-	GdArray result_array = SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, count);
-	for (int i = 0; i < count; i++) {
-		SpxAbi::set_array(result_array, i, ids[i]);
-	}
-	return result_array;
-}
 GdArray SpxPhysicsMgr::check_collision_rect(GdVec2 pos, GdVec2 size, GdInt collision_mask) {
 	Ref<RectangleShape2D> rect_shape;
 	rect_shape.instantiate();
@@ -373,4 +335,8 @@ GdArray SpxPhysicsMgr::check_collision_circle(GdVec2 pos, GdFloat radius, GdInt 
 	circle_shape.instantiate();
 	circle_shape->set_radius(radius);
 	return _query_shape(circle_shape->get_rid(), pos, collision_mask);
+}
+
+GdArray SpxPhysicsMgr::raycast_with_details(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies) {
+	return _query_ray(from, to, ignore_sprites, collision_mask, collide_with_areas, collide_with_bodies).to_array();
 }

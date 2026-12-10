@@ -528,9 +528,9 @@ func (p *physicsMgr) CheckTouchedCameraBoundaries(obj Object) int64 {
 	retValue := CallPhysicsCheckTouchedCameraBoundaries(arg0)
 	return ToInt64(retValue)
 }
-func (p *physicsMgr) CheckTouchedCameraBoundary(obj Object, board_type int64) bool {
+func (p *physicsMgr) CheckTouchedCameraBoundary(obj Object, edge_mask int64) bool {
 	arg0 := ToGdObj(obj)
-	arg1 := ToGdInt(board_type)
+	arg1 := ToGdInt(edge_mask)
 	retValue := CallPhysicsCheckTouchedCameraBoundary(arg0, arg1)
 	return ToBool(retValue)
 }
@@ -544,9 +544,9 @@ func (p *physicsMgr) CheckTouchedStageBoundaries(obj Object) int64 {
 	retValue := CallPhysicsCheckTouchedStageBoundaries(arg0)
 	return ToInt64(retValue)
 }
-func (p *physicsMgr) CheckTouchedStageBoundary(obj Object, board_type int64) bool {
+func (p *physicsMgr) CheckTouchedStageBoundary(obj Object, edge_mask int64) bool {
 	arg0 := ToGdObj(obj)
-	arg1 := ToGdInt(board_type)
+	arg1 := ToGdInt(edge_mask)
 	retValue := CallPhysicsCheckTouchedStageBoundary(arg0, arg1)
 	return ToBool(retValue)
 }
@@ -1569,6 +1569,13 @@ func (s *spriteMgr) SetTriggerRect(obj Object, center Vec2, size Vec2) {
 	arg1 := ToGdVec2(center)
 	arg2 := ToGdVec2(size)
 	CallSpriteSetTriggerRect(arg0, arg1, arg2)
+}
+func (s *spriteMgr) SetAutoTriggerRect(obj Object, center Vec2, padded_size Vec2, padding float64) {
+	arg0 := ToGdObj(obj)
+	arg1 := ToGdVec2(center)
+	arg2 := ToGdVec2(padded_size)
+	arg3 := ToGdFloat(padding)
+	CallSpriteSetAutoTriggerRect(arg0, arg1, arg2, arg3)
 }
 func (s *spriteMgr) SetTriggerCircle(obj Object, center Vec2, radius float64) {
 	arg0 := ToGdObj(obj)

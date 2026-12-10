@@ -32,6 +32,7 @@
 #define SPX_PHYSICS_MGR_H
 
 #include "gdextension_spx_ext.h"
+#include "scene/resources/2d/world_boundary_shape_2d.h"
 #include "spx_manager.h"
 
 class PhysicsDirectSpaceState2D;
@@ -81,10 +82,10 @@ private:
 	GdArray _query_shape(RID shape, GdVec2 pos, GdInt collision_mask);
 	RayHit _query_ray(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies);
 
-	// Internal boundary check helpers
+	Ref<WorldBoundaryShape2D> boundary_plane;
+
 	GdInt _check_touched_boundaries(GdObj obj, GdBool use_stage_limits);
-	GdBool _check_touched_boundary(GdObj obj, GdInt board_type, GdBool use_stage_limits);
-	GdInt _check_nearest_touched_boundary(GdObj obj, GdBool use_stage_limits);
+	GdInt _first_touched_boundary(GdObj obj, GdBool use_stage_limits);
 
 public:
 	bool is_collision_by_pixel;
@@ -94,12 +95,12 @@ public:
 	SPX_BIND GdObj raycast(GdVec2 from, GdVec2 to, GdInt collision_mask);
 	SPX_BIND GdBool check_collision(GdVec2 from, GdVec2 to, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies);
 	SPX_BIND GdInt check_touched_camera_boundaries(GdObj obj);
-	SPX_BIND GdBool check_touched_camera_boundary(GdObj obj, GdInt board_type);
+	SPX_BIND GdBool check_touched_camera_boundary(GdObj obj, GdInt edge_mask);
 	SPX_BIND GdInt check_nearest_touched_camera_boundary(GdObj obj);
 
 	// Stage boundary check functions
 	SPX_BIND GdInt check_touched_stage_boundaries(GdObj obj);
-	SPX_BIND GdBool check_touched_stage_boundary(GdObj obj, GdInt board_type);
+	SPX_BIND GdBool check_touched_stage_boundary(GdObj obj, GdInt edge_mask);
 	SPX_BIND GdInt check_nearest_touched_stage_boundary(GdObj obj);
 	SPX_BIND void set_collision_system_type(GdBool is_collision_by_alpha);
 

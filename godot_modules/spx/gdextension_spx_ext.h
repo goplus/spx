@@ -295,10 +295,10 @@ typedef void (*GDExtensionSpxPenPenStampWithTransform)(GdObj obj, GdString textu
 typedef void (*GDExtensionSpxPhysicsRaycast)(GdVec2 from, GdVec2 to, GdInt collision_mask, GdObj *ret_value);
 typedef void (*GDExtensionSpxPhysicsCheckCollision)(GdVec2 from, GdVec2 to, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies, GdBool *ret_value);
 typedef void (*GDExtensionSpxPhysicsCheckTouchedCameraBoundaries)(GdObj obj, GdInt *ret_value);
-typedef void (*GDExtensionSpxPhysicsCheckTouchedCameraBoundary)(GdObj obj, GdInt board_type, GdBool *ret_value);
+typedef void (*GDExtensionSpxPhysicsCheckTouchedCameraBoundary)(GdObj obj, GdInt edge_mask, GdBool *ret_value);
 typedef void (*GDExtensionSpxPhysicsCheckNearestTouchedCameraBoundary)(GdObj obj, GdInt *ret_value);
 typedef void (*GDExtensionSpxPhysicsCheckTouchedStageBoundaries)(GdObj obj, GdInt *ret_value);
-typedef void (*GDExtensionSpxPhysicsCheckTouchedStageBoundary)(GdObj obj, GdInt board_type, GdBool *ret_value);
+typedef void (*GDExtensionSpxPhysicsCheckTouchedStageBoundary)(GdObj obj, GdInt edge_mask, GdBool *ret_value);
 typedef void (*GDExtensionSpxPhysicsCheckNearestTouchedStageBoundary)(GdObj obj, GdInt *ret_value);
 typedef void (*GDExtensionSpxPhysicsSetCollisionSystemType)(GdBool is_collision_by_alpha);
 typedef void (*GDExtensionSpxPhysicsSetGlobalGravity)(GdFloat gravity);
@@ -474,6 +474,7 @@ typedef void (*GDExtensionSpxSpriteSetColliderPolygon)(GdObj obj, GdVec2 center,
 typedef void (*GDExtensionSpxSpriteSetCollisionEnabled)(GdObj obj, GdBool enabled);
 typedef void (*GDExtensionSpxSpriteIsCollisionEnabled)(GdObj obj, GdBool *ret_value);
 typedef void (*GDExtensionSpxSpriteSetTriggerRect)(GdObj obj, GdVec2 center, GdVec2 size);
+typedef void (*GDExtensionSpxSpriteSetAutoTriggerRect)(GdObj obj, GdVec2 center, GdVec2 padded_size, GdFloat padding);
 typedef void (*GDExtensionSpxSpriteSetTriggerCircle)(GdObj obj, GdVec2 center, GdFloat radius);
 typedef void (*GDExtensionSpxSpriteSetTriggerCapsule)(GdObj obj, GdVec2 center, GdVec2 size);
 typedef void (*GDExtensionSpxSpriteSetTriggerPolygon)(GdObj obj, GdVec2 center, GdArray points);

@@ -493,9 +493,9 @@ func (p *physicsMgr) CheckTouchedCameraBoundaries(obj Object) int64 {
 	_result := API.SpxPhysicsCheckTouchedCameraBoundaries.Invoke(arg0Low, arg0High)
 	return JSToGdInt(_result)
 }
-func (p *physicsMgr) CheckTouchedCameraBoundary(obj Object, board_type int64) bool {
+func (p *physicsMgr) CheckTouchedCameraBoundary(obj Object, edge_mask int64) bool {
 	arg0Low, arg0High := JSSplitGdObj(obj)
-	arg1Low, arg1High := JSSplitGdInt(board_type)
+	arg1Low, arg1High := JSSplitGdInt(edge_mask)
 	_result := API.SpxPhysicsCheckTouchedCameraBoundary.Invoke(arg0Low, arg0High, arg1Low, arg1High)
 	return JSToGdBool(_result)
 }
@@ -509,9 +509,9 @@ func (p *physicsMgr) CheckTouchedStageBoundaries(obj Object) int64 {
 	_result := API.SpxPhysicsCheckTouchedStageBoundaries.Invoke(arg0Low, arg0High)
 	return JSToGdInt(_result)
 }
-func (p *physicsMgr) CheckTouchedStageBoundary(obj Object, board_type int64) bool {
+func (p *physicsMgr) CheckTouchedStageBoundary(obj Object, edge_mask int64) bool {
 	arg0Low, arg0High := JSSplitGdObj(obj)
-	arg1Low, arg1High := JSSplitGdInt(board_type)
+	arg1Low, arg1High := JSSplitGdInt(edge_mask)
 	_result := API.SpxPhysicsCheckTouchedStageBoundary.Invoke(arg0Low, arg0High, arg1Low, arg1High)
 	return JSToGdBool(_result)
 }
@@ -1347,6 +1347,12 @@ func (s *spriteMgr) SetTriggerRect(obj Object, center Vec2, size Vec2) {
 	arg1 := JSFromGdVec2(center)
 	arg2 := JSFromGdVec2(size)
 	API.SpxSpriteSetTriggerRect.Invoke(arg0Low, arg0High, arg1, arg2)
+}
+func (s *spriteMgr) SetAutoTriggerRect(obj Object, center Vec2, padded_size Vec2, padding float64) {
+	arg0Low, arg0High := JSSplitGdObj(obj)
+	arg1 := JSFromGdVec2(center)
+	arg2 := JSFromGdVec2(padded_size)
+	API.SpxSpriteSetAutoTriggerRect.Invoke(arg0Low, arg0High, arg1, arg2, float32(padding))
 }
 func (s *spriteMgr) SetTriggerCircle(obj Object, center Vec2, radius float64) {
 	arg0Low, arg0High := JSSplitGdObj(obj)

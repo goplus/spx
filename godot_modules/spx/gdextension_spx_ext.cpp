@@ -384,8 +384,8 @@ static void gdextension_spx_physics_check_touched_camera_boundaries(GdObj obj, G
 	*ret_val = physicsMgr->check_touched_camera_boundaries(obj);
 }
 
-static void gdextension_spx_physics_check_touched_camera_boundary(GdObj obj, GdInt board_type, GdBool *ret_val) {
-	*ret_val = physicsMgr->check_touched_camera_boundary(obj, board_type);
+static void gdextension_spx_physics_check_touched_camera_boundary(GdObj obj, GdInt edge_mask, GdBool *ret_val) {
+	*ret_val = physicsMgr->check_touched_camera_boundary(obj, edge_mask);
 }
 
 static void gdextension_spx_physics_check_nearest_touched_camera_boundary(GdObj obj, GdInt *ret_val) {
@@ -396,8 +396,8 @@ static void gdextension_spx_physics_check_touched_stage_boundaries(GdObj obj, Gd
 	*ret_val = physicsMgr->check_touched_stage_boundaries(obj);
 }
 
-static void gdextension_spx_physics_check_touched_stage_boundary(GdObj obj, GdInt board_type, GdBool *ret_val) {
-	*ret_val = physicsMgr->check_touched_stage_boundary(obj, board_type);
+static void gdextension_spx_physics_check_touched_stage_boundary(GdObj obj, GdInt edge_mask, GdBool *ret_val) {
+	*ret_val = physicsMgr->check_touched_stage_boundary(obj, edge_mask);
 }
 
 static void gdextension_spx_physics_check_nearest_touched_stage_boundary(GdObj obj, GdInt *ret_val) {
@@ -1084,6 +1084,10 @@ static void gdextension_spx_sprite_set_trigger_rect(GdObj obj, GdVec2 center, Gd
 	spriteMgr->set_trigger_rect(obj, center, size);
 }
 
+static void gdextension_spx_sprite_set_auto_trigger_rect(GdObj obj, GdVec2 center, GdVec2 padded_size, GdFloat padding) {
+	spriteMgr->set_auto_trigger_rect(obj, center, padded_size, padding);
+}
+
 static void gdextension_spx_sprite_set_trigger_circle(GdObj obj, GdVec2 center, GdFloat radius) {
 	spriteMgr->set_trigger_circle(obj, center, radius);
 }
@@ -1683,6 +1687,7 @@ void gdextension_spx_setup_interface() {
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_collision_enabled);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_is_collision_enabled);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_trigger_rect);
+	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_auto_trigger_rect);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_trigger_circle);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_trigger_capsule);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_set_trigger_polygon);

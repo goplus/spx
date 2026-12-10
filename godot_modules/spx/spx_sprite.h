@@ -231,7 +231,8 @@ public:
 	void set_collider_polygon(GdVec2 p_center, GdArray p_points);
 	void set_collision_enabled(GdBool p_enabled);
 	GdBool is_collision_enabled();
-	void set_trigger_rect(GdVec2 p_center, GdVec2 p_size);
+	static const StringName &costume_bounds_meta() { return SNAME("_spx_edge_rect"); }
+	void set_trigger_rect(GdVec2 p_center, GdVec2 p_size, const Rect2 *p_costume_bounds = nullptr);
 	void set_trigger_circle(GdVec2 p_center, GdFloat p_radius);
 	void set_trigger_capsule(GdVec2 p_center, GdVec2 p_size);
 	void set_trigger_polygon(GdVec2 p_center, GdArray p_points);

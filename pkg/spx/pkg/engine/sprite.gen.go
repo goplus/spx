@@ -362,6 +362,10 @@ func (s *Sprite) SetAnimSpeedScale(p_speed_scale float64) {
 	SpriteMgr.SetAnimSpeedScale(s.Id, p_speed_scale)
 }
 
+func (s *Sprite) SetAutoTriggerRect(center Vec2, padded_size Vec2, padding float64) {
+	SpriteMgr.SetAutoTriggerRect(s.Id, center, padded_size, padding)
+}
+
 func (s *Sprite) SetChildPosition(path string, pos Vec2) {
 	SpriteMgr.SetChildPosition(s.Id, path, pos)
 }
