@@ -60,18 +60,6 @@
 #include "web/spx_web_session.h"
 #endif
 
-void SpxEngine::register_runtime_panic_callbacks(GDExtensionSpxGlobalRuntimePanicCallback callback) {
-	_register_runtime_callback(&SpxEngine::on_runtime_panic, callback, __func__);
-}
-
-void SpxEngine::register_runtime_exit_callbacks(GDExtensionSpxGlobalRuntimeExitCallback callback) {
-	_register_runtime_callback(&SpxEngine::on_runtime_exit, callback, __func__);
-}
-
-void SpxEngine::register_runtime_reset_callbacks(GDExtensionSpxGlobalRuntimeResetCallback callback) {
-	_register_runtime_callback(&SpxEngine::on_runtime_reset, callback, __func__);
-}
-
 void SpxEngine::register_callbacks(GDExtensionSpxCallbackInfoPtr callback_ptr) {
 	if (singleton != nullptr) {
 		print_error("SpxEngine::register_callbacks failed, already initialized!");
@@ -102,6 +90,40 @@ void SpxEngine::shutdown() {
 	if (on_engine_destroyed) {
 		on_engine_destroyed();
 	}
+}
+
+void SpxEngine::register_runtime_panic_callbacks(GDExtensionSpxGlobalRuntimePanicCallback callback) {
+	_register_runtime_callback(&SpxEngine::on_runtime_panic, callback, __func__);
+}
+
+void SpxEngine::register_runtime_exit_callbacks(GDExtensionSpxGlobalRuntimeExitCallback callback) {
+	_register_runtime_callback(&SpxEngine::on_runtime_exit, callback, __func__);
+}
+
+void SpxEngine::register_runtime_reset_callbacks(GDExtensionSpxGlobalRuntimeResetCallback callback) {
+	_register_runtime_callback(&SpxEngine::on_runtime_reset, callback, __func__);
+}
+
+void SpxEngine::_destroy_all_managers() {
+	for (int i = managers.size() - 1; i >= 0; --i) {
+		memdelete(managers[i]);
+	}
+	managers.clear();
+
+	input = nullptr;
+	audio = nullptr;
+	physics = nullptr;
+	sprite = nullptr;
+	ui = nullptr;
+	scene = nullptr;
+	camera = nullptr;
+	platform = nullptr;
+	res = nullptr;
+	debug = nullptr;
+	navigation = nullptr;
+	pen = nullptr;
+	tilemap = nullptr;
+	tilemapparser = nullptr;
 }
 
 SpxCallbackInfo *SpxEngine::get_callbacks() {
@@ -427,26 +449,4 @@ void SpxEngine::_initialize_managers() {
 	pen = _create_manager<SpxPenMgr>();
 	tilemap = _create_manager<SpxTilemapMgr>();
 	tilemapparser = _create_manager<SpxTilemapparserMgr>();
-}
-
-void SpxEngine::_destroy_all_managers() {
-	for (int i = managers.size() - 1; i >= 0; --i) {
-		memdelete(managers[i]);
-	}
-	managers.clear();
-
-	input = nullptr;
-	audio = nullptr;
-	physics = nullptr;
-	sprite = nullptr;
-	ui = nullptr;
-	scene = nullptr;
-	camera = nullptr;
-	platform = nullptr;
-	res = nullptr;
-	debug = nullptr;
-	navigation = nullptr;
-	pen = nullptr;
-	tilemap = nullptr;
-	tilemapparser = nullptr;
 }

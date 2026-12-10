@@ -41,6 +41,21 @@
 #include "spx_sprite.h"
 #include <algorithm>
 
+void SpxLayerSorter::_clear_drawer() {
+	// The static sorter can be destroyed after ObjectDB has been cleaned up.
+	if (drawer_id.is_null()) {
+		return;
+	}
+	if (Node *drawer = Object::cast_to<Node>(ObjectDB::get_instance(drawer_id))) {
+		drawer->queue_free();
+	}
+	drawer_id = ObjectID();
+}
+
+SpxLayerSorter::~SpxLayerSorter() {
+	_clear_drawer();
+}
+
 void SpxLayerSorter::set_mode(LayerSortMode mode) {
 	sort_mode = mode;
 	if (!is_enabled()) {
@@ -127,21 +142,6 @@ void SpxLayerSorter::reset() {
 	_clear_drawer();
 }
 
-void SpxLayerSorter::_clear_drawer() {
-	// The static sorter can be destroyed after ObjectDB has been cleaned up.
-	if (drawer_id.is_null()) {
-		return;
-	}
-	if (Node *drawer = Object::cast_to<Node>(ObjectDB::get_instance(drawer_id))) {
-		drawer->queue_free();
-	}
-	drawer_id = ObjectID();
-}
-
-SpxLayerSorter::~SpxLayerSorter() {
-	_clear_drawer();
-}
-
 void LayerSorterDebugDrawer::_bind_methods() {
 }
 
@@ -153,12 +153,6 @@ void LayerSorterDebugDrawer::_notification(int p_what) {
 	} else if (p_what == NOTIFICATION_DRAW) {
 		_draw();
 	}
-}
-
-void LayerSorterDebugDrawer::update(const std::vector<SortInfo> &p_sorted, const Rect2 &p_screen_rect) {
-	sorted = p_sorted;
-	screen_rect = p_screen_rect;
-	queue_redraw();
 }
 
 void LayerSorterDebugDrawer::_draw() {
@@ -175,4 +169,10 @@ void LayerSorterDebugDrawer::_draw() {
 		draw_string(font, info.pos + Vector2(6, -2), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, text_color);
 	}
 	draw_rect(screen_rect, Color(0, 0, 1, 1), false, 4);
+}
+
+void LayerSorterDebugDrawer::update(const std::vector<SortInfo> &p_sorted, const Rect2 &p_screen_rect) {
+	sorted = p_sorted;
+	screen_rect = p_screen_rect;
+	queue_redraw();
 }

@@ -40,6 +40,25 @@
 #include "spx_object_access.h"
 #include "spx_res_mgr.h"
 
+bool SpxAudio::ensure_dedicated_bus() {
+	if (!owns_dedicated_bus) {
+		const StringName allocated_bus = audioPool->alloc();
+		if (allocated_bus.is_empty()) {
+			return false;
+		}
+		bus_name = allocated_bus;
+		owns_dedicated_bus = true;
+
+		for (const KeyValue<GdInt, Voice> &entry : voices) {
+			AudioStreamPlayer2D *player = _get_aid_audio(entry.key);
+			if (player != nullptr) {
+				player->set_bus(bus_name);
+			}
+		}
+	}
+	return true;
+}
+
 AudioStreamPlayer2D *SpxAudio::_get_aid_audio(GdInt aid) const {
 	const Voice *voice = voices.getptr(aid);
 	if (voice == nullptr) {
@@ -64,12 +83,6 @@ void SpxAudio::on_create(GdInt p_id, Node *p_root) {
 	root_id = p_root != nullptr ? p_root->get_instance_id() : ObjectID();
 	bus_name = SpxAudioBusPool::STR_BUS_SFX;
 	owns_dedicated_bus = false;
-}
-
-void SpxAudio::stop_all() {
-	while (!voices.is_empty()) {
-		_release_voice(voices.begin()->key);
-	}
 }
 
 void SpxAudio::on_destroy() {
@@ -105,6 +118,48 @@ void SpxAudio::on_reset(int reset_code) {
 	owns_dedicated_bus = false;
 }
 
+void SpxAudio::stop_all() {
+	while (!voices.is_empty()) {
+		_release_voice(voices.begin()->key);
+	}
+}
+
+void SpxAudio::set_pitch(GdFloat pitch) {
+	cur_pitch = pitch;
+	for (const KeyValue<GdInt, Voice> &entry : voices) {
+		AudioStreamPlayer2D *player = _get_aid_audio(entry.key);
+		if (player != nullptr) {
+			player->set_pitch_scale(pitch);
+		}
+	}
+}
+
+GdFloat SpxAudio::get_pitch() {
+	return cur_pitch;
+}
+
+void SpxAudio::set_pan(GdFloat pan) {
+	if (!ensure_dedicated_bus()) {
+		return;
+	}
+	audioPool->set_pan(bus_name, pan);
+}
+
+GdFloat SpxAudio::get_pan() {
+	return audioPool->get_pan(bus_name);
+}
+
+void SpxAudio::set_volume(GdFloat volume) {
+	if (!ensure_dedicated_bus()) {
+		return;
+	}
+	audioPool->set_volume(bus_name, volume);
+}
+
+GdFloat SpxAudio::get_volume() {
+	return audioPool->get_volume(bus_name);
+}
+
 bool SpxAudio::play(GdInt aid, GdString path, Node *owner, GdFloat attenuation, GdFloat max_distance) {
 	auto path_str = SpxStr(path);
 	Ref<AudioStream> stream = resMgr->load_audio(path_str);
@@ -131,11 +186,6 @@ bool SpxAudio::play(GdInt aid, GdString path, Node *owner, GdFloat attenuation, 
 
 bool SpxAudio::has_audio(GdInt aid) const {
 	return _get_aid_audio(aid) != nullptr;
-}
-
-GdBool SpxAudio::is_playing(GdInt aid) {
-	SPX_AUDIO_LOOKUP_RETURN(aid, __func__, false)
-	return audio->is_playing() || audio->get_stream_paused();
 }
 
 void SpxAudio::pause(GdInt aid) {
@@ -182,57 +232,7 @@ void SpxAudio::set_timer(GdInt aid, GdFloat time) {
 	audio->seek(time);
 }
 
-void SpxAudio::set_pitch(GdFloat pitch) {
-	cur_pitch = pitch;
-	for (const KeyValue<GdInt, Voice> &entry : voices) {
-		AudioStreamPlayer2D *player = _get_aid_audio(entry.key);
-		if (player != nullptr) {
-			player->set_pitch_scale(pitch);
-		}
-	}
-}
-
-GdFloat SpxAudio::get_pitch() {
-	return cur_pitch;
-}
-
-void SpxAudio::set_pan(GdFloat pan) {
-	if (!ensure_dedicated_bus()) {
-		return;
-	}
-	audioPool->set_pan(bus_name, pan);
-}
-
-GdFloat SpxAudio::get_pan() {
-	return audioPool->get_pan(bus_name);
-}
-
-void SpxAudio::set_volume(GdFloat volume) {
-	if (!ensure_dedicated_bus()) {
-		return;
-	}
-	audioPool->set_volume(bus_name, volume);
-}
-
-GdFloat SpxAudio::get_volume() {
-	return audioPool->get_volume(bus_name);
-}
-
-bool SpxAudio::ensure_dedicated_bus() {
-	if (!owns_dedicated_bus) {
-		const StringName allocated_bus = audioPool->alloc();
-		if (allocated_bus.is_empty()) {
-			return false;
-		}
-		bus_name = allocated_bus;
-		owns_dedicated_bus = true;
-
-		for (const KeyValue<GdInt, Voice> &entry : voices) {
-			AudioStreamPlayer2D *player = _get_aid_audio(entry.key);
-			if (player != nullptr) {
-				player->set_bus(bus_name);
-			}
-		}
-	}
-	return true;
+GdBool SpxAudio::is_playing(GdInt aid) {
+	SPX_AUDIO_LOOKUP_RETURN(aid, __func__, false)
+	return audio->is_playing() || audio->get_stream_paused();
 }

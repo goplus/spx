@@ -32,45 +32,6 @@
 
 #include "scene/resources/text_line.h"
 
-void SpxListMonitor::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_items", "label", "items", "color"), &SpxListMonitor::set_items);
-}
-
-SpxListMonitor::SpxListMonitor() {
-	set_custom_minimum_size(Size2(100, 60));
-	set_clip_contents(true);
-	set_mouse_filter(MOUSE_FILTER_STOP);
-	title.instantiate();
-	title->set_alignment(HORIZONTAL_ALIGNMENT_CENTER);
-	title->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE | TextServer::BREAK_TRIM_EDGE_SPACES);
-	panel_style.instantiate();
-	panel_style->set_bg_color(Color(0.898039, 0.941176, 1));
-	panel_style->set_border_width_all(1);
-	panel_style->set_border_color(Color(0, 0, 0, 0.15));
-	panel_style->set_corner_radius_all(4);
-	row_style.instantiate();
-	row_style->set_bg_color(Color(1, 0.4, 0.1));
-	row_style->set_border_width_all(1);
-	row_style->set_border_color(Color(0, 0, 0, 0.15));
-	row_style->set_corner_radius_all(4);
-	scroll = memnew(VScrollBar);
-	scroll->set_name("ScrollBar");
-	scroll->set_step(0);
-	add_child(scroll);
-	scroll->connect("value_changed", callable_mp(this, &SpxListMonitor::scroll_changed));
-}
-
-void SpxListMonitor::set_items(const String &p_label, const PackedStringArray &p_items, const Color &p_color) {
-	if (label != p_label) {
-		label = p_label;
-		update_title();
-	}
-	items = p_items;
-	row_style->set_bg_color(p_color);
-	update_scroll();
-	queue_redraw();
-}
-
 void SpxListMonitor::update_title() {
 	title->clear();
 	title->set_width(MAX(0.0, get_size().x - 8));
@@ -106,6 +67,10 @@ void SpxListMonitor::draw_text(const String &p_text, const Rect2 &p_rect, const 
 	line->set_horizontal_alignment(p_alignment);
 	line->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
 	line->draw(get_canvas_item(), p_rect.position + Vector2(0, (p_rect.size.y - line->get_size().y) / 2), p_color);
+}
+
+void SpxListMonitor::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_items", "label", "items", "color"), &SpxListMonitor::set_items);
 }
 
 void SpxListMonitor::_notification(int p_what) {
@@ -167,4 +132,39 @@ void SpxListMonitor::gui_input(const Ref<InputEvent> &p_event) {
 		scroll->set_value(scroll->get_value() - drag->get_relative().y);
 		accept_event();
 	}
+}
+
+void SpxListMonitor::set_items(const String &p_label, const PackedStringArray &p_items, const Color &p_color) {
+	if (label != p_label) {
+		label = p_label;
+		update_title();
+	}
+	items = p_items;
+	row_style->set_bg_color(p_color);
+	update_scroll();
+	queue_redraw();
+}
+
+SpxListMonitor::SpxListMonitor() {
+	set_custom_minimum_size(Size2(100, 60));
+	set_clip_contents(true);
+	set_mouse_filter(MOUSE_FILTER_STOP);
+	title.instantiate();
+	title->set_alignment(HORIZONTAL_ALIGNMENT_CENTER);
+	title->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE | TextServer::BREAK_TRIM_EDGE_SPACES);
+	panel_style.instantiate();
+	panel_style->set_bg_color(Color(0.898039, 0.941176, 1));
+	panel_style->set_border_width_all(1);
+	panel_style->set_border_color(Color(0, 0, 0, 0.15));
+	panel_style->set_corner_radius_all(4);
+	row_style.instantiate();
+	row_style->set_bg_color(Color(1, 0.4, 0.1));
+	row_style->set_border_width_all(1);
+	row_style->set_border_color(Color(0, 0, 0, 0.15));
+	row_style->set_corner_radius_all(4);
+	scroll = memnew(VScrollBar);
+	scroll->set_name("ScrollBar");
+	scroll->set_step(0);
+	add_child(scroll);
+	scroll->connect("value_changed", callable_mp(this, &SpxListMonitor::scroll_changed));
 }

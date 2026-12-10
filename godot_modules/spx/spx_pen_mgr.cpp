@@ -99,6 +99,43 @@ void SpxPenMgr::on_reset(int reset_code) {
 	}
 }
 
+void SpxPenMgr::destroy_all_pens() {
+	if (unlikely(!_require_main_thread(__func__))) {
+		return;
+	}
+
+	if (surface != nullptr) {
+		surface->clear();
+	}
+	for (const auto &[id, pen] : id_objects) {
+		pen->on_erase_all();
+	}
+}
+
+void SpxPenMgr::set_canvas_size(GdInt width, GdInt height) {
+	if (unlikely(!_require_main_thread(__func__))) {
+		return;
+	}
+
+	if (surface != nullptr) {
+		surface->set_canvas_size(Size2i(width, height));
+	}
+}
+
+void SpxPenMgr::flush_all() {
+	if (unlikely(!_require_main_thread(__func__))) {
+		return;
+	}
+
+	if (surface != nullptr) {
+		surface->flush();
+	}
+}
+
+bool SpxPenMgr::capture(const Rect2 &p_query_bounds, SpxPixelQuery::Snapshot &r_snapshot) {
+	return surface != nullptr && surface->capture(p_query_bounds, r_snapshot);
+}
+
 GdObj SpxPenMgr::create_pen() {
 	return _create_object();
 }
@@ -176,47 +213,6 @@ void SpxPenMgr::batch_update_commands(const float *buffer_data, int len) {
 	}
 }
 
-void SpxPenMgr::destroy_all_pens() {
-	if (unlikely(!_require_main_thread(__func__))) {
-		return;
-	}
-
-	if (surface != nullptr) {
-		surface->clear();
-	}
-	for (const auto &[id, pen] : id_objects) {
-		pen->on_erase_all();
-	}
-}
-
-void SpxPenMgr::set_canvas_size(GdInt width, GdInt height) {
-	if (unlikely(!_require_main_thread(__func__))) {
-		return;
-	}
-
-	if (surface != nullptr) {
-		surface->set_canvas_size(Size2i(width, height));
-	}
-}
-
-void SpxPenMgr::flush_all() {
-	if (unlikely(!_require_main_thread(__func__))) {
-		return;
-	}
-
-	if (surface != nullptr) {
-		surface->flush();
-	}
-}
-
-void SpxPenMgr::move_pen_to(GdObj obj, GdVec2 position) {
-	SPX_WITH_PEN_OR_RETURN(obj, pen->move_to(spx_to_godot_vec2(position)))
-}
-
-void SpxPenMgr::restore_pen_state(GdObj obj, GdVec2 position, GdBool is_down) {
-	SPX_WITH_PEN_OR_RETURN(obj, pen->restore_state(spx_to_godot_vec2(position), is_down))
-}
-
 void SpxPenMgr::pen_stamp(GdObj obj) {
 	SPX_WITH_PEN_OR_RETURN(obj, pen->stamp())
 }
@@ -230,8 +226,12 @@ void SpxPenMgr::pen_stamp_sprite(GdObj sprite_id) {
 	surface->draw_stamp(sprite->get_anim2d());
 }
 
-bool SpxPenMgr::capture(const Rect2 &p_query_bounds, SpxPixelQuery::Snapshot &r_snapshot) {
-	return surface != nullptr && surface->capture(p_query_bounds, r_snapshot);
+void SpxPenMgr::move_pen_to(GdObj obj, GdVec2 position) {
+	SPX_WITH_PEN_OR_RETURN(obj, pen->move_to(spx_to_godot_vec2(position)))
+}
+
+void SpxPenMgr::restore_pen_state(GdObj obj, GdVec2 position, GdBool is_down) {
+	SPX_WITH_PEN_OR_RETURN(obj, pen->restore_state(spx_to_godot_vec2(position), is_down))
 }
 
 void SpxPenMgr::pen_down(GdObj obj, GdBool move_by_mouse) {

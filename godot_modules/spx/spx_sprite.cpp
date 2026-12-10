@@ -100,6 +100,13 @@ bool SpxRenderSprite::get_sort_bounds(Rect2 &r_bounds) const {
 	return true;
 }
 
+void SpxStaticSprite::set_collider(CollisionShape2D *p_collider) {
+	collider2d = p_collider;
+	if (collider2d != nullptr) {
+		spx_ensure_collision_debug_overlay(collider2d, Color(0, 0, 1, 0.2), true);
+	}
+}
+
 bool SpxStaticSprite::get_sort_bounds(Rect2 &r_bounds) const {
 	// Generated static bodies have one Sprite2D child and a collision shape.
 	for (int i = 0; i < get_child_count(); ++i) {
@@ -110,34 +117,6 @@ bool SpxStaticSprite::get_sort_bounds(Rect2 &r_bounds) const {
 		}
 	}
 	return false;
-}
-
-void SpxStaticSprite::set_collider(CollisionShape2D *p_collider) {
-	collider2d = p_collider;
-	if (collider2d != nullptr) {
-		spx_ensure_collision_debug_overlay(collider2d, Color(0, 0, 1, 0.2), true);
-	}
-}
-
-bool SpxSprite::get_sort_bounds(Rect2 &r_bounds) const {
-	const Ref<Texture2D> texture = SpxPixelQuery::frame_texture(anim2d);
-	if (texture.is_null() || !has_only_sort_visual(this, anim2d)) {
-		return false;
-	}
-	Rect2 local = SpxPixelQuery::local_rect(anim2d, texture->get_size());
-	if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
-		local.position = (local.position + Point2(0.5, 0.5)).floor();
-	}
-	r_bounds = anim2d->get_global_transform().xform(local);
-	return true;
-}
-
-void SpxSprite::_set_use_default_frames(bool p_enabled) {
-	use_default_frames = p_enabled;
-}
-
-bool SpxSprite::_get_use_default_frames() {
-	return use_default_frames;
 }
 
 void SpxSprite::_bind_methods() {
@@ -191,6 +170,46 @@ void SpxSprite::_bind_methods() {
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "debug_collision_visible"), "set_debug_collision_visible", "is_debug_collision_visible");
 }
 
+SpxSprite::SpxSprite() {
+	_gravity = ProjectSettings::get_singleton()->get_setting("physics/2d/default_gravity", 980.0);
+	physics_mode = NO_PHYSICS;
+}
+
+SpxSprite::~SpxSprite() {
+}
+
+void SpxSprite::on_start() {
+	const bool first_start = anim2d == nullptr;
+	_resolve_runtime_components();
+
+	// Isolate authored parameters even if a missing component prevents startup.
+	// Later retries and explicit material replacements must keep their identity.
+	if (first_start && anim2d != nullptr) {
+		Ref<ShaderMaterial> material = anim2d->get_material();
+		if (material.is_valid()) {
+			anim2d->set_material(material->duplicate());
+		}
+	}
+
+	ERR_FAIL_NULL_MSG(collider2d, "SpxSprite: CollisionShape2D component is missing.");
+	ERR_FAIL_NULL_MSG(anim2d, "SpxSprite: AnimatedSprite2D component is missing.");
+	ERR_FAIL_NULL_MSG(area2d, "SpxSprite: Area2D component is missing.");
+	ERR_FAIL_NULL_MSG(trigger2d, "SpxSprite: Trigger2D component is missing.");
+
+	_update_collision_debug_overlays();
+	_initialize_default_frames();
+	_ensure_visible_notifier();
+
+	_is_collision_enabled = !collider2d->is_disabled();
+	_is_trigger_enabled = !trigger2d->is_disabled();
+
+	_connect_runtime_signals();
+	_update_render_scale();
+	_update_current_frame_shader_uv_rect();
+	_update_physics_mode();
+	_update_trigger_disabled_state();
+}
+
 void SpxSprite::on_destroy_call() {
 	if (!Spx::is_initialized()) {
 		return;
@@ -199,12 +218,43 @@ void SpxSprite::on_destroy_call() {
 	spriteMgr->on_sprite_destroy(this);
 }
 
-SpxSprite::SpxSprite() {
-	_gravity = ProjectSettings::get_singleton()->get_setting("physics/2d/default_gravity", 980.0);
-	physics_mode = NO_PHYSICS;
+void SpxSprite::set_block_signals(bool p_block) {
+	Object::set_block_signals(p_block);
 }
 
-SpxSprite::~SpxSprite() {
+void SpxSprite::set_gid(GdObj id) {
+	gid = id;
+}
+
+GdObj SpxSprite::get_gid() {
+	return gid;
+}
+
+void SpxSprite::set_type_name(GdString type_name) {
+	String name = SpxStr(type_name);
+	spx_type_name = name;
+	set_name(name);
+}
+
+void SpxSprite::set_spx_type_name(String type_name) {
+	spx_type_name = type_name;
+}
+
+String SpxSprite::get_spx_type_name() {
+	return spx_type_name;
+}
+
+bool SpxSprite::get_sort_bounds(Rect2 &r_bounds) const {
+	const Ref<Texture2D> texture = SpxPixelQuery::frame_texture(anim2d);
+	if (texture.is_null() || !has_only_sort_visual(this, anim2d)) {
+		return false;
+	}
+	Rect2 local = SpxPixelQuery::local_rect(anim2d, texture->get_size());
+	if (get_viewport() && get_viewport()->is_snap_2d_transforms_to_pixel_enabled()) {
+		local.position = (local.position + Point2(0.5, 0.5)).floor();
+	}
+	r_bounds = anim2d->get_global_transform().xform(local);
+	return true;
 }
 
 void SpxSprite::_notification(int p_what) {
@@ -218,6 +268,14 @@ void SpxSprite::_notification(int p_what) {
 		default:
 			break;
 	}
+}
+
+void SpxSprite::_set_use_default_frames(bool p_enabled) {
+	use_default_frames = p_enabled;
+}
+
+bool SpxSprite::_get_use_default_frames() {
+	return use_default_frames;
 }
 
 void SpxSprite::_resolve_runtime_components() {
@@ -252,15 +310,6 @@ void SpxSprite::_resolve_runtime_components() {
 	}
 
 	render_root->set_position(render_offset);
-}
-
-void SpxSprite::_update_collision_debug_overlays() {
-	if (trigger2d != nullptr) {
-		spx_ensure_collision_debug_overlay(trigger2d, Color(1, 0, 0, 0.2), debug_collision_visible);
-	}
-	if (collider2d != nullptr) {
-		spx_ensure_collision_debug_overlay(collider2d, Color(0, 0, 1, 0.2), debug_collision_visible);
-	}
 }
 
 void SpxSprite::_initialize_default_frames() {
@@ -302,58 +351,13 @@ void SpxSprite::_connect_runtime_signals() {
 	connect_signal_once(visible_notifier, "screen_entered", this, "on_sprite_screen_entered");
 }
 
-void SpxSprite::on_start() {
-	const bool first_start = anim2d == nullptr;
-	_resolve_runtime_components();
-
-	// Isolate authored parameters even if a missing component prevents startup.
-	// Later retries and explicit material replacements must keep their identity.
-	if (first_start && anim2d != nullptr) {
-		Ref<ShaderMaterial> material = anim2d->get_material();
-		if (material.is_valid()) {
-			anim2d->set_material(material->duplicate());
-		}
+void SpxSprite::_update_collision_debug_overlays() {
+	if (trigger2d != nullptr) {
+		spx_ensure_collision_debug_overlay(trigger2d, Color(1, 0, 0, 0.2), debug_collision_visible);
 	}
-
-	ERR_FAIL_NULL_MSG(collider2d, "SpxSprite: CollisionShape2D component is missing.");
-	ERR_FAIL_NULL_MSG(anim2d, "SpxSprite: AnimatedSprite2D component is missing.");
-	ERR_FAIL_NULL_MSG(area2d, "SpxSprite: Area2D component is missing.");
-	ERR_FAIL_NULL_MSG(trigger2d, "SpxSprite: Trigger2D component is missing.");
-
-	_update_collision_debug_overlays();
-	_initialize_default_frames();
-	_ensure_visible_notifier();
-
-	_is_collision_enabled = !collider2d->is_disabled();
-	_is_trigger_enabled = !trigger2d->is_disabled();
-
-	_connect_runtime_signals();
-	_update_render_scale();
-	_update_current_frame_shader_uv_rect();
-	_update_physics_mode();
-	_update_trigger_disabled_state();
-}
-
-void SpxSprite::set_gid(GdObj id) {
-	gid = id;
-}
-
-GdObj SpxSprite::get_gid() {
-	return gid;
-}
-
-void SpxSprite::set_type_name(GdString type_name) {
-	String name = SpxStr(type_name);
-	spx_type_name = name;
-	set_name(name);
-}
-
-void SpxSprite::set_spx_type_name(String type_name) {
-	spx_type_name = type_name;
-}
-
-String SpxSprite::get_spx_type_name() {
-	return spx_type_name;
+	if (collider2d != nullptr) {
+		spx_ensure_collision_debug_overlay(collider2d, Color(0, 0, 1, 0.2), debug_collision_visible);
+	}
 }
 
 void SpxSprite::_on_area_entered(Node *p_node) {
@@ -378,10 +382,6 @@ void SpxSprite::_on_area_exited(Node *p_node) {
 	if (other != nullptr) {
 		spriteMgr->on_trigger_exit(gid, other->gid);
 	}
-}
-
-void SpxSprite::set_block_signals(bool p_block) {
-	Object::set_block_signals(p_block);
 }
 
 void SpxSprite::_on_sprite_frames_set_changed() {

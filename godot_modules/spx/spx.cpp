@@ -248,6 +248,10 @@ void Spx::resume() {
 	}
 }
 
+bool Spx::is_paused() {
+	return pending_controls.is_paused();
+}
+
 void Spx::next_frame() {
 	if (!Thread::is_main_thread()) {
 		pending_controls.submit(SpxPendingControls::NEXT_FRAME);
@@ -256,8 +260,4 @@ void Spx::next_frame() {
 	if (_is_spx_engine_ready()) {
 		SPX_ENGINE->next_frame();
 	}
-}
-
-bool Spx::is_paused() {
-	return pending_controls.is_paused();
 }

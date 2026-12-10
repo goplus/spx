@@ -38,112 +38,6 @@
 #include "spx_res_mgr.h"
 
 // ============================================================================
-// Lifecycle Methods
-// ============================================================================
-
-void SpxTilemapparserMgr::on_destroy() {
-	destroy_all_tilemaps();
-}
-
-void SpxTilemapparserMgr::on_reset(int reset_code) {
-	destroy_all_tilemaps();
-}
-
-// ============================================================================
-// Main API
-// ============================================================================
-
-void SpxTilemapparserMgr::load_tilemap(GdString json_path) {
-	String path = SpxStr(json_path);
-	String engine_path = resMgr->_to_engine_path(path);
-
-	// Stage 1: Parse JSON -> Data Structure (handled by SpxTileMapData)
-	SpxTileMapData data;
-	if (!SpxTileMapData::parse_from_file(engine_path, data)) {
-		print_error("SpxTilemapparserMgr: Failed to parse tilemap JSON: " + engine_path);
-		return;
-	}
-
-	// Get tilemap name from JSON, or derive from path
-	// Priority: 1. JSON name field  2. Parent directory name  3. Filename basename
-	String tilemap_name = data.name;
-	if (tilemap_name.is_empty()) {
-		// Use parent directory name as tilemap name
-		// e.g., "tilemaps/map2/tilemap.json" -> "map2"
-		String dir_path = path.get_base_dir();
-		tilemap_name = dir_path.get_file();
-		if (tilemap_name.is_empty()) {
-			// Fallback to filename basename if no parent directory
-			tilemap_name = path.get_file().get_basename();
-		}
-	}
-
-	if (tilemap_layers.has(tilemap_name)) {
-		print_line("SpxTilemapparserMgr: Tilemap already loaded: " + tilemap_name);
-		return;
-	}
-
-	// Get base path for relative texture paths
-	String base_path = engine_path.get_base_dir();
-
-	// Stage 2: Data Structure -> Godot Objects (handled by this manager)
-	Ref<TileSet> tileset = _create_tileset(data.tileset, base_path);
-
-	Vector<ObjectID> layers;
-	for (int i = 0; i < data.layers.size(); i++) {
-		TileMapLayer *layer = _create_tilemap_layer(data.layers[i], tileset, data.node_offset);
-		Node *spx_root = get_spx_root();
-		if (spx_root != nullptr) {
-			spx_root->add_child(layer);
-		}
-		layers.push_back(layer->get_instance_id());
-	}
-
-	tilemap_layers[tilemap_name] = layers;
-}
-
-void SpxTilemapparserMgr::unload_tilemap(GdString name) {
-	String tilemap_name = SpxStr(name);
-
-	if (tilemap_layers.has(tilemap_name)) {
-		for (ObjectID id : tilemap_layers[tilemap_name]) {
-			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
-				layer->queue_free();
-			}
-		}
-		tilemap_layers.erase(tilemap_name);
-	}
-}
-
-void SpxTilemapparserMgr::destroy_all_tilemaps() {
-	for (const KeyValue<String, Vector<ObjectID>> &kv : tilemap_layers) {
-		for (ObjectID id : kv.value) {
-			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
-				layer->queue_free();
-			}
-		}
-	}
-	tilemap_layers.clear();
-}
-
-// ============================================================================
-// Query API
-// ============================================================================
-
-GdBool SpxTilemapparserMgr::has_tilemap(GdString name) {
-	String tilemap_name = SpxStr(name);
-	return tilemap_layers.has(tilemap_name);
-}
-
-GdInt SpxTilemapparserMgr::get_tilemap_layer_count(GdString name) {
-	String tilemap_name = SpxStr(name);
-	if (tilemap_layers.has(tilemap_name)) {
-		return tilemap_layers[tilemap_name].size();
-	}
-	return 0;
-}
-
-// ============================================================================
 // Godot Object Creation Methods
 // ============================================================================
 
@@ -262,4 +156,110 @@ TileMapLayer *SpxTilemapparserMgr::_create_tilemap_layer(const SpxTileMapLayerDa
 	}
 
 	return layer;
+}
+
+// ============================================================================
+// Lifecycle Methods
+// ============================================================================
+
+void SpxTilemapparserMgr::on_destroy() {
+	destroy_all_tilemaps();
+}
+
+void SpxTilemapparserMgr::on_reset(int reset_code) {
+	destroy_all_tilemaps();
+}
+
+// ============================================================================
+// Main API
+// ============================================================================
+
+void SpxTilemapparserMgr::load_tilemap(GdString json_path) {
+	String path = SpxStr(json_path);
+	String engine_path = resMgr->_to_engine_path(path);
+
+	// Stage 1: Parse JSON -> Data Structure (handled by SpxTileMapData)
+	SpxTileMapData data;
+	if (!SpxTileMapData::parse_from_file(engine_path, data)) {
+		print_error("SpxTilemapparserMgr: Failed to parse tilemap JSON: " + engine_path);
+		return;
+	}
+
+	// Get tilemap name from JSON, or derive from path
+	// Priority: 1. JSON name field  2. Parent directory name  3. Filename basename
+	String tilemap_name = data.name;
+	if (tilemap_name.is_empty()) {
+		// Use parent directory name as tilemap name
+		// e.g., "tilemaps/map2/tilemap.json" -> "map2"
+		String dir_path = path.get_base_dir();
+		tilemap_name = dir_path.get_file();
+		if (tilemap_name.is_empty()) {
+			// Fallback to filename basename if no parent directory
+			tilemap_name = path.get_file().get_basename();
+		}
+	}
+
+	if (tilemap_layers.has(tilemap_name)) {
+		print_line("SpxTilemapparserMgr: Tilemap already loaded: " + tilemap_name);
+		return;
+	}
+
+	// Get base path for relative texture paths
+	String base_path = engine_path.get_base_dir();
+
+	// Stage 2: Data Structure -> Godot Objects (handled by this manager)
+	Ref<TileSet> tileset = _create_tileset(data.tileset, base_path);
+
+	Vector<ObjectID> layers;
+	for (int i = 0; i < data.layers.size(); i++) {
+		TileMapLayer *layer = _create_tilemap_layer(data.layers[i], tileset, data.node_offset);
+		Node *spx_root = get_spx_root();
+		if (spx_root != nullptr) {
+			spx_root->add_child(layer);
+		}
+		layers.push_back(layer->get_instance_id());
+	}
+
+	tilemap_layers[tilemap_name] = layers;
+}
+
+void SpxTilemapparserMgr::unload_tilemap(GdString name) {
+	String tilemap_name = SpxStr(name);
+
+	if (tilemap_layers.has(tilemap_name)) {
+		for (ObjectID id : tilemap_layers[tilemap_name]) {
+			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
+				layer->queue_free();
+			}
+		}
+		tilemap_layers.erase(tilemap_name);
+	}
+}
+
+void SpxTilemapparserMgr::destroy_all_tilemaps() {
+	for (const KeyValue<String, Vector<ObjectID>> &kv : tilemap_layers) {
+		for (ObjectID id : kv.value) {
+			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
+				layer->queue_free();
+			}
+		}
+	}
+	tilemap_layers.clear();
+}
+
+// ============================================================================
+// Query API
+// ============================================================================
+
+GdBool SpxTilemapparserMgr::has_tilemap(GdString name) {
+	String tilemap_name = SpxStr(name);
+	return tilemap_layers.has(tilemap_name);
+}
+
+GdInt SpxTilemapparserMgr::get_tilemap_layer_count(GdString name) {
+	String tilemap_name = SpxStr(name);
+	if (tilemap_layers.has(tilemap_name)) {
+		return tilemap_layers[tilemap_name].size();
+	}
+	return 0;
 }

@@ -49,6 +49,55 @@
 #define SPX_REQUIRE_UI_RETURN(VALUE) \
 	SPX_UI_LOOKUP_RETURN(obj, __func__, VALUE)
 
+Control *SpxUiMgr::create_control(GdString path) {
+	const String path_str = SpxStr(path);
+	if (path_str.is_empty()) {
+		return nullptr;
+	}
+	Ref<PackedScene> scene = ResourceLoader::load(path_str);
+	if (scene.is_null()) {
+		print_error("Failed to load UI scene " + path_str);
+		return nullptr;
+	}
+	Node *root = scene->instantiate();
+	Control *control = Object::cast_to<Control>(root);
+	if (control == nullptr) {
+		if (root != nullptr) {
+			memdelete(root);
+		}
+		print_error("UI scene root must be a Control: " + path_str);
+	}
+	return control;
+}
+
+void SpxUiMgr::_clear_nodes(bool emit_destroyed, bool queue_controls) {
+	Vector<SpxUi *> nodes;
+	for (const auto &entry : id_objects) {
+		nodes.push_back(entry.value);
+	}
+	id_objects.clear();
+
+	for (SpxUi *node : nodes) {
+		if (node == nullptr) {
+			continue;
+		}
+
+		if (emit_destroyed) {
+			SPX_CALLBACK->func_on_ui_destroyed(node->get_gid());
+		}
+
+		Control *control = node->get_control_item();
+		node->detach_control_binding();
+		if (control != nullptr) {
+			if (queue_controls) {
+				control->queue_free();
+			}
+		}
+
+		memdelete(node);
+	}
+}
+
 void SpxUiMgr::_create_canvas_layer() {
 	canvas_layer = memnew(CanvasLayer);
 	canvas_layer->set_name("SpxUiMgr");
@@ -64,6 +113,69 @@ void SpxUiMgr::_release_canvas_layer() {
 	}
 	canvas_layer->queue_free();
 	canvas_layer = nullptr;
+}
+
+void SpxUiMgr::on_spx_ui_clicked(GdObj p_gid, ObjectID p_binding_id) {
+	SpxUi *node = get_node(p_gid);
+	if (node == nullptr || !node->owns_binding(p_binding_id)) {
+		return;
+	}
+	SPX_CALLBACK->func_on_ui_clicked(p_gid);
+}
+
+void SpxUiMgr::on_spx_ui_destroyed(GdObj p_gid, ObjectID p_binding_id) {
+	if (!Spx::is_initialized()) {
+		return;
+	}
+
+	SpxUi *node = get_node(p_gid);
+	if (node == nullptr || !node->owns_binding(p_binding_id)) {
+		return;
+	}
+
+	if (id_objects.erase(p_gid)) {
+		SPX_CALLBACK->func_on_ui_destroyed(p_gid);
+	}
+	node->detach_control_binding(p_binding_id);
+	memdelete(node);
+}
+
+void SpxUiMgr::on_awake() {
+	_create_canvas_layer();
+}
+
+void SpxUiMgr::on_destroy() {
+	_clear_nodes(false, false);
+	_release_canvas_layer();
+}
+
+void SpxUiMgr::on_reset(int reset_code) {
+	_clear_nodes(true, true);
+	_release_canvas_layer();
+	_create_canvas_layer();
+}
+
+SpxUi *SpxUiMgr::on_create_node(Control *control, GdInt type, bool is_attach) {
+	if (control == nullptr) {
+		return nullptr;
+	}
+	SpxUi *node = memnew(SpxUi);
+	if (is_attach) {
+		canvas_layer->add_child(control);
+	}
+	node->set_type(type);
+	node->set_gid(get_unique_id());
+	if (node->set_control_item(control, this) != OK) {
+		if (is_attach) {
+			canvas_layer->remove_child(control);
+			memdelete(control);
+		}
+		memdelete(node);
+		return nullptr;
+	}
+	id_objects[node->get_gid()] = node;
+	SPX_CALLBACK->func_on_ui_ready(node->get_gid());
+	return node;
 }
 
 SpxUi *SpxUiMgr::get_node(GdObj obj) {
@@ -109,116 +221,37 @@ ESpxUiType SpxUiMgr::get_node_type(Node *obj) {
 	return ESpxUiType::None;
 }
 
-void SpxUiMgr::on_spx_ui_clicked(GdObj p_gid, ObjectID p_binding_id) {
-	SpxUi *node = get_node(p_gid);
-	if (node == nullptr || !node->owns_binding(p_binding_id)) {
-		return;
-	}
-	SPX_CALLBACK->func_on_ui_clicked(p_gid);
-}
-
-void SpxUiMgr::on_spx_ui_destroyed(GdObj p_gid, ObjectID p_binding_id) {
-	if (!Spx::is_initialized()) {
-		return;
+GdObj SpxUiMgr::bind_node(GdObj obj, GdString rel_path) {
+	auto parent_node = get_node(obj);
+	if (parent_node == nullptr) {
+		print_line("bind_node error :can not find a node ", obj);
+		return NULL_OBJECT_ID;
 	}
 
-	SpxUi *node = get_node(p_gid);
-	if (node == nullptr || !node->owns_binding(p_binding_id)) {
-		return;
+	Control *parent_control = parent_node->get_control_item();
+	if (parent_control == nullptr) {
+		print_line("bind_node error : parent node was destroyed ", obj);
+		return NULL_OBJECT_ID;
 	}
 
-	if (id_objects.erase(p_gid)) {
-		SPX_CALLBACK->func_on_ui_destroyed(p_gid);
+	auto path = SpxStr(rel_path);
+	if (!parent_control->has_node(path)) {
+		print_line("bind_node error :can not find a child node ", obj, path);
+		return NULL_OBJECT_ID;
 	}
-	node->detach_control_binding(p_binding_id);
-	memdelete(node);
-}
 
-void SpxUiMgr::on_awake() {
-	_create_canvas_layer();
-}
-
-void SpxUiMgr::_clear_nodes(bool emit_destroyed, bool queue_controls) {
-	Vector<SpxUi *> nodes;
-	for (const auto &entry : id_objects) {
-		nodes.push_back(entry.value);
+	auto child = parent_control->get_node(path);
+	auto type = get_node_type(child);
+	if (type == ESpxUiType::None) {
+		print_line("bind_node error : unknown type ", obj, path);
+		return NULL_OBJECT_ID;
 	}
-	id_objects.clear();
 
-	for (SpxUi *node : nodes) {
-		if (node == nullptr) {
-			continue;
-		}
-
-		if (emit_destroyed) {
-			SPX_CALLBACK->func_on_ui_destroyed(node->get_gid());
-		}
-
-		Control *control = node->get_control_item();
-		node->detach_control_binding();
-		if (control != nullptr) {
-			if (queue_controls) {
-				control->queue_free();
-			}
-		}
-
-		memdelete(node);
+	auto node = on_create_node((Control *)child, (GdInt)type, false);
+	if (node == nullptr) {
+		return NULL_OBJECT_ID;
 	}
-}
-
-void SpxUiMgr::on_destroy() {
-	_clear_nodes(false, false);
-	_release_canvas_layer();
-}
-
-void SpxUiMgr::on_reset(int reset_code) {
-	_clear_nodes(true, true);
-	_release_canvas_layer();
-	_create_canvas_layer();
-}
-
-Control *SpxUiMgr::create_control(GdString path) {
-	const String path_str = SpxStr(path);
-	if (path_str.is_empty()) {
-		return nullptr;
-	}
-	Ref<PackedScene> scene = ResourceLoader::load(path_str);
-	if (scene.is_null()) {
-		print_error("Failed to load UI scene " + path_str);
-		return nullptr;
-	}
-	Node *root = scene->instantiate();
-	Control *control = Object::cast_to<Control>(root);
-	if (control == nullptr) {
-		if (root != nullptr) {
-			memdelete(root);
-		}
-		print_error("UI scene root must be a Control: " + path_str);
-	}
-	return control;
-}
-
-SpxUi *SpxUiMgr::on_create_node(Control *control, GdInt type, bool is_attach) {
-	if (control == nullptr) {
-		return nullptr;
-	}
-	SpxUi *node = memnew(SpxUi);
-	if (is_attach) {
-		canvas_layer->add_child(control);
-	}
-	node->set_type(type);
-	node->set_gid(get_unique_id());
-	if (node->set_control_item(control, this) != OK) {
-		if (is_attach) {
-			canvas_layer->remove_child(control);
-			memdelete(control);
-		}
-		memdelete(node);
-		return nullptr;
-	}
-	id_objects[node->get_gid()] = node;
-	SPX_CALLBACK->func_on_ui_ready(node->get_gid());
-	return node;
+	return node->get_gid();
 }
 
 #define CREATE_UI_NODE(TYPE)                                      \
@@ -290,52 +323,9 @@ GdBool SpxUiMgr::destroy_node(GdObj obj) {
 	return true;
 }
 
-GdObj SpxUiMgr::bind_node(GdObj obj, GdString rel_path) {
-	auto parent_node = get_node(obj);
-	if (parent_node == nullptr) {
-		print_line("bind_node error :can not find a node ", obj);
-		return NULL_OBJECT_ID;
-	}
-
-	Control *parent_control = parent_node->get_control_item();
-	if (parent_control == nullptr) {
-		print_line("bind_node error : parent node was destroyed ", obj);
-		return NULL_OBJECT_ID;
-	}
-
-	auto path = SpxStr(rel_path);
-	if (!parent_control->has_node(path)) {
-		print_line("bind_node error :can not find a child node ", obj, path);
-		return NULL_OBJECT_ID;
-	}
-
-	auto child = parent_control->get_node(path);
-	auto type = get_node_type(child);
-	if (type == ESpxUiType::None) {
-		print_line("bind_node error : unknown type ", obj, path);
-		return NULL_OBJECT_ID;
-	}
-
-	auto node = on_create_node((Control *)child, (GdInt)type, false);
-	if (node == nullptr) {
-		return NULL_OBJECT_ID;
-	}
-	return node->get_gid();
-}
-
 GdInt SpxUiMgr::get_type(GdObj obj) {
 	SPX_REQUIRE_UI_RETURN(0)
 	return node->get_type();
-}
-
-void SpxUiMgr::set_interactable(GdObj obj, GdBool interactable) {
-	SPX_REQUIRE_UI_VOID()
-	node->set_interactable(interactable);
-}
-
-GdBool SpxUiMgr::get_interactable(GdObj obj) {
-	SPX_REQUIRE_UI_RETURN(false)
-	return node->is_interactable();
 }
 
 void SpxUiMgr::set_text(GdObj obj, GdString text) {
@@ -364,19 +354,40 @@ void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor 
 	monitor->set_items(SpxStr(label), values, color);
 }
 
+// Range updates from game state must not emit user-input signals.
+void SpxUiMgr::set_range(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value) {
+	SPX_REQUIRE_UI_VOID();
+	auto range = Object::cast_to<Range>(node->get_control());
+	ERR_FAIL_NULL(range);
+	const bool blocked = range->is_blocking_signals();
+	range->set_block_signals(true);
+	range->set_min(minimum);
+	range->set_max(maximum);
+	range->set_step(step);
+	range->set_value_no_signal(value);
+	range->set_block_signals(blocked);
+}
+
+GdFloat SpxUiMgr::get_range_value(GdObj obj) {
+	SPX_REQUIRE_UI_RETURN(0);
+	auto range = Object::cast_to<Range>(node->get_control());
+	ERR_FAIL_NULL_V(range, 0);
+	return range->get_value();
+}
+
 GdString SpxUiMgr::get_text(GdObj obj) {
 	SPX_REQUIRE_UI_RETURN(GdString())
 	return node->get_text();
 }
 
-void SpxUiMgr::set_rect(GdObj obj, GdRect2 rect) {
+void SpxUiMgr::set_texture(GdObj obj, GdString path) {
 	SPX_REQUIRE_UI_VOID()
-	node->set_rect(rect);
+	node->set_texture(path);
 }
 
-GdRect2 SpxUiMgr::get_rect(GdObj obj) {
-	SPX_REQUIRE_UI_RETURN(GdRect2())
-	return node->get_rect();
+GdString SpxUiMgr::get_texture(GdObj obj) {
+	SPX_REQUIRE_UI_RETURN(nullptr)
+	return node->get_texture();
 }
 
 void SpxUiMgr::set_color(GdObj obj, GdColor color) {
@@ -394,26 +405,6 @@ void SpxUiMgr::set_font_size(GdObj obj, GdInt size) {
 	node->set_font_size(size);
 }
 
-void SpxUiMgr::set_font_preferences(GdObj obj, GdArray preferences) {
-	SPX_REQUIRE_UI_VOID()
-	Control *control = node->get_control();
-	ERR_FAIL_NULL(control);
-	const Ref<Font> font = SpxEngine::get_singleton()->get_res()->get_monitor_font(preferences);
-	if (font.is_null()) {
-		return;
-	}
-
-	// Theme resources in the monitor prefab may be shared between instances.
-	Ref<Theme> theme = control->get_theme();
-	if (theme.is_valid()) {
-		theme = theme->duplicate();
-	} else {
-		theme.instantiate();
-	}
-	theme->set_default_font(font);
-	control->set_theme(theme);
-}
-
 GdInt SpxUiMgr::get_font_size(GdObj obj) {
 	SPX_REQUIRE_UI_RETURN(0)
 	return node->get_font_size();
@@ -429,14 +420,24 @@ GdBool SpxUiMgr::get_visible(GdObj obj) {
 	return node->get_visible();
 }
 
-void SpxUiMgr::set_texture(GdObj obj, GdString path) {
+void SpxUiMgr::set_interactable(GdObj obj, GdBool interactable) {
 	SPX_REQUIRE_UI_VOID()
-	node->set_texture(path);
+	node->set_interactable(interactable);
 }
 
-GdString SpxUiMgr::get_texture(GdObj obj) {
-	SPX_REQUIRE_UI_RETURN(nullptr)
-	return node->get_texture();
+GdBool SpxUiMgr::get_interactable(GdObj obj) {
+	SPX_REQUIRE_UI_RETURN(false)
+	return node->is_interactable();
+}
+
+void SpxUiMgr::set_rect(GdObj obj, GdRect2 rect) {
+	SPX_REQUIRE_UI_VOID()
+	node->set_rect(rect);
+}
+
+GdRect2 SpxUiMgr::get_rect(GdObj obj) {
+	SPX_REQUIRE_UI_RETURN(GdRect2())
+	return node->get_rect();
 }
 
 GdInt SpxUiMgr::get_layout_direction(GdObj obj) {
@@ -534,23 +535,22 @@ void SpxUiMgr::set_flip(GdObj obj, GdBool horizontal, GdBool is_flip) {
 	node->set_flip(horizontal, is_flip);
 }
 
-// Range updates from game state must not emit user-input signals.
-void SpxUiMgr::set_range(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value) {
-	SPX_REQUIRE_UI_VOID();
-	auto range = Object::cast_to<Range>(node->get_control());
-	ERR_FAIL_NULL(range);
-	const bool blocked = range->is_blocking_signals();
-	range->set_block_signals(true);
-	range->set_min(minimum);
-	range->set_max(maximum);
-	range->set_step(step);
-	range->set_value_no_signal(value);
-	range->set_block_signals(blocked);
-}
+void SpxUiMgr::set_font_preferences(GdObj obj, GdArray preferences) {
+	SPX_REQUIRE_UI_VOID()
+	Control *control = node->get_control();
+	ERR_FAIL_NULL(control);
+	const Ref<Font> font = SpxEngine::get_singleton()->get_res()->get_monitor_font(preferences);
+	if (font.is_null()) {
+		return;
+	}
 
-GdFloat SpxUiMgr::get_range_value(GdObj obj) {
-	SPX_REQUIRE_UI_RETURN(0);
-	auto range = Object::cast_to<Range>(node->get_control());
-	ERR_FAIL_NULL_V(range, 0);
-	return range->get_value();
+	// Theme resources in the monitor prefab may be shared between instances.
+	Ref<Theme> theme = control->get_theme();
+	if (theme.is_valid()) {
+		theme = theme->duplicate();
+	} else {
+		theme.instantiate();
+	}
+	theme->set_default_font(font);
+	control->set_theme(theme);
 }

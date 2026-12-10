@@ -138,23 +138,6 @@ bool SpxSprite::_set_svg_raster_scale(int p_raster_scale) {
 	return true;
 }
 
-int SpxSprite::_get_required_raster_scale() {
-	if (anim2d == nullptr) {
-		return 1;
-	}
-
-	Vector2 screen_scale = get_global_transform().get_scale() * _render_scale;
-	SpxEngine *engine = SpxEngine::get_singleton();
-	if (engine != nullptr) {
-		SpxCameraMgr *camera_mgr = engine->get_camera();
-		if (camera_mgr != nullptr) {
-			screen_scale *= camera_mgr->get_camera_zoom();
-		}
-	}
-
-	return SpxSvgCache::raster_scale(screen_scale);
-}
-
 void SpxSprite::_update_frame_transform() {
 	if (anim2d == nullptr) {
 		return;
@@ -195,4 +178,21 @@ void SpxSprite::_update_current_frame_shader_uv_rect() {
 	}
 	const Rect2 uv = spx_get_animation_frame_uv_rect(anim2d->get_sprite_frames(), anim2d->get_animation(), anim2d->get_frame());
 	material->set_shader_parameter(SNAME("atlas_uv_rect2"), Vector4(uv.position.x, uv.position.y, uv.size.x, uv.size.y));
+}
+
+int SpxSprite::_get_required_raster_scale() {
+	if (anim2d == nullptr) {
+		return 1;
+	}
+
+	Vector2 screen_scale = get_global_transform().get_scale() * _render_scale;
+	SpxEngine *engine = SpxEngine::get_singleton();
+	if (engine != nullptr) {
+		SpxCameraMgr *camera_mgr = engine->get_camera();
+		if (camera_mgr != nullptr) {
+			screen_scale *= camera_mgr->get_camera_zoom();
+		}
+	}
+
+	return SpxSvgCache::raster_scale(screen_scale);
 }

@@ -38,6 +38,14 @@
 #include "spx_res_mgr.h"
 #include "spx_sprite_mgr.h"
 
+void SpxSprite::set_texture_atlas(GdString p_path, GdRect2 p_region) {
+	set_texture_atlas_direct(p_path, p_region, false);
+}
+
+void SpxSprite::set_texture(GdString p_path) {
+	set_texture_direct(p_path, false);
+}
+
 void SpxSprite::set_texture_atlas_direct(GdString p_path, GdRect2 p_region, GdBool p_direct) {
 	ERR_FAIL_NULL_MSG(anim2d,
 			"SpxSprite: AnimatedSprite2D component is missing.");
@@ -73,14 +81,6 @@ void SpxSprite::set_texture_direct(GdString p_path, GdBool p_direct) {
 	PreparedVisual visual;
 	_prepare_texture(texture, source, visual);
 	_commit_visual(visual);
-}
-
-void SpxSprite::set_texture_atlas(GdString p_path, GdRect2 p_region) {
-	set_texture_atlas_direct(p_path, p_region, false);
-}
-
-void SpxSprite::set_texture(GdString p_path) {
-	set_texture_direct(p_path, false);
 }
 
 GdString SpxSprite::get_texture() {

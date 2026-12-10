@@ -50,6 +50,38 @@ SpxUi::~SpxUi() {
 	detach_control_binding();
 }
 
+SpxControl *SpxUi::get_control() {
+	return get_control_item();
+}
+
+SpxLabel *SpxUi::get_label(){
+	GET_SPX_CONTROL_TYPE(Label)
+}
+
+SpxImage *SpxUi::get_image(){
+	GET_SPX_CONTROL_TYPE(Image)
+}
+
+SpxButton *SpxUi::get_button(){
+	GET_SPX_CONTROL_TYPE(Button)
+}
+
+SpxToggle *SpxUi::get_toggle(){
+	GET_SPX_CONTROL_TYPE(Toggle)
+}
+
+SpxInput *SpxUi::get_input() {
+	GET_SPX_CONTROL_TYPE(Input)
+}
+
+SpxSlider *SpxUi::get_slider() {
+	GET_SPX_CONTROL_TYPE(Slider)
+}
+
+void SpxUi::set_type(GdInt etype) {
+	type = etype;
+}
+
 Control *SpxUi::get_control_item() const {
 	return Object::cast_to<Control>(ObjectDB::get_instance(control_id));
 }
@@ -94,38 +126,6 @@ bool SpxUi::owns_binding(ObjectID p_binding_id) const {
 	return binding_id.is_valid() && binding_id == p_binding_id;
 }
 
-SpxControl *SpxUi::get_control() {
-	return get_control_item();
-}
-
-SpxLabel *SpxUi::get_label(){
-	GET_SPX_CONTROL_TYPE(Label)
-}
-
-SpxImage *SpxUi::get_image(){
-	GET_SPX_CONTROL_TYPE(Image)
-}
-
-SpxButton *SpxUi::get_button(){
-	GET_SPX_CONTROL_TYPE(Button)
-}
-
-SpxToggle *SpxUi::get_toggle(){
-	GET_SPX_CONTROL_TYPE(Toggle)
-}
-
-SpxInput *SpxUi::get_input() {
-	GET_SPX_CONTROL_TYPE(Input)
-}
-
-SpxSlider *SpxUi::get_slider() {
-	GET_SPX_CONTROL_TYPE(Slider)
-}
-
-void SpxUi::set_type(GdInt etype) {
-	type = etype;
-}
-
 void SpxUi::set_gid(GdObj id) {
 	gid = id;
 }
@@ -152,46 +152,6 @@ void SpxUi::set_interactable(GdBool interactable) {
 
 GdBool SpxUi::is_interactable() {
 	return true;
-}
-
-void SpxUi::set_rect(GdRect2 rect) {
-	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
-	node->set_rect(rect);
-}
-
-GdRect2 SpxUi::get_rect() {
-	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, GdRect2())
-	return node->get_rect();
-}
-
-void SpxUi::set_color(GdColor color) {
-	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
-	node->set_self_modulate(color);
-}
-
-GdColor SpxUi::get_color() {
-	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, GdColor())
-	return node->get_self_modulate();
-}
-
-void SpxUi::set_font_size(GdInt size) {
-	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
-	node->add_theme_font_size_override(UI_DEFAULT_THEME_NAME, size);
-}
-
-GdInt SpxUi::get_font_size() {
-	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, 0)
-	return node->get_theme_font_size(UI_DEFAULT_THEME_NAME);
-}
-
-void SpxUi::set_visible(GdBool visible) {
-	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
-	node->set_visible(visible);
-}
-
-GdBool SpxUi::get_visible() {
-	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, false)
-	return node->is_visible();
 }
 
 void SpxUi::set_text(GdString text) {
@@ -270,6 +230,46 @@ GdString SpxUi::get_text() {
 			break;
 	}
 	return SpxReturnStr(value);
+}
+
+void SpxUi::set_rect(GdRect2 rect) {
+	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
+	node->set_rect(rect);
+}
+
+GdRect2 SpxUi::get_rect() {
+	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, GdRect2())
+	return node->get_rect();
+}
+
+void SpxUi::set_color(GdColor color) {
+	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
+	node->set_self_modulate(color);
+}
+
+GdColor SpxUi::get_color() {
+	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, GdColor())
+	return node->get_self_modulate();
+}
+
+void SpxUi::set_font_size(GdInt size) {
+	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
+	node->add_theme_font_size_override(UI_DEFAULT_THEME_NAME, size);
+}
+
+GdInt SpxUi::get_font_size() {
+	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, 0)
+	return node->get_theme_font_size(UI_DEFAULT_THEME_NAME);
+}
+
+void SpxUi::set_visible(GdBool visible) {
+	SPX_UI_CONTROL_LOOKUP_VOID(__func__)
+	node->set_visible(visible);
+}
+
+GdBool SpxUi::get_visible() {
+	SPX_UI_CONTROL_LOOKUP_RETURN(__func__, false)
+	return node->is_visible();
 }
 
 void SpxUi::set_texture(GdString path) {
@@ -362,20 +362,20 @@ void SpxUi::set_scale(GdVec2 value) {
 	get_control()->set_scale(value);
 }
 
-GdVec2 SpxUi::get_size() {
-	return get_control()->get_size();
-}
-
-void SpxUi::set_size(GdVec2 value) {
-	get_control()->set_size(value);
-}
-
 GdVec2 SpxUi::get_position() {
 	return get_control()->get_position();
 }
 
 void SpxUi::set_position(GdVec2 value) {
 	get_control()->set_position(value);
+}
+
+GdVec2 SpxUi::get_size() {
+	return get_control()->get_size();
+}
+
+void SpxUi::set_size(GdVec2 value) {
+	get_control()->set_size(value);
 }
 
 GdVec2 SpxUi::get_global_position() {

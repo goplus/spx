@@ -76,6 +76,15 @@ void SpxSceneMgr::_export_vp_png(SubViewport *viewport) {
 	viewport->queue_free();
 }
 
+void SpxSceneMgr::_clear_pure_sprites() {
+	for (const auto &pair : id_pure_sprites) {
+		if (Node *node = Object::cast_to<Node>(ObjectDB::get_instance(pair.value))) {
+			node->queue_free();
+		}
+	}
+	id_pure_sprites.clear();
+}
+
 void SpxSceneMgr::on_awake() {
 	pure_sprite_root = memnew(Node2D);
 	pure_sprite_root->set_name("pure_sprite_root");
@@ -109,44 +118,6 @@ void SpxSceneMgr::on_destroy() {
 void SpxSceneMgr::on_reset(int reset_code) {
 	_cancel_export();
 	clear_pure_sprites();
-}
-
-void SpxSceneMgr::_clear_pure_sprites() {
-	for (const auto &pair : id_pure_sprites) {
-		if (Node *node = Object::cast_to<Node>(ObjectDB::get_instance(pair.value))) {
-			node->queue_free();
-		}
-	}
-	id_pure_sprites.clear();
-}
-
-void SpxSceneMgr::clear_pure_sprites() {
-	_clear_pure_sprites();
-	if (pure_sprite_root) {
-		pure_sprite_root->queue_free();
-		pure_sprite_root = memnew(Node2D);
-		pure_sprite_root->set_name("pure_sprite_root");
-		get_spx_root()->add_child(pure_sprite_root);
-	}
-}
-
-void SpxSceneMgr::create_pure_sprite(GdString texture_path, GdVec2 pos, GdInt zindex) {
-	if (pure_sprite_root == nullptr) {
-		return;
-	}
-	create_render_sprite(texture_path, pos, 0, GdVec2(1, 1), zindex, GdVec2(0, 0));
-}
-
-void SpxSceneMgr::destroy_pure_sprite(GdObj id) {
-	const auto *entry = id_pure_sprites.find(id);
-	if (!entry) {
-		return;
-	}
-	Node *node = Object::cast_to<Node>(ObjectDB::get_instance(entry->value()));
-	id_pure_sprites.erase(id);
-	if (node) {
-		node->queue_free();
-	}
 }
 
 void SpxSceneMgr::collect_sortable_sprites(Vector<ISortableSprite *> &out) {
@@ -243,6 +214,51 @@ void SpxSceneMgr::export_scene_as_png(Node *root) {
 	// Pending snapshots must not affect authored scene bounds.
 	get_spx_root()->add_child(viewport, false, Node::INTERNAL_MODE_BACK);
 	_request_export(viewport);
+}
+
+void SpxSceneMgr::change_scene_to_file(GdString path) {
+	get_tree()->change_scene_to_file(SpxStr(path));
+}
+
+void SpxSceneMgr::destroy_all_sprites() {
+	spriteMgr->destroy_all_sprites();
+}
+
+GdInt SpxSceneMgr::reload_current_scene() {
+	return get_tree()->reload_current_scene();
+}
+
+void SpxSceneMgr::unload_current_scene() {
+	get_tree()->unload_current_scene();
+}
+
+void SpxSceneMgr::clear_pure_sprites() {
+	_clear_pure_sprites();
+	if (pure_sprite_root) {
+		pure_sprite_root->queue_free();
+		pure_sprite_root = memnew(Node2D);
+		pure_sprite_root->set_name("pure_sprite_root");
+		get_spx_root()->add_child(pure_sprite_root);
+	}
+}
+
+void SpxSceneMgr::create_pure_sprite(GdString texture_path, GdVec2 pos, GdInt zindex) {
+	if (pure_sprite_root == nullptr) {
+		return;
+	}
+	create_render_sprite(texture_path, pos, 0, GdVec2(1, 1), zindex, GdVec2(0, 0));
+}
+
+void SpxSceneMgr::destroy_pure_sprite(GdObj id) {
+	const auto *entry = id_pure_sprites.find(id);
+	if (!entry) {
+		return;
+	}
+	Node *node = Object::cast_to<Node>(ObjectDB::get_instance(entry->value()));
+	id_pure_sprites.erase(id);
+	if (node) {
+		node->queue_free();
+	}
 }
 
 GdObj SpxSceneMgr::create_render_sprite(GdString texture_path, GdVec2 pos, GdFloat degree, GdVec2 scale, GdInt zindex, GdVec2 pivot) {
@@ -364,20 +380,4 @@ GdObj SpxSceneMgr::create_static_sprite(GdString texture_path, GdVec2 pos, GdFlo
 	pure_sprite_root->add_child(static_body);
 
 	return id;
-}
-
-void SpxSceneMgr::destroy_all_sprites() {
-	spriteMgr->destroy_all_sprites();
-}
-
-void SpxSceneMgr::change_scene_to_file(GdString path) {
-	get_tree()->change_scene_to_file(SpxStr(path));
-}
-
-GdInt SpxSceneMgr::reload_current_scene() {
-	return get_tree()->reload_current_scene();
-}
-
-void SpxSceneMgr::unload_current_scene() {
-	get_tree()->unload_current_scene();
 }

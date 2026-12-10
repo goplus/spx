@@ -36,14 +36,14 @@ GdInt SpxManager::get_unique_id() {
 	return SpxEngine::get_singleton()->get_unique_id();
 }
 
+SceneTree *SpxManager::get_tree() {
+	return SpxEngine::get_singleton()->get_tree();
+}
+
 Window *SpxManager::get_root() {
 	return SpxEngine::get_singleton()->get_root();
 }
 
 Node *SpxManager::get_spx_root() {
 	return SpxEngine::get_singleton()->get_spx_root();
-}
-
-SceneTree *SpxManager::get_tree() {
-	return SpxEngine::get_singleton()->get_tree();
 }

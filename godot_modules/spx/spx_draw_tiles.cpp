@@ -151,24 +151,6 @@ void SpxDrawTiles::_ready() {
 	update_default_collision_rect();
 }
 
-void SpxDrawTiles::update_default_collision_rect() {
-	auto halfSize = default_cell_size.x / 2;
-	default_collision_rect = {
-		Vector2(-halfSize, -halfSize),
-		Vector2(halfSize, -halfSize),
-		Vector2(halfSize, halfSize),
-		Vector2(-halfSize, halfSize)
-	};
-}
-
-void SpxDrawTiles::set_tile_size(int size) {
-	default_cell_size = Vector2(size, size);
-	update_default_collision_rect();
-	if (shared_tile_set.is_valid()) {
-		shared_tile_set->set_tile_size(default_cell_size);
-	}
-}
-
 void SpxDrawTiles::_draw() {
 	if (exit_editor) {
 		return;
@@ -245,10 +227,35 @@ void SpxDrawTiles::input(const Ref<InputEvent> &p_event) {
 	}
 }
 
+void SpxDrawTiles::update_default_collision_rect() {
+	auto halfSize = default_cell_size.x / 2;
+	default_collision_rect = {
+		Vector2(-halfSize, -halfSize),
+		Vector2(halfSize, -halfSize),
+		Vector2(halfSize, halfSize),
+		Vector2(-halfSize, halfSize)
+	};
+}
+
 // spx interface
 void SpxDrawTiles::set_layer_index_spx(GdInt index) {
 	axis_flipped = true;
 	set_layer_index(index);
+}
+
+void SpxDrawTiles::set_tile_texture_spx(GdString texture_path, const Vector<Vector2> *collision_points) {
+	String path = SpxStr(texture_path);
+	Ref<Texture2D> tex;
+	if (path_cached_textures_bimap.has_key(path)) {
+		tex = path_cached_textures_bimap.get_value(path);
+	} else {
+		tex = resMgr->load_texture(path, true);
+		if (tex.is_valid()) {
+			path_cached_textures_bimap.insert(path, tex);
+		}
+	}
+
+	set_texture_with_collision_points(tex, collision_points);
 }
 
 void SpxDrawTiles::place_tiles_spx(GdArray positions, GdString texture_path) {
@@ -296,6 +303,10 @@ void SpxDrawTiles::erase_tile_spx(GdVec2 pos, GdInt layer_index) {
 	}
 }
 
+void SpxDrawTiles::erase_tile_spx(GdVec2 pos) {
+	place_or_erase_tile(spx_to_godot_vec2(pos), true);
+}
+
 GdString SpxDrawTiles::get_tile_spx(GdVec2 pos, GdInt layer_index) {
 	if (layer_index == -1) {
 		layer_index = max_layer_index;
@@ -315,59 +326,12 @@ GdString SpxDrawTiles::get_tile_spx(GdVec2 pos) {
 	return get_tile_spx(pos, current_layer_index);
 }
 
-void SpxDrawTiles::set_tile_texture_spx(GdString texture_path, const Vector<Vector2> *collision_points) {
-	String path = SpxStr(texture_path);
-	Ref<Texture2D> tex;
-	if (path_cached_textures_bimap.has_key(path)) {
-		tex = path_cached_textures_bimap.get_value(path);
-	} else {
-		tex = resMgr->load_texture(path, true);
-		if (tex.is_valid()) {
-			path_cached_textures_bimap.insert(path, tex);
-		}
+void SpxDrawTiles::set_tile_size(int size) {
+	default_cell_size = Vector2(size, size);
+	update_default_collision_rect();
+	if (shared_tile_set.is_valid()) {
+		shared_tile_set->set_tile_size(default_cell_size);
 	}
-
-	set_texture_with_collision_points(tex, collision_points);
-}
-
-void SpxDrawTiles::erase_tile_spx(GdVec2 pos) {
-	place_or_erase_tile(spx_to_godot_vec2(pos), true);
-}
-
-void SpxDrawTiles::_place_tiles_bulk_spx(GdArray positions) {
-	if (!positions) {
-		return;
-	}
-	auto len = positions->size;
-	if (len <= 0) {
-		return;
-	}
-	const float *position_data = SpxAbi::get_array<float>(positions, 0);
-	if (position_data == nullptr) {
-		return;
-	}
-
-	TileMapLayer *layer = _get_layer(current_layer_index);
-	if (!layer) {
-		return;
-	}
-
-	int source_id = _get_or_create_source_id(current_texture);
-	if (source_id == TileSet::INVALID_SOURCE) {
-		return;
-	}
-
-	for (int i = 0; i + 1 < len; i += 2) {
-		Vector2 pos = { position_data[i], position_data[i + 1] };
-		Vector2 local_pos = layer->to_local(spx_to_godot_vec2(pos));
-		Vector2i coords = layer->local_to_map(local_pos);
-
-		layer->set_cell(coords, source_id, default_atlas_coord, 0);
-	}
-}
-
-void SpxDrawTiles::_place_tile_spx(GdVec2 pos) {
-	place_or_erase_tile(spx_to_godot_vec2(pos), false);
 }
 
 void SpxDrawTiles::set_layer_index(int index) {
@@ -629,6 +593,42 @@ String SpxDrawTiles::_get_tile_texture_path(TileMapLayer *layer, const Vector2i 
 	}
 
 	return "";
+}
+
+void SpxDrawTiles::_place_tiles_bulk_spx(GdArray positions) {
+	if (!positions) {
+		return;
+	}
+	auto len = positions->size;
+	if (len <= 0) {
+		return;
+	}
+	const float *position_data = SpxAbi::get_array<float>(positions, 0);
+	if (position_data == nullptr) {
+		return;
+	}
+
+	TileMapLayer *layer = _get_layer(current_layer_index);
+	if (!layer) {
+		return;
+	}
+
+	int source_id = _get_or_create_source_id(current_texture);
+	if (source_id == TileSet::INVALID_SOURCE) {
+		return;
+	}
+
+	for (int i = 0; i + 1 < len; i += 2) {
+		Vector2 pos = { position_data[i], position_data[i + 1] };
+		Vector2 local_pos = layer->to_local(spx_to_godot_vec2(pos));
+		Vector2i coords = layer->local_to_map(local_pos);
+
+		layer->set_cell(coords, source_id, default_atlas_coord, 0);
+	}
+}
+
+void SpxDrawTiles::_place_tile_spx(GdVec2 pos) {
+	place_or_erase_tile(spx_to_godot_vec2(pos), false);
 }
 
 void SpxDrawTiles::_destroy_layers() {
