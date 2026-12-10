@@ -381,7 +381,8 @@ static void glyph_traverse_func(void* closure, plutovg_path_command_t command, c
         plutovg_path_cubic_to(path, points[0].x, points[0].y, points[1].x, points[1].y, points[2].x, points[2].y);
         break;
     case PLUTOVG_PATH_COMMAND_CLOSE:
-        assert(false);
+        plutovg_path_close(path);
+        break;
     }
 }
 
@@ -415,16 +416,22 @@ static float plutovg_font_face_traverse_glyph_index_path(plutovg_font_face_t* fa
 
     plutovg_point_t points[3];
     plutovg_point_t current_point = {0, 0};
+    plutovg_point_t contour_start_point = {0, 0};
+    bool has_contour = false;
     glyph_t* glyph = plutovg_font_face_get_glyph_index(face, glyph_index);
     if(glyph == NULL)
         return 0.f;
     for(int i = 0; i < glyph->nvertices; i++) {
         switch(glyph->vertices[i].type) {
         case STBTT_vmove:
+            if(has_contour)
+                traverse_func(closure, PLUTOVG_PATH_COMMAND_CLOSE, &contour_start_point, 1);
             points[0].x = glyph->vertices[i].x;
             points[0].y = glyph->vertices[i].y;
             current_point = points[0];
             plutovg_matrix_map_points(&matrix, points, points, 1);
+            contour_start_point = points[0];
+            has_contour = true;
             traverse_func(closure, PLUTOVG_PATH_COMMAND_MOVE_TO, points, 1);
             break;
         case STBTT_vline:
@@ -460,6 +467,8 @@ static float plutovg_font_face_traverse_glyph_index_path(plutovg_font_face_t* fa
             assert(false);
         }
     }
+    if(has_contour)
+        traverse_func(closure, PLUTOVG_PATH_COMMAND_CLOSE, &contour_start_point, 1);
 
     return glyph->advance_width * scale;
 }

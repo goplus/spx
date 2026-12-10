@@ -494,6 +494,75 @@ TEST_CASE("[SPX] PlutoVG rejects out-of-range SVG-in-OT glyph data") {
 	plutovg_font_face_destroy(face);
 }
 
+struct GlyphContourObservation {
+	int moves = 0;
+	int closes = 0;
+	bool contour_open = false;
+	bool command_order_valid = true;
+};
+
+static void observe_glyph_contours(void *closure, plutovg_path_command_t command, const plutovg_point_t *points, int npoints) {
+	auto *observation = static_cast<GlyphContourObservation *>(closure);
+	(void)points;
+	(void)npoints;
+	switch (command) {
+		case PLUTOVG_PATH_COMMAND_MOVE_TO:
+			observation->command_order_valid &= !observation->contour_open;
+			observation->contour_open = true;
+			observation->moves++;
+			break;
+		case PLUTOVG_PATH_COMMAND_LINE_TO:
+		case PLUTOVG_PATH_COMMAND_CUBIC_TO:
+			observation->command_order_valid &= observation->contour_open;
+			break;
+		case PLUTOVG_PATH_COMMAND_CLOSE:
+			observation->command_order_valid &= observation->contour_open;
+			observation->contour_open = false;
+			observation->closes++;
+			break;
+	}
+}
+
+TEST_CASE("[SPX] PlutoVG closes every font glyph contour") {
+	const String font_path = TestSpxData::get_path("fonts/lunasvg_kerning.ttf");
+	plutovg_font_face_t *face = plutovg_font_face_load_from_file(font_path.utf8().get_data(), 0);
+	REQUIRE(face != nullptr);
+
+	for (plutovg_codepoint_t codepoint : { plutovg_codepoint_t('A'), plutovg_codepoint_t('V') }) {
+		plutovg_path_t *path = plutovg_path_create();
+		REQUIRE(path != nullptr);
+		CHECK(plutovg_font_face_get_glyph_path(face, 40, 0, 0, codepoint, path) > 0);
+		GlyphContourObservation observation;
+		plutovg_path_traverse(path, observe_glyph_contours, &observation);
+		CHECK(observation.moves > 0);
+		CHECK(observation.closes == observation.moves);
+		CHECK_FALSE(observation.contour_open);
+		CHECK(observation.command_order_valid);
+		plutovg_path_destroy(path);
+	}
+
+	plutovg_font_face_destroy(face);
+}
+
+TEST_CASE("[SPX] PlutoVG keeps geometrically closed SVG paths open without closepath") {
+	struct PathCase {
+		const char *data;
+		bool has_closepath;
+	};
+	for (const PathCase &path_case : { PathCase{ "M0 0L10 0L0 0", false }, PathCase{ "M0 0L10 0L0 0Z", true } }) {
+		plutovg_path_t *path = plutovg_path_create();
+		REQUIRE(path != nullptr);
+		REQUIRE(plutovg_path_parse(path, path_case.data, -1));
+		GlyphContourObservation observation;
+		plutovg_path_traverse(path, observe_glyph_contours, &observation);
+		CHECK(observation.moves == 1);
+		CHECK(observation.closes == (path_case.has_closepath ? 1 : 0));
+		CHECK(observation.contour_open != path_case.has_closepath);
+		CHECK(observation.command_order_valid);
+		plutovg_path_destroy(path);
+	}
+}
+
 TEST_CASE("[SPX] LunaSVG renders adjacent embedded SVG glyphs inside one shaped run") {
 	LunaSVGTextConfigurationReset reset;
 	const String font_path = TestSpxData::get_path("fonts/twitter_color_emoji/TwitterColorEmoji-SVGinOT.ttf");
