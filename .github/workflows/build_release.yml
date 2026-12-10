@@ -173,7 +173,7 @@ jobs:
     if: needs.plan-release.outputs.runtime_state == 'missing' && needs.plan-release.outputs.engine_state == 'build'
     # Pin the canonical workflow implementation independently from the Godot
     # source identity supplied by runtime.lock through godot_ref below.
-    uses: goplus/godot/.github/workflows/release_builds.yml@38d394da33cc5ea7bfbfa78a4df9b22268812c41
+    uses: goplus/godot/.github/workflows/release_builds.yml@169e8dcd149f3188cef2e194e4a5d3d279777495
     with:
       runtime_version: ${{ needs.plan-release.outputs.runtime_version }}
       runtime_abi: ${{ needs.plan-release.outputs.runtime_abi }}

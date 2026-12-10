@@ -6,7 +6,7 @@ on:
       release_tag:
         description: 'Keep the prefilled SPX tag. You can leave it blank for publish-dev-npm.'
         required: false
-        default: &default_release_tag 'v4.0.4'
+        default: &default_release_tag 'v4.0.5'
         type: string
       reuse_engine_version:
         description: 'Optional published runtime version whose verified engine assets should be reused'
