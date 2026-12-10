@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  test_spx_collision_debug_overlay.h                                  */
+/*  test_spx_collision_debug_overlay.h                                    */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
