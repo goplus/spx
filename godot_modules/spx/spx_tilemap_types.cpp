@@ -51,6 +51,20 @@ static Vector2 _parse_vector2(const Array &arr) {
 	return Vector2();
 }
 
+template <typename T>
+static void _parse_object_array(const Dictionary &dict, const Variant &key, Vector<T> &result) {
+	result.clear();
+	if (!dict.has(key)) {
+		return;
+	}
+	const Array entries = dict[key];
+	for (const Variant &value : entries) {
+		T entry;
+		entry.from_json(value);
+		result.push_back(entry);
+	}
+}
+
 void SpxPhysicsLayerData::from_json(const Dictionary &dict) {
 	collision_layer = dict.get("collision_layer", 1);
 	collision_mask = dict.get("collision_mask", 1);
@@ -84,15 +98,7 @@ void SpxTileData::from_json(const Dictionary &dict) {
 		size_in_atlas = Vector2i(1, 1);
 	}
 
-	physics.clear();
-	if (dict.has("physics")) {
-		Array physics_arr = dict["physics"];
-		for (int i = 0; i < physics_arr.size(); i++) {
-			SpxTilePhysicsData phys_data;
-			phys_data.from_json(physics_arr[i]);
-			physics.push_back(phys_data);
-		}
-	}
+	_parse_object_array(dict, "physics", physics);
 }
 
 void SpxTileSetSourceData::from_json(const Dictionary &dict) {
@@ -112,15 +118,7 @@ void SpxTileSetSourceData::from_json(const Dictionary &dict) {
 		separation = _parse_vector2i(dict["separation"]);
 	}
 
-	tiles.clear();
-	if (dict.has("tiles")) {
-		Array tiles_arr = dict["tiles"];
-		for (int i = 0; i < tiles_arr.size(); i++) {
-			SpxTileData tile_data;
-			tile_data.from_json(tiles_arr[i]);
-			tiles.push_back(tile_data);
-		}
-	}
+	_parse_object_array(dict, "tiles", tiles);
 }
 
 void SpxTileSetData::from_json(const Dictionary &dict) {
@@ -130,25 +128,8 @@ void SpxTileSetData::from_json(const Dictionary &dict) {
 
 	tile_shape = dict.get("tile_shape", "square");
 
-	physics_layers.clear();
-	if (dict.has("physics_layers")) {
-		Array layers_arr = dict["physics_layers"];
-		for (int i = 0; i < layers_arr.size(); i++) {
-			SpxPhysicsLayerData layer_data;
-			layer_data.from_json(layers_arr[i]);
-			physics_layers.push_back(layer_data);
-		}
-	}
-
-	sources.clear();
-	if (dict.has("sources")) {
-		Array sources_arr = dict["sources"];
-		for (int i = 0; i < sources_arr.size(); i++) {
-			SpxTileSetSourceData source_data;
-			source_data.from_json(sources_arr[i]);
-			sources.push_back(source_data);
-		}
-	}
+	_parse_object_array(dict, "physics_layers", physics_layers);
+	_parse_object_array(dict, "sources", sources);
 }
 
 void SpxTileMapLayerData::from_json(const Dictionary &dict) {
@@ -175,15 +156,7 @@ void SpxTileMapData::from_json(const Dictionary &dict) {
 		tileset.from_json(dict["tileset"]);
 	}
 
-	layers.clear();
-	if (dict.has("layers")) {
-		Array layers_arr = dict["layers"];
-		for (int i = 0; i < layers_arr.size(); i++) {
-			SpxTileMapLayerData layer_data;
-			layer_data.from_json(layers_arr[i]);
-			layers.push_back(layer_data);
-		}
-	}
+	_parse_object_array(dict, "layers", layers);
 }
 
 bool SpxTileMapData::parse_from_file(const String &json_path, SpxTileMapData &out_data) {

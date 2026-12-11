@@ -165,6 +165,32 @@ TEST_CASE("[SPX] Tile map data applies defaults and ignores short vectors") {
 	CHECK(data.layers[0].enabled);
 }
 
+TEST_CASE("[SPX] Tile map layers are replaced in order on each parse") {
+	Dictionary first;
+	first["name"] = "first";
+	Dictionary second;
+	second["name"] = "second";
+	Dictionary input;
+	Array layers = one(second);
+	layers.push_back(first);
+	input["layers"] = layers;
+
+	SpxTileMapData data;
+	data.from_json(make_tilemap_data());
+	data.from_json(input);
+	REQUIRE(data.layers.size() == 2);
+	CHECK(data.layers[0].name == "second");
+	CHECK(data.layers[1].name == "first");
+
+	data.from_json(Dictionary());
+	CHECK(data.layers.is_empty());
+
+	data.from_json(input);
+	input["layers"] = Array();
+	data.from_json(input);
+	CHECK(data.layers.is_empty());
+}
+
 TEST_CASE("[SPX] Tile map files report invalid input and preserve valid data") {
 	const String valid_path = TestUtils::get_temp_path("spx_tilemap.json");
 	const String empty_path = TestUtils::get_temp_path("spx_tilemap_empty.json");
