@@ -21,6 +21,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/core/clock"
@@ -443,9 +444,6 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	if finished || len(backend.plays) != 1 {
 		t.Fatalf("blocking playback finished = %v, plays = %d; want false and 1", finished, len(backend.plays))
 	}
-	if len(sprite.g.soundMgr.waiting[sprite]) != 1 {
-		t.Fatal("PlayAndWait did not register the sprite's waiting sound")
-	}
 	play := backend.plays[0]
 	if play.soundObj != 77 || play.owner != 42 || play.attenation != 0.35 || play.maxDist != 640 || len(backend.loops) != 0 {
 		t.Fatalf("blocking playback parameters = %+v, loops = %v", play, backend.loops)
@@ -461,7 +459,7 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	if !finished {
 		t.Fatal("PlayAndWait did not resume after playback completed")
 	}
-	if _, ok := sprite.g.soundMgr.waiting[sprite]; ok {
+	if len(sprite.g.soundMgr.playbacks) != 0 || len(sprite.g.soundMgr.waiting) != 0 {
 		t.Fatal("completed PlayAndWait remained tracked")
 	}
 }
@@ -504,11 +502,92 @@ func TestStopOtherScriptsInSpriteStopsOnlyWaitingSoundsForThatSprite(t *testing.
 	if backend.playing[1] || !backend.playing[2] || !backend.playing[3] {
 		t.Fatalf("playing states = %v, want Troopa wait stopped and other sounds still playing", backend.playing)
 	}
-	if _, ok := game.soundMgr.waiting[&troopa.SpriteImpl]; ok {
+	if _, ok := game.soundMgr.playbacks[1]; ok {
 		t.Fatal("Troopa waiting sound remained tracked after stopping its script")
 	}
-	if len(game.soundMgr.waiting[&other.SpriteImpl]) != 1 {
+	if _, ok := game.soundMgr.playbacks[3]; !ok {
 		t.Fatal("stopping Troopa removed the other sprite's waiting sound")
+	}
+}
+
+func TestStoppingSpriteScriptsDoesNotStopSoundWaitedByStageScript(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"voice": &coreproject.SoundConfig{Path: "voice.wav"}}
+	sprite := newCloneLimitSprite(game, "speaker")
+
+	stageContinued := false
+	stageWait := scheduler.Create(game, func(coroutine.Thread) {
+		sprite.PlayAndWait("voice")
+		stageContinued = true
+	})
+	scheduler.JoinFirstSlice(stageWait)
+	if len(game.soundMgr.waiting[game]) != 1 {
+		t.Fatal("stage-owned PlayAndWait was not tracked by the stage")
+	}
+	blocked := scheduler.NewLatch()
+	spriteWait := scheduler.Create(&sprite.SpriteImpl, func(coroutine.Thread) { blocked.Wait() })
+	scheduler.JoinFirstSlice(spriteWait)
+
+	stopper := scheduler.Create(&sprite.SpriteImpl, func(coroutine.Thread) {
+		sprite.Stop(OtherScriptsInSprite)
+	})
+	scheduler.Join(stopper)
+	scheduler.Join(spriteWait)
+
+	if stageContinued || !backend.playing[1] || len(backend.stops) != 0 {
+		t.Fatalf("sprite stop affected stage wait: continued=%v playing=%v stops=%v", stageContinued, backend.playing, backend.stops)
+	}
+	backend.playing[1] = false
+	clock.Update(0, 0)
+	scheduler.Update()
+	scheduler.Join(stageWait)
+	if !stageContinued {
+		t.Fatal("stage script did not resume after its sound finished")
+	}
+}
+
+func TestRestartedMessageHandlerStopsItsPreviousWaitingSound(t *testing.T) {
+	game := setupCloneLimitGame(t)
+	backend := &cloneSoundBackend{}
+	game.soundMgr.Init(backend)
+	game.sounds = map[string]sound{"voice": &coreproject.SoundConfig{Path: "voice.wav"}}
+	sprite := newCloneLimitSprite(game, "speaker")
+	var runs atomic.Int32
+	var started, secondStarted, stopped atomic.Bool
+	allowStop := scheduler.NewLatch()
+	backend.onPlay = func(int64) { started.Store(true) }
+	backend.onStop = func(int64) { stopped.Store(true) }
+	sprite.OnMsg__1("talk", func() {
+		if runs.Add(1) == 1 {
+			sprite.PlayAndWait("voice")
+			return
+		}
+		secondStarted.Store(true)
+		allowStop.Wait()
+		sprite.Stop(OtherScriptsInSprite)
+	})
+
+	game.Broadcast__0("talk")
+	updateRuntimeEventSchedulerUntil(t, scheduler, started.Load)
+	game.Broadcast__0("talk")
+	updateRuntimeEventSchedulerUntil(t, scheduler, secondStarted.Load)
+	if len(backend.stops) != 0 || !backend.playing[1] {
+		t.Fatalf("restarting the handler stopped its waiting sound early: stops=%v playing=%v", backend.stops, backend.playing)
+	}
+	if len(game.soundMgr.waiting[&sprite.SpriteImpl]) != 1 {
+		t.Fatal("restarting the handler discarded its target-scoped waiting sound")
+	}
+
+	allowStop.Open()
+	updateRuntimeEventSchedulerUntil(t, scheduler, stopped.Load)
+
+	if runs.Load() != 2 || len(backend.stops) != 1 || backend.stops[0] != 1 || backend.playing[1] {
+		t.Fatalf("restarted handler left old voice playing: stops=%v playing=%v", backend.stops, backend.playing)
+	}
+	if len(game.soundMgr.waiting) != 0 {
+		t.Fatal("target stop left the restarted handler's waiting sound tracked")
 	}
 }
 
@@ -602,10 +681,10 @@ func TestStopOtherScriptsInStageStopsOnlyStageWaitingSounds(t *testing.T) {
 	if backend.playing[1] || !backend.playing[2] {
 		t.Fatalf("playing states = %v, want stage wait stopped and sprite wait still playing", backend.playing)
 	}
-	if _, ok := game.soundMgr.waiting[game]; ok {
+	if _, ok := game.soundMgr.playbacks[1]; ok {
 		t.Fatal("stage waiting sound remained tracked after stopping its script")
 	}
-	if len(game.soundMgr.waiting[&sprite.SpriteImpl]) != 1 {
+	if _, ok := game.soundMgr.playbacks[2]; !ok {
 		t.Fatal("stopping the stage removed the sprite's waiting sound")
 	}
 }

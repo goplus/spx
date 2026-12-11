@@ -176,12 +176,12 @@ func (m *soundManager) Play(
 	soundObj engine.Object,
 	path string,
 	isLoop, isWait bool,
-	target any,
+	sprite *SpriteImpl,
 	attenuation, maxDistance float64,
 ) int64 {
 	key := soundPlaybackKey{path: path}
 	var owner engine.Object
-	if sprite, ok := target.(*SpriteImpl); ok {
+	if sprite != nil {
 		key.original = sprite.originalSprite()
 		if attenuation != 0 && sprite.runtimeState.proxy != nil {
 			owner = sprite.runtimeState.proxy.Id
@@ -193,9 +193,12 @@ func (m *soundManager) Play(
 	if curID == invalidPlaybackID {
 		return invalidPlaybackID
 	}
+	// Waiting-sound cleanup follows the executing script, not the audio receiver.
 	var waitOwner any
 	if isWait {
-		waitOwner = target
+		if caller := scheduler.Caller(); caller != nil {
+			waitOwner = caller.Owner
+		}
 	}
 	m.trackPlayback(curID, key, soundObj, waitOwner, isLoop)
 	if isLoop {
@@ -277,9 +280,16 @@ func (m *soundManager) destroyReleasedSoundIfIdle(soundObj engine.Object) {
 	m.backend.DestroyAudio(soundObj)
 }
 
+func (m *soundManager) StopWaitingIf(filter func(owner any) bool) {
+	for owner := range m.waiting {
+		if filter(owner) {
+			m.StopWaiting(owner)
+		}
+	}
+}
+
 func (m *soundManager) StopWaiting(owner any) {
-	ids := m.waiting[owner]
-	for id := range ids {
+	for id := range m.waiting[owner] {
 		m.StopID(id)
 	}
 }

@@ -130,18 +130,8 @@ func (p *scriptEventBindings) Stop(kind StopKind) {
 	}
 
 	caller := scheduler.Caller()
-	stoppedSoundOwners := make(map[any]struct{})
 	shouldStop := func(thread coroutine.Thread) bool {
-		if !filter(thread.Owner, thread == caller) {
-			return false
-		}
-		switch owner := thread.Owner.(type) {
-		case *Game:
-			stoppedSoundOwners[owner] = struct{}{}
-		case *SpriteImpl:
-			stoppedSoundOwners[owner] = struct{}{}
-		}
-		return true
+		return filter(thread.Owner, thread == caller)
 	}
 
 	if kind == AllStop {
@@ -154,12 +144,13 @@ func (p *scriptEventBindings) Stop(kind StopKind) {
 			game.stopAllResources()
 		}
 	} else {
-		scheduler.StopIf(shouldStop)
 		if game := p.scriptEventRegistry.game; game != nil {
-			for owner := range stoppedSoundOwners {
-				game.soundMgr.StopWaiting(owner)
-			}
+			// Waiting sounds are target-scoped and may outlive a replaced handler.
+			game.soundMgr.StopWaitingIf(func(waitOwner any) bool {
+				return filter(waitOwner, false)
+			})
 		}
+		scheduler.StopIf(shouldStop)
 	}
 	if stopCaller {
 		scheduler.StopCurrent()
