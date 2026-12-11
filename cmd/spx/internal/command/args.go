@@ -32,6 +32,8 @@ type ExtraArgs struct {
 	ServerMode      bool
 	ControllerName  string
 	HeadlessMode    bool
+	ScriptDebug     bool
+	DebugPort       int
 	Arch            string
 	OnlyServer      bool
 	OnlyClient      bool
@@ -110,6 +112,7 @@ Examples:
     #CMDNAME init                         # Create a project in current path
     #CMDNAME init ./test/demo01           # Create a project at path ./test/demo01
     #CMDNAME run --path ./myproject       # Run project in interpreted mode
+    #CMDNAME run --debug --path ./myproject # Wait for a script debugger to attach
     #CMDNAME runnative --path ./myproject # Run project with the native PC runtime
     #CMDNAME build --servermode           # Build in server mode
     #CMDNAME runweb --debugweb            # Run web server with debug service
@@ -134,6 +137,8 @@ func (cmd *CmdTool) initializeFlags() *bool {
 	f.StringVar(&cmd.Args.ControllerName, "controller", "", "controller's type name")
 	f.BoolVar(&cmd.Args.ServerMode, "servermode", false, "server mode")
 	f.BoolVar(&cmd.Args.HeadlessMode, "headless", false, "Headless Mode")
+	f.BoolVar(&cmd.Args.ScriptDebug, "debug", false, "wait for an editor to debug an interpreted run")
+	f.IntVar(&cmd.Args.DebugPort, "debug-port", 4711, "local debugger port for run --debug (0 selects a free port)")
 	f.StringVar(&cmd.Args.Arch, "arch", "", "cpu arch")
 	f.BoolVar(&cmd.Args.OnlyServer, "onlys", false, "mutil player mode server only")
 	f.BoolVar(&cmd.Args.OnlyClient, "onlyc", false, "mutil player mode clients only")
@@ -165,6 +170,10 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 
 	if *help {
 		cmd.Args.CmdName = "help"
+		return nil
+	}
+	if cmd.Args.ScriptDebug && cmd.Args.CmdName != "run" {
+		return fmt.Errorf("%s: --debug requires the run command", cmd.Args.CmdName)
 	}
 	switch cmd.Args.CmdName {
 	case "init", "clear", "clearbuild":

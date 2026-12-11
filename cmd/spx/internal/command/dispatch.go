@@ -62,6 +62,7 @@ var commandSpecs = []commandSpec{
 	{name: "buildlauncher", group: "Development & Building", summary: "Build a launcher without Godot or an XGo driver", run: (*CmdTool).runBuildLauncher},
 	{name: "buildtinygo", group: "Development & Building", summary: "Build a TinyGo static library for ESP32", setup: projectSetup, build: tinyGoBuild},
 	{name: "run", group: "Development & Building", summary: "Run in interpreted mode", setup: interpretedSetup, run: (*CmdTool).handleInterpretedRunCommand},
+	{name: "debug", group: "Development & Building", summary: "Run the editor script debug adapter over stdio", run: (*CmdTool).runDebugAdapter},
 	{name: "runnative", group: "Development & Building", summary: "Run with the native PC runtime", setup: projectSetup, build: dllBuild, runtime: true, run: (*CmdTool).executeRunNative},
 	{name: "editor", group: "Development & Building", summary: "Open the project in editor mode", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeEditor},
 	{name: "rune", group: "Development & Building", summary: "Run with engine after importing assets", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeRune},

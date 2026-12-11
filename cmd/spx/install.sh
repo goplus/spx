@@ -178,6 +178,20 @@ fi
 
 build_spx_binary
 require_file "$appname" "built spx binary"
+mkdir -p "$gopath_bin_dir"
+if [[ "${SPX_GO_DEBUG:-0}" == 1 ]]; then
+    if [[ "$runtime_goos" == windows ]]; then
+        # GDB reads the printer named by the bridge's DWARF. Record the exact
+        # toolchain used here, including an automatically selected toolchain.
+        go env GOROOT > "$gopath_bin_dir/spxgodebug.goroot"
+    else
+        ../spxgodebug/build.sh "$gopath_bin_dir/spxgodebug"
+    fi
+elif [[ "$runtime_goos" == windows ]]; then
+    rm -f "$gopath_bin_dir/spxgodebug.goroot"
+else
+    rm -f "$gopath_bin_dir/spxgodebug"
+fi
 mv "$appname" "$gopath_bin_dir/"
 
 # build and install ispx

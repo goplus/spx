@@ -34,6 +34,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 		t.Fatal("help defaults to true")
 	}
 	defaults := map[string]any{
+		"debug": false, "debug-port": 4711,
 		"h": false, "serveraddr": "", "path": ".", "controller": "",
 		"servermode": false, "headless": false, "arch": "", "onlys": false,
 		"onlyc": false, "tags": "", "target": "esp32", "nomap": false,
@@ -83,7 +84,8 @@ func TestParseFlagsPreservesExplicitValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ExtraArgs{
-		CmdName: "run", Path: "", ServerAddr: "host:42",
+		DebugPort: 4711,
+		CmdName:   "run", Path: "", ServerAddr: "host:42",
 		ServerMode: true, ControllerName: "Player",
 		HeadlessMode: true, Arch: "arm64",
 		OnlyServer: true, OnlyClient: true, Tags: "feature",
@@ -103,6 +105,14 @@ func TestParseFlagsPreservesExplicitValues(t *testing.T) {
 		"--headless", "--nomap", "--debugweb", "--fullscreen",
 	}) {
 		t.Fatalf("runtime arguments = %q", got)
+	}
+}
+
+func TestDebugFlagRequiresRun(t *testing.T) {
+	setTestCommandLine(t, "spx", "buildlauncher", "--debug")
+	cmd := &CmdTool{}
+	if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err == nil || !strings.Contains(err.Error(), "--debug requires") {
+		t.Fatalf("buildlauncher --debug: %v", err)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/goplus/spx/v4/cmd/spx/internal/command"
 	"github.com/goplus/spx/v4/internal/release"
 	"github.com/goplus/spx/v4/internal/scaffold"
+	"github.com/goplus/spx/v4/internal/spxdebug/adapter"
 )
 
 //go:generate go run ../../.github/cmd/generate-runtime-templates
@@ -46,6 +47,9 @@ func main() {
 	}
 	err := cmd.RunCmd(appName, appName, release.DefaultRuntimeLock().RuntimeVersion, projectFS, "template/project", "project")
 	if err != nil {
+		if cmd.Args.CmdName == "run" && cmd.Args.ScriptDebug {
+			os.Exit(adapter.ExitCode(err))
+		}
 		os.Exit(1)
 	}
 }

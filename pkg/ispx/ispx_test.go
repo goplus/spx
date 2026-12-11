@@ -91,8 +91,8 @@ func TestInterpreterInit(t *testing.T) {
 			if err := Init(ctx, options...); err != nil {
 				t.Fatal(err)
 			}
-			if ixgoCtx == nil || ixgoCtx.Lookup == nil || optimizeSSA != custom {
-				t.Fatalf("initialization state: context=%v, optimize=%v", ixgoCtx, optimizeSSA)
+			if ixgoCtx == nil || ixgoCtx.Lookup == nil || buildOptions.optimizeSSA != custom {
+				t.Fatalf("initialization state: context=%v, optimize=%v", ixgoCtx, buildOptions.optimizeSSA)
 			}
 			if custom {
 				if ixgoCtx != ctx {
@@ -148,13 +148,23 @@ func TestInterpreterLifecycleGuards(t *testing.T) {
 }
 
 func TestInterpreterBuildMissingFunctionBody(t *testing.T) {
-	initTestInterpreter(t)
+	d := new(recordingScriptDebugger)
+	initTestInterpreter(t, WithScriptDebugger(d))
+	if err := Build(map[string][]byte{"main.xgo": []byte("func main() {}")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Shutdown(); err != nil || d.source == "" {
+		t.Fatalf("idle Shutdown lost the pending program: %v", err)
+	}
 	err := Build(map[string][]byte{"main.xgo": []byte("func missing()\nfunc main() { missing() }\n")})
 	if err == nil || !strings.Contains(err.Error(), "failed to create interp") || !strings.Contains(err.Error(), "missing function body") {
 		t.Fatalf("Build() = %v, want missing function body error", err)
 	}
 	if ixgoInterp != nil {
 		t.Fatal("failed Build published an interpreter")
+	}
+	if d.source != "" {
+		t.Fatal("failed rebuild left a released program bound to the debugger")
 	}
 }
 
@@ -362,8 +372,10 @@ func initTestInterpreter(t *testing.T, options ...InitOption) {
 func isolateInterpreter(t *testing.T) {
 	t.Helper()
 	mu.Lock()
-	previousCtx, previousInterp, previousDone, previousOptimize := ixgoCtx, ixgoInterp, runDone, optimizeSSA
-	ixgoCtx, ixgoInterp, runDone, optimizeSSA = nil, nil, nil, false
+	previousCtx, previousInterp, previousDone := ixgoCtx, ixgoInterp, runDone
+	previousOptions, previousBinding := buildOptions, binding
+	ixgoCtx, ixgoInterp, runDone = nil, nil, nil
+	buildOptions, binding = initOptions{}, debuggerBinding{}
 	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
@@ -374,7 +386,8 @@ func isolateInterpreter(t *testing.T) {
 		if ixgoInterp != nil {
 			ixgoInterp.UnsafeRelease()
 		}
-		ixgoCtx, ixgoInterp, runDone, optimizeSSA = previousCtx, previousInterp, previousDone, previousOptimize
+		ixgoCtx, ixgoInterp, runDone = previousCtx, previousInterp, previousDone
+		buildOptions, binding = previousOptions, previousBinding
 		spxfs.RegisterSchema("", asset.Open)
 	})
 }

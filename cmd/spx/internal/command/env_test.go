@@ -768,7 +768,7 @@ func TestPrepareCommandAcceptsRelativeTargetDirectory(t *testing.T) {
 			if _, err := os.Stat(filepath.Join(target, "go.mod")); !os.IsNotExist(err) {
 				t.Fatalf("local source project was scaffolded: %v", err)
 			}
-			roots := cmd.interpretedRoots()
+			roots := cmd.interpretedRoots(cmd.runtimeTempDir())
 			if roots.ProjectDir != target || roots.SessionDir != filepath.Join(target, ".temp") {
 				t.Fatalf("interpreted roots after cwd change = %+v", roots)
 			}
@@ -805,8 +805,7 @@ func TestCommandsReportDeletedWorkingDirectory(t *testing.T) {
 	if err := cmd.setupPaths("project"); err == nil || !strings.Contains(err.Error(), "failed to resolve target directory") {
 		t.Fatalf("deleted working directory error = %v", err)
 	}
-	cmd = CmdTool{GoBinPath: "relative-runtime"}
-	if dirs := cmd.runtimeSearchDirs(); len(dirs) == 0 || dirs[0] != cmd.GoBinPath {
+	if dirs := runtimeSearchDirs("relative-runtime", "", false); len(dirs) == 0 || dirs[0] != "relative-runtime" {
 		t.Fatalf("runtime search lost configured directory when cwd disappeared: %v", dirs)
 	}
 }

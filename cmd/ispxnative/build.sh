@@ -18,9 +18,16 @@ case "${GOOS}" in
         ;;
 esac
 
-LDFLAGS=""
+linker_flags=()
 if [[ "${GOOS}" == "windows" ]]; then
-    LDFLAGS="-extldflags=-Wl,--allow-multiple-definition"
+    linker_flags+=("-extldflags=-Wl,--allow-multiple-definition")
 fi
 
-go build -buildmode c-shared -ldflags "${LDFLAGS}" -o "gdspx-${GOOS}-${GOARCH}.${EXT}"
+build_flags=()
+if [[ "${SPX_GO_DEBUG:-0}" == "1" ]]; then
+    # Darwin defaults to omitting DWARF for c-shared libraries.
+    linker_flags+=("-w=false" "-compressdwarf=false")
+    build_flags+=("-gcflags=github.com/goplus/spx/v4/...=-N -l" "-gcflags=github.com/goplus/ixgo/...=-N -l")
+fi
+
+go build -buildmode c-shared "${build_flags[@]}" -ldflags "${linker_flags[*]}" -o "gdspx-${GOOS}-${GOARCH}.${EXT}"

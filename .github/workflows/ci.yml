@@ -89,6 +89,46 @@ jobs:
       engine_artifacts: ${{ needs.test-godot-module.result == 'success' }}
       upload_candidate: ${{ github.repository == 'goplus/spx' && github.event_name == 'pull_request' && github.base_ref == 'dev' }}
 
+  test-vscode:
+    name: Debug a Godot game in VS Code
+    needs: [resolve-runtime, test-godot-module]
+    if: >-
+      ${{
+        !cancelled() && needs.resolve-runtime.result == 'success' &&
+        (needs.resolve-runtime.outputs.runtime_state == 'ready' || needs.test-godot-module.result == 'success')
+      }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-toolchain
+        with:
+          xgo: 'true'
+      - uses: actions/download-artifact@v8
+        if: needs.test-godot-module.result == 'success'
+        with:
+          name: spx-module-editor-linux-x86_64
+          path: runtime-assets
+      - name: Prepare the current module and game pack
+        if: needs.test-godot-module.result == 'success'
+        shell: bash
+        run: |
+          go run ./internal/cmd/buildctl runtime export-pack --engine-asset-dir runtime-assets
+          version="$(go run ./.github/cmd/runtime-version)"
+          bin="$(go env GOPATH)/bin"
+          # This job's locked Godot editor also runs exported game packs.
+          ln "$bin/gdspx$version" "$bin/gdspxrt$version"
+      - name: Install the debugger and run the clone acceptance test
+        shell: bash
+        run: |
+          SPX_GO_DEBUG=1 make install
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          xvfb-run -a bash tools/vscode-spx-debug/test/vscode.sh
+
   ci-gate:
     if: ${{ !cancelled() }}
     needs:
@@ -97,6 +137,7 @@ jobs:
       - resolve-runtime
       - test-godot-module
       - build-web
+      - test-vscode
     name: CI gate
     runs-on: ubuntu-22.04
     env:

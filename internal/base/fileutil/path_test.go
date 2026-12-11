@@ -63,6 +63,46 @@ func TestCanonicalPathWithRemovedWorkingDirectory(t *testing.T) {
 	}
 }
 
+func TestAbsFromPreservesComponents(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	base := filepath.Join(root, "workspace")
+	rel := filepath.FromSlash("link/../game")
+	sep := string(filepath.Separator)
+	for _, tc := range []struct{ dir, name, want string }{
+		{"", "", root},
+		{"", ".", root},
+		{"", rel, root + sep + rel},
+		{base + sep, rel, base + sep + rel},
+		{base, root + sep + rel, root + sep + rel},
+	} {
+		if got, err := AbsFrom(tc.dir, tc.name); err != nil || got != tc.want {
+			t.Errorf("AbsFrom(%q, %q) = %q, %v; want %q", tc.dir, tc.name, got, err, tc.want)
+		}
+	}
+}
+
+func TestWindowsPathAbsFrom(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+	root := t.TempDir()
+	t.Chdir(root)
+	vol := filepath.VolumeName(root)
+	base := filepath.Join(root, "work")
+	rel := filepath.FromSlash("link/../game")
+	for _, tc := range []struct{ dir, name, want string }{
+		{base, vol + rel, base + `\` + rel},
+		{base, `\` + rel, vol + `\` + rel},
+		{`\\server\share\work`, "/" + rel, `\\server\share/` + rel},
+		{`\\server\share\work`, vol + rel, root + `\` + rel},
+	} {
+		if got, err := AbsFrom(tc.dir, tc.name); err != nil || got != tc.want {
+			t.Errorf("AbsFrom(%q, %q) = %q, %v; want %q", tc.dir, tc.name, got, err, tc.want)
+		}
+	}
+}
+
 func TestIsWithinRoot(t *testing.T) {
 	root := t.TempDir()
 	for _, tc := range []struct {

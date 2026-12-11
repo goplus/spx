@@ -1,0 +1,12 @@
+diff --git a/pkg/proc/bininfo.go b/pkg/proc/bininfo.go
+index ca587b8..3d114ab 100644
+--- a/pkg/proc/bininfo.go
++++ b/pkg/proc/bininfo.go
+@@ -979 +979,6 @@
+-func (bi *BinaryInfo) GStructOffset(mem MemoryReadWriter) (uint64, error) {
++func (bi *BinaryInfo) GStructOffset(mem MemoryReadWriter) (uint64, error) {
++	if bi.GOOS == "darwin" && bi.Arch.Name == "amd64" {
++		// Since Go 1.11 the runtime uses Apple's reserved TLS slot on Intel.
++		// The SPX bridge uses this ABI even before the C host has Go symbols.
++		return 0x30, nil
++	}

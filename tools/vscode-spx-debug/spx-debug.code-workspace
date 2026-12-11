@@ -1,0 +1,22 @@
+{
+  "folders": [
+    {
+      "path": "../.."
+    }
+  ],
+  "launch": {
+    "version": "0.2.0",
+    "configurations": [
+      {
+        "type": "spx",
+        "request": "launch",
+        "name": "SPX: Run current project"
+      },
+      {
+        "type": "spx",
+        "request": "attach",
+        "name": "SPX: Attach to spx run"
+      }
+    ]
+  }
+}

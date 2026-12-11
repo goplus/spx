@@ -555,15 +555,7 @@ func main() { os.Exit(7) }
 		t.Run(tt.name, func(t *testing.T) {
 			// Init is process-wide. A fresh process also lets us verify main's
 			// real os.Exit behavior without resetting interpreter internals.
-			ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestNativeMainCommand$")
-			cmd.Dir = t.TempDir()
-			for _, entry := range os.Environ() {
-				if !strings.HasPrefix(strings.ToUpper(entry), "SPX_") {
-					cmd.Env = append(cmd.Env, entry)
-				}
-			}
+			cmd := nativeTestCommand(t, "TestNativeMainCommand")
 			mode := tt.mode
 			if mode == "" {
 				mode = "main"
@@ -580,12 +572,6 @@ func main() { os.Exit(7) }
 					cmd.Env = append(cmd.Env, portableConfigTestEnv(t, configDir)...)
 				}
 			}
-			// Include subprocess execution in the normal go test coverage report.
-			if f := flag.Lookup("test.gocoverdir"); f != nil && f.Value.String() != "" {
-				dir := f.Value.String()
-				cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
-				cmd.Env = append(cmd.Env, "GOCOVERDIR="+dir)
-			}
 			output, err := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tt.wantExit {
 				t.Fatalf("main exit = %v, error %v; want %d\n%s", cmd.ProcessState, err, tt.wantExit, output)
@@ -598,6 +584,26 @@ func main() { os.Exit(7) }
 			}
 		})
 	}
+}
+
+func nativeTestCommand(t *testing.T, test string) *exec.Cmd {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	t.Cleanup(cancel)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+test+"$")
+	cmd.Dir = t.TempDir()
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(strings.ToUpper(entry), "SPX_") {
+			cmd.Env = append(cmd.Env, entry)
+		}
+	}
+	// Collect coverage from both normal returns and explicit os.Exit.
+	if f := flag.Lookup("test.gocoverdir"); f != nil && f.Value.String() != "" {
+		dir := f.Value.String()
+		cmd.Args = append(cmd.Args, "-test.gocoverdir="+dir)
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+dir)
+	}
+	return cmd
 }
 
 func nativeRunTestRoots(t *testing.T) interpsession.Roots {

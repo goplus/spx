@@ -38,6 +38,16 @@ func IsInCoroutine() bool {
 	return scheduler.IsInCoroutine()
 }
 
+// PauseScriptBudget returns the function to call when a debugger stop ends.
+func PauseScriptBudget() func() {
+	thread := scheduler.Caller()
+	if thread == nil {
+		return func() {}
+	}
+	start := time.Now()
+	return func() { thread.ExcludeDebugWait(time.Since(start)) }
+}
+
 func Go(owner any, fn func(ctx context.Context, owner any)) {
 	binding, ok := captureRuntimeWork()
 	if !ok {

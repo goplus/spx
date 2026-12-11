@@ -1,0 +1,10 @@
+{
+  "name": "spx-debug-acceptance",
+  "version": "0.0.1",
+  "publisher": "goplus",
+  "private": true,
+  "engines": { "vscode": "^1.85.0" },
+  "devDependencies": {
+    "@vscode/test-electron": "2.5.2"
+  }
+}

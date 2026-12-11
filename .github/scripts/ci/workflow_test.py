@@ -221,6 +221,9 @@ class GoBuildWorkflowTest(unittest.TestCase):
         self.assertEqual(job["runs-on"], "${{ matrix.os }}")
         test = named_step(job, "Test native platform behavior")
         self.assertEqual(test["id"], "native-tests")
+        self.assertEqual(test["env"]["SPX_TEST_GO_HOST"], "1")
+        source = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["jobs"]["check-source"]
+        self.assertEqual(named_step(source, "Test Go modules")["env"]["SPX_TEST_GO_HOST"], "1")
         self.assertEqual(test["env"]["COVERAGE_SUITE"], "${{ matrix.coverage-suite }}")
         self.assertEqual(test["run"], 'bash .github/scripts/ci/test_go_coverage.sh "$COVERAGE_SUITE"')
         upload = named_step(job, "Save native coverage for combined upload")
@@ -238,7 +241,17 @@ class GoBuildWorkflowTest(unittest.TestCase):
         self.assertEqual(web["if"], "runner.os == 'Linux'")
         self.assertEqual(web["run"], "./build.sh --base")
         self.assertEqual(web["working-directory"], "cmd/ispx")
-        self.assertEqual(named_step(job, "Build cmd/ispxnative")["run"], "./build.sh")
+        bridge = named_step(job, "Build cmd/ispxnative")
+        symbols = named_step(job, "Build debug native bridge and verify Go symbols")
+        self.assertEqual(bridge["run"], "./build.sh")
+        self.assertNotIn("SPX_GO_DEBUG", bridge.get("env", {}))
+        self.assertEqual(symbols["env"]["SPX_GO_DEBUG"], "1")
+        self.assertEqual(symbols["run"].splitlines()[0], "./build.sh")
+        self.assertIn("check-bridge-dwarf", symbols["run"])
+        self.assertLess(job["steps"].index(bridge), job["steps"].index(symbols))
+        for step in (bridge, symbols):
+            self.assertEqual(step["working-directory"], "cmd/ispxnative")
+            self.assertNotIn("if", step)
 
     def test_build_discovery_preserves_packages_and_stops_on_failure(self):
         job = load_workflow(GO_BUILD_WORKFLOW_PATH)["jobs"]["build-go"]
@@ -371,7 +384,7 @@ class CIWorkflowTest(unittest.TestCase):
         step = named_step(job, "Verify required CI path passed")
         self.assertLess(job["steps"].index(checkouts[0]), job["steps"].index(step))
         self.assertEqual(step["run"], "python3 .github/scripts/ci/check_results.py")
-        result_jobs = ("check-source", "build-go", "resolve-runtime", "test-godot-module", "build-web")
+        result_jobs = ("check-source", "build-go", "resolve-runtime", "test-godot-module", "build-web", "test-vscode")
         self.assertEqual(job_condition(job), "!cancelled()")
         self.assertCountEqual(job_needs(job), result_jobs)
         self.assertEqual(step["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})

@@ -52,7 +52,7 @@ func (cmd *CmdTool) RunPackMode(pargs ...string) error {
 
 // RunInterpreted runs the project with a prebuilt runtime.
 func (cmd *CmdTool) RunInterpreted(pargs ...string) error {
-	assets, err := cmd.resolveInterpretedRuntimeAssets()
+	assets, err := cmd.resolveInterpretedRuntimeAssets(false)
 	if err != nil {
 		return err
 	}
@@ -77,16 +77,9 @@ func (cmd *CmdTool) StopWeb() error {
 }
 
 func (cmd *CmdTool) runInterpretedEngine(runtimePath, bridgePath, engineKind string, pargs ...string) error {
-	roots := cmd.interpretedRoots()
-	if err := interpsession.PrepareSession(interpsession.SessionConfig{
-		Roots: roots, BridgePath: bridgePath,
-	}); err != nil {
-		return err
-	}
-
-	engineCmd, err := interpsession.PrepareCommand(context.Background(), interpsession.CommandConfig{
-		Roots: roots, Executable: runtimePath, Args: pargs, Env: os.Environ(),
-		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, PathPolicy: interpsession.ReplacePath,
+	engineCmd, err := prepareEngineCommand(context.Background(), bridgePath, interpsession.CommandConfig{
+		Roots: cmd.interpretedRoots(cmd.runtimeTempDir()), Executable: runtimePath, Args: pargs,
+		Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr,
 	})
 	if err != nil {
 		return err
@@ -97,7 +90,16 @@ func (cmd *CmdTool) runInterpretedEngine(runtimePath, bridgePath, engineKind str
 	return nil
 }
 
-func (cmd *CmdTool) resolveInterpretedRuntimeAssets() (launchpack.Assets, error) {
+func prepareEngineCommand(ctx context.Context, bridgePath string, cfg interpsession.CommandConfig) (*exec.Cmd, error) {
+	cfg.Env = os.Environ()
+	cfg.PathPolicy = interpsession.ReplacePath
+	if err := interpsession.PrepareSession(interpsession.SessionConfig{Roots: cfg.Roots, BridgePath: bridgePath}); err != nil {
+		return nil, err
+	}
+	return interpsession.PrepareCommand(ctx, cfg)
+}
+
+func (cmd *CmdTool) resolveInterpretedRuntimeAssets(debug bool) (launchpack.Assets, error) {
 	names, err := launchpack.RuntimeNamesFor(cmd.Version, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return launchpack.Assets{}, err
@@ -108,7 +110,8 @@ func (cmd *CmdTool) resolveInterpretedRuntimeAssets() (launchpack.Assets, error)
 	}
 	directories := []string{embeddedDir}
 	if !embedded {
-		directories = cmd.runtimeSearchDirs()
+		executable, _ := os.Executable()
+		directories = runtimeSearchDirs(cmd.GoBinPath, executable, debug)
 	}
 	assets, err := launchpack.ResolveInstalledRuntime(directories, names)
 	if err != nil {
@@ -121,40 +124,40 @@ func (cmd *CmdTool) runtimeTempDir() string {
 	return filepath.Join(cmd.TargetDir, ".temp")
 }
 
-func (cmd *CmdTool) interpretedRoots() interpsession.Roots {
+func (cmd *CmdTool) interpretedRoots(sessionDir string) interpsession.Roots {
 	return interpsession.Roots{
 		ProjectDir: cmd.TargetDir,
 		AssetDir:   filepath.Join(cmd.TargetDir, "assets"),
-		SessionDir: cmd.runtimeTempDir(),
+		SessionDir: sessionDir,
 	}
 }
 
-func (cmd *CmdTool) runtimeSearchDirs() []string {
+func runtimeSearchDirs(goBin, executable string, debug bool) []string {
+	var cliDir string
+	if executable != "" {
+		if realPath, err := filepath.EvalSymlinks(executable); err == nil {
+			executable = realPath
+		}
+		cliDir = filepath.Dir(executable)
+	}
+	order := [2]string{goBin, cliDir}
+	if debug {
+		// Prefer the bridge installed with the CLI selected by the editor or terminal.
+		order = [2]string{cliDir, goBin}
+	}
 	var dirs []string
-	appendDir := func(dir string) {
+	for _, dir := range order {
 		if dir == "" {
-			return
+			continue
 		}
 		absDir, err := filepath.Abs(dir)
 		if err != nil {
 			absDir = dir
 		}
-		if slices.Contains(dirs, absDir) {
-			return
+		if !slices.Contains(dirs, absDir) {
+			dirs = append(dirs, absDir)
 		}
-		dirs = append(dirs, absDir)
 	}
-
-	appendDir(cmd.GoBinPath)
-
-	exePath, err := os.Executable()
-	if err == nil {
-		if realExePath, realErr := filepath.EvalSymlinks(exePath); realErr == nil {
-			exePath = realExePath
-		}
-		appendDir(filepath.Dir(exePath))
-	}
-
 	return dirs
 }
 

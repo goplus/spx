@@ -60,6 +60,7 @@ type threadImpl struct {
 	schedFrame     int64
 	schedTimestamp time.Time
 	mainStartedAt  time.Time
+	debugWait      time.Duration
 
 	warp            atomic.Bool
 	warpStart       atomic.Int64
@@ -169,12 +170,32 @@ func (th Thread) IsSchedTimeout(ms float64) bool {
 	return time.Since(th.schedTimestamp) > time.Duration(ms)*time.Millisecond
 }
 
+// ExcludeDebugWait preserves the calling thread's remaining execution budgets
+// after its debugger resumes. The thread cannot run script code during the wait.
+func (th Thread) ExcludeDebugWait(wait time.Duration) {
+	th.debugWait += wait
+	th.schedTimestamp = shiftBudgetStart(th.schedTimestamp, wait)
+	th.mainStartedAt = shiftBudgetStart(th.mainStartedAt, wait)
+	if start := th.warpStart.Load(); start != 0 {
+		th.warpStart.CompareAndSwap(start, start+int64(wait))
+	}
+}
+
+// A zero start marks an inactive budget and must survive a debugger pause.
+func shiftBudgetStart(start time.Time, wait time.Duration) time.Time {
+	if start.IsZero() {
+		return start
+	}
+	return start.Add(wait)
+}
+
 // BeginMain tracks this Main's start time and returns a function to restore the previous one.
 func (th Thread) BeginMain(startedAt time.Time) func() {
-	previous := th.mainStartedAt
+	previous, waitAtEntry := th.mainStartedAt, th.debugWait
 	th.mainStartedAt = startedAt
 	return func() {
-		th.mainStartedAt = previous
+		// The enclosing Main was also paused inside this one.
+		th.mainStartedAt = shiftBudgetStart(previous, th.debugWait-waitAtEntry)
 	}
 }
 

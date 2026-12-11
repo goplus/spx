@@ -181,8 +181,10 @@ func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
 	version := release.DefaultRuntimeLock().RuntimeVersion
 
 	binDir := filepath.Join(gopath, "bin")
-	toCreate := []string{
+	files := []string{
 		"spx",
+		"spxgodebug",
+		"spxgodebug.goroot",
 		"ispx",
 		"ispx.wasm",
 		"runtime.gdextension",
@@ -190,11 +192,13 @@ func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
 		"gdspx" + version + "_webpack.zip",
 		"gdspxrt" + version,
 		"gdspxrt" + version + ".pck",
-		"gdspxrt" + version + "_webnormal/engine.js",
 	}
-	for _, rel := range toCreate {
+	for _, rel := range files {
 		writeToolFixture(t, filepath.Join(binDir, rel), "data", 0o644)
 	}
+
+	webDir := "gdspxrt" + version + "_webnormal"
+	writeToolFixture(t, filepath.Join(binDir, webDir, "engine.js"), "data", 0o644)
 
 	keep := filepath.Join(binDir, "xgotest")
 	writeToolFixture(t, keep, "keep", 0o644)
@@ -203,17 +207,7 @@ func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
 		t.Fatalf("cleanInstalledAssets returned error: %v", err)
 	}
 
-	for _, rel := range []string{
-		"spx",
-		"ispx",
-		"ispx.wasm",
-		"runtime.gdextension",
-		"gdspx" + version,
-		"gdspx" + version + "_webpack.zip",
-		"gdspxrt" + version,
-		"gdspxrt" + version + ".pck",
-		"gdspxrt" + version + "_webnormal",
-	} {
+	for _, rel := range append(files, webDir) {
 		if shared.FileExists(filepath.Join(binDir, rel)) {
 			t.Fatalf("expected %s to be removed", rel)
 		}
