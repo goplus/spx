@@ -319,6 +319,56 @@ public:
 		image = capture("plain_texture_effect_repeat");
 		pixel(image, Vector2i(), Color(0, 1, 0, 1), "plain texture effects preserve repeat sampling");
 
+		surface->clear();
+		Ref<Image> tiled_image = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+		tiled_image->fill(Color(1, 0, 0, 1));
+		tiled_image->set_pixel(1, 0, Color(0, 0, 1, 1));
+		tiled_image->set_pixel(1, 1, Color(0, 0, 1, 1));
+		Ref<ShaderMaterial> tiled_material;
+		tiled_material.instantiate();
+		tiled_material->set_shader(effect_shader);
+		tiled_material->set_shader_parameter("repeat_scale", Vector4(2, 1, 0, 0));
+		AnimatedSprite2D *tiled_sprite = sprite(tiled_image, Vector2(), tiled_material);
+		tiled_sprite->set_scale(Vector2(2, 2));
+		tiled_sprite->set_texture_filter(CanvasItem::TEXTURE_FILTER_NEAREST);
+		tiled_sprite->set_texture_repeat(CanvasItem::TEXTURE_REPEAT_ENABLED);
+		SpxPixelQuery::Snapshot tiled_query;
+		check(SpxPixelQuery::capture(tiled_sprite, false, tiled_query) && SpxPixelQuery::load_image(tiled_query),
+				"plain tiled backdrop query captures its rendered texture state");
+		SpxPixelQuery::Layer tiled_layer;
+		tiled_layer.order = SpxPixelQuery::Layer::BACKDROP;
+		tiled_layer.pixel_query = tiled_query;
+		const Vector2 tiled_sample_position = tiled_sprite->get_global_transform().xform(Vector2(0.75, 0.25));
+		const Color tiled_composite = SpxPixelQuery::composite({ tiled_layer }, tiled_sample_position);
+		check(tiled_composite == Color(0, 0, 1, 1),
+				"plain tiled backdrop sensing reaches the final rendered texel: actual=" + tiled_composite.to_html(true));
+		surface->draw_stamp(tiled_sprite);
+		memdelete(tiled_sprite);
+		image = capture("plain_tiled_backdrop_sampling");
+		pixel(image, Vector2i(1, 0), Color(0, 0, 1, 1), "plain tiled backdrop GPU sampling reaches the final texel");
+
+		Ref<Shader> defaults_shader;
+		defaults_shader.instantiate();
+		defaults_shader->set_code("shader_type canvas_item; uniform float whirl_amount = 1.0;");
+		Ref<ShaderMaterial> defaults_material;
+		defaults_material.instantiate();
+		defaults_material->set_shader(defaults_shader);
+		AnimatedSprite2D *defaults_sprite = sprite(tiled_image, Vector2(), defaults_material);
+		SpxPixelQuery::Snapshot defaults_query;
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "shader-default query captures its texture state");
+		std::optional<real_t> default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 1.0f), "pixel queries read an unset shader default");
+		defaults_material->set_shader_parameter("whirl_amount", 3.0);
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "explicit shader parameter query captures its texture state");
+		default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 3.0f), "explicit shader parameters override cached defaults");
+		defaults_material->set_shader_parameter("whirl_amount", Variant());
+		defaults_shader->set_code("shader_type canvas_item; uniform float whirl_amount = 2.0;");
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "changed shader query captures its texture state");
+		default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 2.0f), "shader changes invalidate cached defaults");
+		memdelete(defaults_sprite);
+
 		SubViewport *target = Object::cast_to<SubViewport>(surface->get_node_or_null(NodePath("pen_render_target")));
 		check(target != nullptr, "pen render target is available for deferred rendering checks");
 		if (target != nullptr) {

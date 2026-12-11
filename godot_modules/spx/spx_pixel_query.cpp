@@ -59,6 +59,32 @@ static const std::map<ShapeEffectType, std::string> shape_effect_parameters = {
 	{ ShapeEffectType::FISHEYE, "fisheye_amount" },
 };
 
+using ShaderDefaultValues = HashMap<StringName, Variant>;
+static HashMap<ObjectID, ShaderDefaultValues> shader_default_cache;
+
+static void invalidate_shader_defaults(uint64_t p_shader_id) {
+	shader_default_cache.erase(ObjectID(p_shader_id));
+}
+
+static Variant get_cached_shader_default(const Ref<Shader> &p_shader, const StringName &p_parameter) {
+	// Shader defaults stay stable until the resource emits changed.
+	const ObjectID shader_id = p_shader->get_instance_id();
+	ShaderDefaultValues *entry = shader_default_cache.getptr(shader_id);
+	if (entry == nullptr) {
+		shader_default_cache.insert(shader_id, ShaderDefaultValues());
+		entry = shader_default_cache.getptr(shader_id);
+		p_shader->connect_changed(callable_mp_static(invalidate_shader_defaults).bind(uint64_t(shader_id)), Object::CONNECT_ONE_SHOT);
+	}
+
+	const Variant *cached = entry->getptr(p_parameter);
+	if (cached != nullptr) {
+		return *cached;
+	}
+	const Variant value = RenderingServer::get_singleton()->shader_get_parameter_default(p_shader->get_rid(), p_parameter);
+	entry->insert(p_parameter, value);
+	return value;
+}
+
 Ref<Texture2D> frame_texture(AnimatedSprite2D *p_anim2d) {
 	if (!p_anim2d) {
 		return Ref<Texture2D>();
@@ -103,7 +129,7 @@ static Variant get_shader_parameter_or_default(AnimatedSprite2D *p_anim2d, const
 		return value;
 	}
 	const Ref<Shader> shader = shader_material->get_shader();
-	return RenderingServer::get_singleton()->shader_get_parameter_default(shader->get_rid(), p_parameter);
+	return get_cached_shader_default(shader, p_parameter);
 }
 
 static _FORCE_INLINE_ real_t get_shader_real(AnimatedSprite2D *p_anim2d, const StringName &p_parameter, real_t p_default) {
@@ -387,6 +413,7 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 			r_normalized.y < 0.0f || r_normalized.y > 1.0f) {
 		return false;
 	}
+	const Vector2 input_normalized = r_normalized;
 
 	// Apply effects in shader order. Cropped atlas images cannot sample neighboring
 	// atlas regions, so their transformed coordinates stay within the current frame.
@@ -394,10 +421,14 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 				ShapeEffectTransform::apply_whirl(p_query,
 						ShapeEffectTransform::apply_pixelate(p_query,
 								ShapeEffectTransform::apply_mosaic(p_query, r_normalized))));
+	const bool preserve_input_uv = !p_query.has_repeat_transform() && r_normalized == input_normalized;
 	r_normalized = Vector2(
 			r_normalized.x * p_query.repeat_scale.x + p_query.repeat_scale.z,
 			r_normalized.y * p_query.repeat_scale.y + p_query.repeat_scale.w);
 	if (p_query.has_shape_effects() || p_query.has_repeat_transform()) {
+		if (preserve_input_uv) {
+			return true;
+		}
 		if (p_query.atlas_texture) {
 			r_normalized.x = CLAMP(r_normalized.x, 0.0f, 1.0f);
 			r_normalized.y = CLAMP(r_normalized.y, 0.0f, 1.0f);
@@ -435,26 +466,48 @@ static _FORCE_INLINE_ Vector2i scratch_sample_pixel(const Snapshot &p_query, con
 			(int)Math::floor(p_normalized.y * (real_t)(p_query.image_size.y - 1)));
 }
 
-bool sample(
+static _FORCE_INLINE_ Vector2i rendered_sample_pixel(const Snapshot &p_query, const Vector2 &p_normalized) {
+	return Vector2i(
+			CLAMP((int)Math::floor(p_normalized.x * (real_t)p_query.image_size.x), 0, p_query.image_size.x - 1),
+			CLAMP((int)Math::floor(p_normalized.y * (real_t)p_query.image_size.y), 0, p_query.image_size.y - 1));
+}
+
+enum class SampleGrid {
+	SCRATCH,
+	RENDERED,
+};
+
+static bool sample_with_grid(
 		const Snapshot &p_query,
 		const Vector2 &p_world_pos,
-		Color &r_color) {
+		Color &r_color,
+		SampleGrid p_grid) {
 	Vector2 normalized;
 	if (!to_normalized_image_coord(p_query, p_world_pos, normalized)) {
 		return false;
 	}
-	// Shape effects transform UVs, but Scratch CPU queries keep their size-1 texel grid.
-	const Vector2i pixel = scratch_sample_pixel(p_query, normalized);
+	const Vector2i pixel = p_grid == SampleGrid::RENDERED ?
+			rendered_sample_pixel(p_query, normalized) :
+			scratch_sample_pixel(p_query, normalized);
 	r_color = p_query.image->get_pixel(pixel.x, pixel.y);
 	r_color.a *= p_query.collision_alpha_scale;
 	return true;
 }
 
-bool sample_premultiplied(
+bool sample(
 		const Snapshot &p_query,
 		const Vector2 &p_world_pos,
 		Color &r_color) {
-	if (!sample(p_query, p_world_pos, r_color)) {
+	// Shape effects transform UVs, but Scratch CPU queries keep their size-1 texel grid.
+	return sample_with_grid(p_query, p_world_pos, r_color, SampleGrid::SCRATCH);
+}
+
+static bool sample_premultiplied_with_grid(
+		const Snapshot &p_query,
+		const Vector2 &p_world_pos,
+		Color &r_color,
+		SampleGrid p_grid) {
+	if (!sample_with_grid(p_query, p_world_pos, r_color, p_grid)) {
 		return false;
 	}
 	const real_t rgb_scale = p_query.image_premultiplied ? p_query.collision_alpha_scale : r_color.a;
@@ -462,6 +515,13 @@ bool sample_premultiplied(
 	r_color.g *= rgb_scale;
 	r_color.b *= rgb_scale;
 	return true;
+}
+
+bool sample_premultiplied(
+		const Snapshot &p_query,
+		const Vector2 &p_world_pos,
+		Color &r_color) {
+	return sample_premultiplied_with_grid(p_query, p_world_pos, r_color, SampleGrid::SCRATCH);
 }
 
 static _FORCE_INLINE_ real_t image_alpha(const Snapshot &p_query, int p_x, int p_y) {
@@ -515,7 +575,10 @@ Color composite(
 		}
 
 		Color sample_color;
-		if (!sample_premultiplied(query.pixel_query, p_world_pos, sample_color) || sample_color.a <= 0.0f) {
+		const bool rendered_grid = query.order == Layer::BACKDROP && !query.pixel_query.atlas_texture &&
+				query.pixel_query.has_repeat_transform();
+		const SampleGrid sample_grid = rendered_grid ? SampleGrid::RENDERED : SampleGrid::SCRATCH;
+		if (!sample_premultiplied_with_grid(query.pixel_query, p_world_pos, sample_color, sample_grid) || sample_color.a <= 0.0f) {
 			continue;
 		}
 

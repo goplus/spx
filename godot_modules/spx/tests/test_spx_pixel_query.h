@@ -349,6 +349,33 @@ TEST_CASE("[SPX] Shape effects preserve Scratch nearest sampling when UV is unch
 	CHECK(SpxPixelQuery::silhouette_alpha(snapshot, sample_position) == 1.0f);
 }
 
+TEST_CASE("[SPX] Shape effects preserve unchanged UV endpoints and wrap transformed endpoints") {
+	SpxPixelQuery::Snapshot snapshot;
+	snapshot.image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	snapshot.image->fill(Color(0, 0, 0, 0));
+	for (int y = 0; y < 4; ++y) {
+		snapshot.image->set_pixel(3, y, Color(1, 1, 1, 1));
+	}
+	snapshot.image_size = snapshot.image->get_size();
+	snapshot.shape_effect_texture_size = snapshot.image_size;
+	snapshot.local_rect = Rect2(-2, -2, 4, 4);
+	snapshot.texture_repeat = CanvasItem::TEXTURE_REPEAT_ENABLED;
+	Color color;
+
+	// Whirl does not move UV (1, 0.5), so the right endpoint remains the last column.
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL, 1.0f);
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(2, 0), color));
+	CHECK(color.a == 1.0f);
+	CHECK(SpxPixelQuery::silhouette_alpha(snapshot, Vector2(2, 0)) == 1.0f);
+
+	// Pixelation moves an interior UV to 1.0, which repeat addressing wraps to column zero.
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL, 0.0f);
+	snapshot.set_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE, 8.0f);
+	REQUIRE(SpxPixelQuery::sample(snapshot, Vector2(0, 0), color));
+	CHECK(color.a == 0.0f);
+	CHECK(SpxPixelQuery::silhouette_alpha(snapshot, Vector2(0, 0)) == 0.0f);
+}
+
 TEST_CASE("[SPX] Shape effect NONE has no value and does not change the snapshot") {
 	SpxPixelQuery::Snapshot snapshot;
 	const auto invalid_effect = static_cast<SpxPixelQuery::ShapeEffectType>(UINT8_MAX);
@@ -694,9 +721,9 @@ TEST_CASE("[SceneTree][SPX] Shape effect capture reads shader defaults when unse
 	shader.instantiate();
 	shader->set_code("shader_type canvas_item; uniform float whirl_amount = 1.0; uniform vec4 atlas_uv_rect2 = vec4(0.25, 0.0, 0.5, 1.0);");
 	const Variant declared_whirl_default = RenderingServer::get_singleton()->shader_get_parameter_default(shader->get_rid(), "whirl_amount");
-	if (declared_whirl_default.get_type() == Variant::NIL) {
+	const bool defaults_available = declared_whirl_default.get_type() != Variant::NIL;
+	if (!defaults_available) {
 		MESSAGE("Skipping shader-default assertions because this renderer does not expose shader defaults.");
-		return;
 	}
 	Ref<ShaderMaterial> material;
 	material.instantiate();
@@ -706,9 +733,34 @@ TEST_CASE("[SceneTree][SPX] Shape effect capture reads shader defaults when unse
 	SpxPixelQuery::Snapshot snapshot;
 	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
 	const std::optional<real_t> whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
-	REQUIRE(whirl.has_value());
-	CHECK(*whirl == doctest::Approx(1.0));
-	CHECK(snapshot.atlas_uv_rect == Vector4(0.25, 0.0, 0.5, 1.0));
+	if (defaults_available) {
+		REQUIRE(whirl.has_value());
+		CHECK(*whirl == doctest::Approx(1.0));
+		CHECK(snapshot.atlas_uv_rect == Vector4(0.25, 0.0, 0.5, 1.0));
+	} else {
+		CHECK_FALSE(whirl.has_value());
+		CHECK(snapshot.atlas_uv_rect == Vector4(0, 0, 1, 1));
+	}
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+
+	material->set_shader_parameter("whirl_amount", 3.0);
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+	const std::optional<real_t> explicit_whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+	REQUIRE(explicit_whirl.has_value());
+	CHECK(*explicit_whirl == doctest::Approx(3.0));
+	material->set_shader_parameter("whirl_amount", Variant());
+
+	shader->set_code("shader_type canvas_item; uniform float whirl_amount = 2.0; uniform vec4 atlas_uv_rect2 = vec4(0.0, 0.25, 1.0, 0.5);");
+	REQUIRE(SpxPixelQuery::capture(animation, false, snapshot));
+	const std::optional<real_t> updated_whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+	if (defaults_available) {
+		REQUIRE(updated_whirl.has_value());
+		CHECK(*updated_whirl == doctest::Approx(2.0));
+		CHECK(snapshot.atlas_uv_rect == Vector4(0.0, 0.25, 1.0, 0.5));
+	} else {
+		CHECK_FALSE(updated_whirl.has_value());
+		CHECK(snapshot.atlas_uv_rect == Vector4(0, 0, 1, 1));
+	}
 }
 
 TEST_CASE("[SceneTree][SPX] Pixel snapshot captures atlas texture dimensions and UV mapping") {
@@ -858,6 +910,33 @@ TEST_CASE("[SPX] Scene colors keep transparent and tied layer ordering") {
 		return a.in_front_of(b);
 	});
 	CHECK(SpxPixelQuery::composite(layers, Vector2(0.5, 0.5)) == Color(0, 0, 1, 1));
+}
+
+TEST_CASE("[SPX] Scene colors use rendered texels for plain tiled backdrops") {
+	using SpxPixelQuery::Layer;
+	Layer backdrop;
+	backdrop.order = Layer::BACKDROP;
+	backdrop.pixel_query.image = Image::create_empty(2, 1, false, Image::FORMAT_RGBA8);
+	backdrop.pixel_query.image->set_pixel(0, 0, Color(1, 0, 0, 1));
+	backdrop.pixel_query.image->set_pixel(1, 0, Color(0, 0, 1, 1));
+	backdrop.pixel_query.image_size = Vector2i(2, 1);
+	backdrop.pixel_query.local_rect = Rect2(0, 0, 2, 1);
+	backdrop.pixel_query.bounds = backdrop.pixel_query.local_rect;
+	backdrop.pixel_query.repeat_scale = Vector4(2, 1, 0, 0);
+	backdrop.pixel_query.texture_repeat = CanvasItem::TEXTURE_REPEAT_ENABLED;
+	const Vector2 sample_position(1.75, 0.5);
+
+	Color collision_color;
+	REQUIRE(SpxPixelQuery::sample(backdrop.pixel_query, sample_position, collision_color));
+	CHECK(collision_color == Color(1, 0, 0, 1));
+	CHECK(SpxPixelQuery::composite({ backdrop }, sample_position) == Color(0, 0, 1, 1));
+
+	backdrop.order = Layer::SPRITE;
+	CHECK(SpxPixelQuery::composite({ backdrop }, sample_position) == Color(1, 0, 0, 1));
+	backdrop.order = Layer::BACKDROP;
+	backdrop.pixel_query.atlas_texture = true;
+	backdrop.pixel_query.repeat_scale = Vector4(1, 1, -0.1, 0);
+	CHECK(SpxPixelQuery::composite({ backdrop }, sample_position) == Color(1, 0, 0, 1));
 }
 
 TEST_CASE("[SPX] Premultiplied snapshots apply opacity once and retain world transforms") {
