@@ -14,17 +14,27 @@
  * limitations under the License.
  */
 
+// Package spxproject provides the class framework declared by the spx module.
 package spxproject
 
 import "github.com/goplus/mod/modfile"
 
-// New returns an independent SPX project configuration for the interpreter.
+// goxMod holds the configuration embedded by the root package.
+var goxMod string
+
+// SetGoxMod installs the spx module's gox.mod during root package initialization.
+func SetGoxMod(content string) {
+	goxMod = content
+}
+
+// New returns an independent copy of the class framework declared by the spx module.
 func New() *modfile.Project {
-	// Keep in sync with the configuration in SPX's gox.mod.
-	return &modfile.Project{
-		Ext:      ".spx",
-		Class:    "Game",
-		Works:    []*modfile.Class{{Ext: ".spx", Class: "SpriteImpl", Embedded: true}},
-		PkgPaths: []string{"github.com/goplus/spx/v4", "math"},
+	file, err := modfile.Parse("gox.mod", []byte(goxMod), nil)
+	if err != nil {
+		panic("spxproject: invalid embedded gox.mod: " + err.Error())
 	}
+	if len(file.Projects) != 1 || file.Projects[0].Ext != ".spx" {
+		panic("spxproject: embedded gox.mod must declare exactly one project with extension .spx")
+	}
+	return file.Projects[0]
 }
