@@ -44,8 +44,7 @@
 
 namespace {
 
-template <typename TShape>
-void apply_shape(CollisionShape2D *p_collision_shape, const Ref<TShape> &p_shape, GdVec2 p_center) {
+void apply_shape(CollisionShape2D *p_collision_shape, const Ref<Shape2D> &p_shape, GdVec2 p_center) {
 	if (p_collision_shape == nullptr) {
 		return;
 	}
@@ -54,22 +53,44 @@ void apply_shape(CollisionShape2D *p_collision_shape, const Ref<TShape> &p_shape
 	p_collision_shape->set_position(spx_to_godot_vec2(p_center));
 }
 
-bool build_polygon_points(GdArray p_points, Vector<Vector2> &r_points) {
-	if (!p_points || p_points->size < 6) {
-		return false;
+void set_rect_shape(CollisionShape2D *p_collision_shape, GdVec2 p_center, GdVec2 p_size, const Rect2 *p_costume_bounds = nullptr) {
+	Ref<RectangleShape2D> shape = memnew(RectangleShape2D);
+	shape->set_size(p_size);
+	if (p_costume_bounds != nullptr) {
+		shape->set_meta(SpxSprite::costume_bounds_meta(), *p_costume_bounds);
 	}
+	apply_shape(p_collision_shape, shape, p_center);
+}
 
-	const float *data = SpxAbi::get_array<float>(p_points, 0);
+void set_circle_shape(CollisionShape2D *p_collision_shape, GdVec2 p_center, GdFloat p_radius) {
+	Ref<CircleShape2D> shape = memnew(CircleShape2D);
+	shape->set_radius(p_radius);
+	apply_shape(p_collision_shape, shape, p_center);
+}
+
+void set_capsule_shape(CollisionShape2D *p_collision_shape, GdVec2 p_center, GdVec2 p_size) {
+	Ref<CapsuleShape2D> shape = memnew(CapsuleShape2D);
+	shape->set_radius(p_size.x / 2);
+	shape->set_height(p_size.y);
+	apply_shape(p_collision_shape, shape, p_center);
+}
+
+void set_polygon_shape(CollisionShape2D *p_collision_shape, GdVec2 p_center, GdArray p_points, const char *p_operation) {
+	const float *data = p_points && p_points->size >= 6 ? SpxAbi::get_array<float>(p_points, 0) : nullptr;
 	if (data == nullptr) {
-		return false;
+		print_error(String(p_operation) + ": need at least 3 points");
+		return;
 	}
-	int point_count = p_points->size / 2;
 
+	Vector<Vector2> points;
+	const int point_count = p_points->size / 2;
 	for (int i = 0; i < point_count; ++i) {
-		r_points.push_back(spx_to_godot_vec2(Vector2(data[i * 2], data[i * 2 + 1])));
+		points.push_back(spx_to_godot_vec2(Vector2(data[i * 2], data[i * 2 + 1])));
 	}
 
-	return true;
+	Ref<ConvexPolygonShape2D> shape = memnew(ConvexPolygonShape2D);
+	shape->set_points(points);
+	apply_shape(p_collision_shape, shape, p_center);
 }
 
 bool is_valid_collision_bits(GdInt p_value) {
@@ -113,34 +134,19 @@ void SpxSprite::clear_collider_shape(GdBool p_is_trigger) {
 }
 
 void SpxSprite::set_collider_rect(GdVec2 p_center, GdVec2 p_size) {
-	Ref<RectangleShape2D> rect = memnew(RectangleShape2D);
-	rect->set_size(p_size);
-	apply_shape(collider2d, rect, p_center);
+	set_rect_shape(collider2d, p_center, p_size);
 }
 
 void SpxSprite::set_collider_circle(GdVec2 p_center, GdFloat p_radius) {
-	Ref<CircleShape2D> circle = memnew(CircleShape2D);
-	circle->set_radius(p_radius);
-	apply_shape(collider2d, circle, p_center);
+	set_circle_shape(collider2d, p_center, p_radius);
 }
 
 void SpxSprite::set_collider_capsule(GdVec2 p_center, GdVec2 p_size) {
-	Ref<CapsuleShape2D> capsule = memnew(CapsuleShape2D);
-	capsule->set_radius(p_size.x / 2);
-	capsule->set_height(p_size.y);
-	apply_shape(collider2d, capsule, p_center);
+	set_capsule_shape(collider2d, p_center, p_size);
 }
 
 void SpxSprite::set_collider_polygon(GdVec2 p_center, GdArray p_points) {
-	Vector<Vector2> polygon_points;
-	if (!build_polygon_points(p_points, polygon_points)) {
-		print_error("set_collider_polygon: need at least 3 points");
-		return;
-	}
-
-	Ref<ConvexPolygonShape2D> polygon = memnew(ConvexPolygonShape2D);
-	polygon->set_points(polygon_points);
-	apply_shape(collider2d, polygon, p_center);
+	set_polygon_shape(collider2d, p_center, p_points, __func__);
 }
 
 void SpxSprite::set_collision_enabled(GdBool p_enabled) {
@@ -153,37 +159,19 @@ GdBool SpxSprite::is_collision_enabled() {
 }
 
 void SpxSprite::set_trigger_rect(GdVec2 p_center, GdVec2 p_size, const Rect2 *p_costume_bounds) {
-	Ref<RectangleShape2D> rect = memnew(RectangleShape2D);
-	rect->set_size(p_size);
-	if (p_costume_bounds) {
-		rect->set_meta(costume_bounds_meta(), *p_costume_bounds);
-	}
-	apply_shape(trigger2d, rect, p_center);
+	set_rect_shape(trigger2d, p_center, p_size, p_costume_bounds);
 }
 
 void SpxSprite::set_trigger_circle(GdVec2 p_center, GdFloat p_radius) {
-	Ref<CircleShape2D> circle = memnew(CircleShape2D);
-	circle->set_radius(p_radius);
-	apply_shape(trigger2d, circle, p_center);
+	set_circle_shape(trigger2d, p_center, p_radius);
 }
 
 void SpxSprite::set_trigger_capsule(GdVec2 p_center, GdVec2 p_size) {
-	Ref<CapsuleShape2D> capsule = memnew(CapsuleShape2D);
-	capsule->set_radius(p_size.x / 2);
-	capsule->set_height(p_size.y);
-	apply_shape(trigger2d, capsule, p_center);
+	set_capsule_shape(trigger2d, p_center, p_size);
 }
 
 void SpxSprite::set_trigger_polygon(GdVec2 p_center, GdArray p_points) {
-	Vector<Vector2> polygon_points;
-	if (!build_polygon_points(p_points, polygon_points)) {
-		print_error("set_trigger_polygon: need at least 3 points");
-		return;
-	}
-
-	Ref<ConvexPolygonShape2D> polygon = memnew(ConvexPolygonShape2D);
-	polygon->set_points(polygon_points);
-	apply_shape(trigger2d, polygon, p_center);
+	set_polygon_shape(trigger2d, p_center, p_points, __func__);
 }
 
 void SpxSprite::set_trigger_enabled(GdBool p_enabled) {
