@@ -42,6 +42,51 @@ static const void *invalid_nested_pointer(uintptr_t value) {
     return reinterpret_cast<const void *>(value);
 }
 
+static void test_pooled_values() {
+    GdVec2 *vec2 = gdspx_new_vec2(1, 2);
+    assert(vec2 && vec2->x == 1 && vec2->y == 2);
+    gdspx_free_vec2(vec2);
+
+    GdVec3 *vec3 = gdspx_new_vec3(1, 2, 3);
+    assert(vec3 && vec3->x == 1 && vec3->y == 2 && vec3->z == 3);
+    gdspx_free_vec3(vec3);
+
+    GdVec4 *vec4 = gdspx_new_vec4(1, 2, 3, 4);
+    assert(vec4 && vec4->x == 1 && vec4->y == 2 && vec4->z == 3 && vec4->w == 4);
+    gdspx_free_vec4(vec4);
+
+    GdColor *color = gdspx_new_color(0, 0.25, 0.5, 1);
+    assert(color && color->r == 0 && color->g == 0.25 && color->b == 0.5 && color->a == 1);
+    gdspx_free_color(color);
+
+    GdRect2 *rect = gdspx_new_rect2(1, 2, 3, 4);
+    assert(rect && rect->position.x == 1 && rect->position.y == 2 && rect->size.width == 3 && rect->size.height == 4);
+    gdspx_free_rect2(rect);
+
+    GdInt *integer = gdspx_alloc_int();
+    GdObj *object = gdspx_alloc_obj();
+    *integer = 42;
+    *object = 43;
+    // The two pools share a C type but each accepts only its own pointers.
+    gdspx_free_obj(integer);
+    gdspx_free_int(object);
+    assert(*integer == 42 && *object == 43);
+
+    gdspx_free_int(integer);
+    gdspx_free_obj(object);
+    gdspx_free_int(integer);
+    gdspx_free_obj(nullptr);
+    GdInt *next_integer = gdspx_alloc_int();
+    GdObj *next_object = gdspx_alloc_obj();
+    assert(next_integer == integer && *next_integer == 0);
+    assert(next_object == object && *next_object == 0);
+    GdInt *another_integer = gdspx_alloc_int();
+    assert(another_integer != next_integer);
+    gdspx_free_int(another_integer);
+    gdspx_free_int(next_integer);
+    gdspx_free_obj(next_object);
+}
+
 static void test_uncached_nested_pointer_tamper() {
     const std::string input(GDSPX_STRING_CACHE_MAX_LEN + 1, 'x');
     GdString *wrapper = gdspx_new_string(input.data(), static_cast<uint32_t>(input.size()));
@@ -312,6 +357,7 @@ static void test_string_cache_pressure() {
 }
 
 int main() {
+    test_pooled_values();
     test_string_cache_pressure();
     test_uncached_nested_pointer_tamper();
     test_cached_nested_pointer_tamper();
