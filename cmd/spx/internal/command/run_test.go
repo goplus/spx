@@ -438,7 +438,7 @@ func TestResolveInterpretedRuntimeAssetsFallsBackToExternalWhenEmbeddedUnavailab
 		Version:   version,
 	}
 
-	assets, err := cmd.resolveInterpretedRuntimeAssets()
+	assets, err := cmd.resolveInterpretedRuntimeAssets(false)
 	if err != nil {
 		t.Fatalf("resolveInterpretedRuntimeAssets returned error: %v", err)
 	}
@@ -474,12 +474,52 @@ func TestRuntimeSearchDirectoriesPreserveOrderAndDeduplicate(t *testing.T) {
 		{"relative bin first", "runtime", []string{filepath.Join(root, "runtime"), executableDir}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			cmd := CmdTool{GoBinPath: test.bin}
-			if got := cmd.runtimeSearchDirs(); !reflect.DeepEqual(got, test.want) {
+			if got := runtimeSearchDirs(test.bin, executable, false); !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("runtime search directories = %v, want %v", got, test.want)
 			}
 		})
 	}
+}
+
+func TestDebugRuntimePrefersCompleteCLIInstallation(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliDir, goBin := filepath.Join(root, "cli"), filepath.Join(root, "gopath", "bin")
+	cli := filepath.Join(cliDir, "spx"+executableSuffix(runtime.GOOS))
+	writeCommandTestFile(t, cli, "cli")
+	names, err := launchpack.RuntimeNamesFor("test-debug-runtime", runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{cliDir, goBin} {
+		for _, name := range []string{names.Engine, names.Pack, names.Bridge} {
+			writeCommandTestFile(t, filepath.Join(dir, name), name)
+		}
+	}
+	check := func(t *testing.T, executable string, debug bool, want string) {
+		t.Helper()
+		dirs := runtimeSearchDirs(goBin, executable, debug)
+		assets, err := launchpack.ResolveInstalledRuntime(dirs, names)
+		if err != nil || assets.EnginePath != filepath.Join(want, names.Engine) ||
+			assets.PackPath != filepath.Join(want, names.Pack) || assets.BridgePath != filepath.Join(want, names.Bridge) {
+			t.Fatalf("runtime in %v = %+v, %v; want all assets in %s", dirs, assets, err, want)
+		}
+	}
+	check(t, cli, false, goBin)
+	check(t, cli, true, cliDir)
+	t.Run("symlinked executable", func(t *testing.T) {
+		alias := filepath.Join(root, filepath.Base(cli))
+		if err := os.Symlink(cli, alias); err != nil {
+			t.Skipf("cannot create executable symlink: %v", err)
+		}
+		check(t, alias, true, cliDir)
+	})
+	if err := os.Remove(filepath.Join(cliDir, names.Bridge)); err != nil {
+		t.Fatal(err)
+	}
+	check(t, cli, true, goBin)
 }
 
 func TestStopWebIgnoresInvalidPIDFile(t *testing.T) {
@@ -740,7 +780,7 @@ func TestInterpretedRuntimeReportsMissingAssetsAndUsesSessionDirectory(t *testin
 			if kind == "library" {
 				writeCommandTestFile(t, filepath.Join(root, names.Pack), "pack")
 			}
-			assets, err := cmd.resolveInterpretedRuntimeAssets()
+			assets, err := cmd.resolveInterpretedRuntimeAssets(false)
 			if err == nil || !strings.Contains(err.Error(), "interpreted runtime assets not available") || assets.EnginePath != "" || assets.PackPath != "" || assets.BridgePath != "" {
 				t.Fatalf("assets = %+v, %v", assets, err)
 			}

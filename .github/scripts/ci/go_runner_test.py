@@ -25,6 +25,7 @@ class GoTestScriptTest(unittest.TestCase):
         self.coverage_script.write_text(GO_COVERAGE_SCRIPT_PATH.read_text(encoding="utf-8"), encoding="utf-8")
         self.output = self.root / "github-output"
         (self.root / "cmd" / "ispx").mkdir(parents=True)
+        (self.root / "cmd" / "spxgodebug").mkdir()
         (self.root / "internal" / "cmd" / "codegen").mkdir(parents=True)
         self.log = self.root / "go-calls.jsonl"
         self.bin = Path(workspace.name) / "bin"
@@ -162,6 +163,8 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
             ],
             "coverage-command-macos.out": ["./cmd/spx/internal/command"],
             "coverage-launchpack-macos.out": ["./internal/launchpack"],
+            "coverage-debugger-macos.out": ["./internal/spxdebug/adapter", "./cmd/spx/internal/command", "./pkg/ispx"],
+            "cmd/spxgodebug/coverage-gohost-macos.out": ["./..."],
         },
         "windows": {
             "coverage-buildctl-windows.out": ["./internal/cmd/buildctl/shared", "./internal/cmd/buildctl/tool"],
@@ -171,6 +174,7 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
             "coverage-interpsession-windows.out": ["./internal/interpsession"],
             "coverage-runtimebundle-windows.out": ["./internal/runtimebundle"],
             "coverage-launchpack-windows.out": ["./internal/launchpack"],
+            "coverage-debugger-windows.out": ["./internal/spxdebug/adapter", "./cmd/spx/internal/command", "./pkg/ispx"],
         },
         "web": {
             "coverage-web.out": [
@@ -193,6 +197,7 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
             "coverage.out": ["github.com/goplus/spx/v4"],
             "cmd/ispx/coverage.out": ["github.com/goplus/spx/v4/cmd/ispx"],
             "coverage-packmode.out": [".", "./internal/engine"],
+            "cmd/spxgodebug/coverage-gohost-native.out": ["./..."],
         },
     }
 
@@ -234,7 +239,9 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                         options.append('-exec="/mock/go root/lib/wasm/go_js_wasm_exec"')
                     if suite == "web" and profile == "coverage-web.out":
                         options.append("-timeout=1m")
-                    if profile == "coverage-packmode.out":
+                    if profile.startswith(("coverage-debugger-", "cmd/spxgodebug/")):
+                        options.append("-count=1")
+                    elif profile == "coverage-packmode.out":
                         options.extend(["-tags", "packmode"])
                     elif suite in ("native", "codegen"):
                         options.append("-coverpkg=" + ",".join(packages))
@@ -242,7 +249,8 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                         options.append("-coverpkg=./.github/cmd/...,./internal/release")
                     if suite in ("native", "tools", "macos", "windows"):
                         options.append("-v")
-                    if suite in ("macos", "windows", "web-process") or profile in ("coverage-web-touch.out", "coverage-web-engine.out"):
+                    if (suite in ("macos", "windows", "web-process") and not profile.startswith("cmd/spxgodebug/")
+                            or profile in ("coverage-web-touch.out", "coverage-web-engine.out")):
                         self.assertIn("-run", args)
                         for option in options:
                             self.assertIn(option, args)

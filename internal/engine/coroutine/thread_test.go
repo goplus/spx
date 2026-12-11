@@ -19,6 +19,7 @@ package coroutine
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -177,6 +178,49 @@ func TestBeginMainRestoresEnclosingStart(t *testing.T) {
 	if got := thread.MainStartedAt(); !got.IsZero() {
 		t.Fatalf("finished Main started at %v, want zero", got)
 	}
+}
+
+func TestDebuggerPreservesRemainingExecutionBudgets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scheduler := New(nil)
+		thread, other := scheduler.newThread("paused"), scheduler.newThread("unpaused")
+		thread.IsSchedTimeout(3000)
+		other.IsSchedTimeout(3000)
+		endOuter := thread.BeginMain(time.Now())
+		thread.SetWarp(true)
+		thread.ShouldYield(500 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
+		endInner := thread.BeginMain(time.Now())
+
+		const wait = 3100 * time.Millisecond
+		time.Sleep(wait)
+		thread.ExcludeDebugWait(wait)
+		if thread.IsSchedTimeout(3000) || thread.ShouldYield(500*time.Millisecond) || !other.IsSchedTimeout(3000) {
+			t.Fatal("debugger wait changed the wrong execution budget")
+		}
+		if elapsed := time.Since(thread.MainStartedAt()); elapsed != 0 {
+			t.Fatalf("inner Main ran for %v during the stop", elapsed)
+		}
+		thread.DisableMainTimeout()
+		time.Sleep(wait)
+		thread.ExcludeDebugWait(wait)
+		if !thread.MainStartedAt().IsZero() {
+			t.Fatal("debugger resume re-enabled a disabled Main timeout")
+		}
+		endInner()
+		if elapsed := time.Since(thread.MainStartedAt()); elapsed != 250*time.Millisecond {
+			t.Fatalf("outer Main ran for %v, want 250ms", elapsed)
+		}
+		time.Sleep(251 * time.Millisecond)
+		if !thread.ShouldYield(500*time.Millisecond) || thread.IsSchedTimeout(3000) {
+			t.Fatal("warp budget did not expire after 501ms of script time")
+		}
+		time.Sleep(2500 * time.Millisecond)
+		if !thread.IsSchedTimeout(3000) {
+			t.Fatal("loop did not time out after 3001ms of script time")
+		}
+		endOuter()
+	})
 }
 
 func TestCancelStopsSuspendedThread(t *testing.T) {

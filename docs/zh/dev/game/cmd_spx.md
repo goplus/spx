@@ -32,6 +32,7 @@ SPX 命令工具提供以下几类命令：
 | `build` | 构建动态库 |
 | `buildtinygo` | 使用 TinyGo 为 ESP32 构建静态库 |
 | `run` | 以解释器模式运行当前项目 |
+| `debug` | 通过标准输入和输出为编辑器提供脚本调试服务 |
 | `runnative` | 以原生 PC 运行时运行当前项目 |
 | `rune` | 在编辑器模式下运行当前项目 |
 | `export` | 导出 PC 包（macOS、Windows、Linux） |
@@ -150,6 +151,24 @@ spx run
 # 运行指定路径的项目
 spx run --path ./myproject
 ```
+
+要在 VS Code 中调试脚本，先在本仓库根目录执行 `make install`，用同一份源码构建 CLI 和原生解释器动态库，然后安装 SPX Debug 扩展。打开 `tutorial/00-Hello/Calf.spx`，点第 2 行 `say "Hello XGo"` 左侧设置断点，按 F5 启动。打开整个仓库时，扩展会根据当前的 `.spx` 或 `.xgo` 脚本选择 demo。再次按 F5 继续运行。[扩展安装与启动配置](../../../../tools/vscode-spx-debug/README.md)
+
+调试仓库里的 demo 时，可以直接打开预设的工作区，从「运行和调试」选择启动当前项目或附加到终端进程。[SPX 调试工作区](../../../../tools/vscode-spx-debug/spx-debug.code-workspace)
+
+从终端启动时，执行以下命令，在 VS Code 命令面板运行 **SPX: Attach to spx run**，粘贴终端显示的一次性配对码。游戏会等编辑器设置好断点再开始运行。
+
+```bash
+spx run --debug --path tutorial/00-Hello
+```
+
+默认使用本机端口 4711，传入 `--debug-port 0` 可自动选择空闲端口。断开编辑器后，游戏会继续运行。在终端按 Ctrl+C 可结束游戏。
+
+断点命中后，在「调用堆栈」选中脚本帧，可以查看这一层的局部变量。「监视」支持「变量」中已显示的字段和下标路径。展开 `this` 可以查看角色和舞台字段，包括被同名局部变量遮蔽的字段。要检查宿主状态，可在 Go 源码设置断点，再选中对应的 Go 调用帧。按 F10 执行当前行，按 F11 进入当前行调用的脚本函数，按 Shift+F11 运行到脚本调用者的下一处可执行位置。在最外层事件回调里跳出时，游戏会继续运行，直到命中断点或游戏结束。点击绿色重启箭头会从头运行同一个项目，并保留断点。
+
+例如，在 `tutorial/05-Animation/Bullet.spx` 第 7 行 `wait 0.3` 设置断点。暂停后按 F10 到第 8 行 `clone`，再按 F11 会进入克隆体的脚本，停在第 1 行注册 `onTouchStart` 的地方。创建克隆体时，宿主会调用它的 `Main` 来注册事件。
+
+要在 SPX 自身的 Go 源码中设断点，在当前源码仓库执行 `SPX_GO_DEBUG=1 make install`，安装对应版本的 VS Code 扩展。比如在 `sprite_clone.go` 的 `dest := createRuntimeClone(src)` 处设断点，让脚本停在 `Bullet.spx` 的 `clone`，然后从命令面板执行 **SPX: Attach to Go Host**。Windows 的 GDB 会在附加时暂停，先在 Go 宿主会话按 F5 恢复引擎。然后在「调用堆栈」中选中暂停的脚本会话，按 F5 就会停到 Go 断点。macOS 和 Linux 调试构建会在 `spx` 旁安装基于 Delve 的 `spxgodebug`。Windows x64 使用 MSYS2 UCRT64 的 GDB，可通过 `spxDebug.gdbPath` 指定 `gdb.exe`。附加后可以查看 SPX 和 ixgo 调用栈中的参数和局部变量。脚本重启后可再次附加到新的引擎进程。[原生调试说明](../../../../tools/vscode-spx-debug/README.md#break-in-spx-go-source)
 
 #### `runnative`
 
@@ -322,6 +341,8 @@ SPX 命令工具支持以下通用参数，可以与各种命令组合使用：
 | `--target <目标>` | 指定 TinyGo 目标板，默认 `esp32` |
 | `--nomap` | 无地图模式 |
 | `--install` | 导出后安装（当前主要用于 Android） |
+| `--debug` | 仅用于 `run`，等待编辑器连接后再启动游戏 |
+| `--debug-port <端口>` | 设置 `run --debug` 的本地端口，默认 4711，填 0 自动选择可用端口 |
 | `--debugweb` | 开启 Web 调试服务 |
 | `--fullscreen` | 全屏模式 |
 | `--build <模式>` | 小游戏构建模式：`normal` 或 `fast`，默认 `normal` |

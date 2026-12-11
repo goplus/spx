@@ -27,6 +27,7 @@ def check_results(needs):
 
     require_job_result(needs, "test-godot-module", module_result)
     require_job_result(needs, "build-web", "success")
+    require_job_result(needs, "test-vscode", "success")
     reason = runtime["runtime_reason"]
     print(f"[ok] {message}; Web normal bundle built")
     print(f"[info] Runtime resolution: {reason}")

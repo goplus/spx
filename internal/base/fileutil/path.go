@@ -97,6 +97,34 @@ func CanonicalPath(name string) (string, error) {
 	return filepath.EvalSymlinks(absolute)
 }
 
+// AbsFrom resolves name against an absolute directory, or the working directory
+// if dir is empty. It preserves ".." for subsequent symlink resolution.
+func AbsFrom(dir, name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	volume := filepath.VolumeName(name)
+	if dir == "" || volume != "" && !strings.EqualFold(volume, filepath.VolumeName(dir)) {
+		// Windows tracks a working directory per drive (for example, "D:.").
+		var err error
+		dir, err = filepath.Abs(volume + ".")
+		if err != nil {
+			return "", err
+		}
+	}
+	name = name[len(volume):]
+	if name == "" || name == "." {
+		return dir, nil
+	}
+	if os.IsPathSeparator(name[0]) {
+		return filepath.VolumeName(dir) + name, nil
+	}
+	if os.IsPathSeparator(dir[len(dir)-1]) {
+		return dir + name, nil
+	}
+	return dir + string(filepath.Separator) + name, nil
+}
+
 // IsWithinRoot reports whether name is root or a descendant using host path rules.
 func IsWithinRoot(name, root string) bool {
 	rel, err := filepath.Rel(root, name)

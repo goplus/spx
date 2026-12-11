@@ -5,6 +5,7 @@ go 1.26.0
 tool github.com/goplus/ixgo/cmd/qexp
 
 require (
+	github.com/google/go-dap v0.12.0
 	github.com/goplus/ixgo v1.2.11
 	github.com/goplus/mod v0.22.1
 	github.com/goplus/reflectx v1.8.6
@@ -22,6 +23,7 @@ require (
 	github.com/goplus/gogen v1.26.6 // indirect
 	github.com/goplus/xgo v1.8.0 // indirect
 	github.com/qiniu/x v1.19.3 // indirect
+	github.com/visualfc/goembed v0.3.4 // indirect
 	github.com/visualfc/xtype v0.3.3 // indirect
 	golang.org/x/image v0.23.0 // indirect
 )

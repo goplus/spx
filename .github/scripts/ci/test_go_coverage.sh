@@ -102,6 +102,19 @@ case "${1:-}" in
     ;;
 esac
 
+if [[ "$1" == macos || "$1" == windows ]]; then
+  covered_test "coverage-debugger-$1.out" -count=1 -v \
+    -run 'Test(BreakpointPath|FileAlias|SourceIdentity|DebugAttach|DebugGameStartupErrors|TerminalDebugLifecycle|RebuildAndShutdownReleaseScriptBreakpoints)' \
+    ./internal/spxdebug/adapter ./cmd/spx/internal/command ./pkg/ispx
+fi
+
+# The Go host debugger is a separate module for native Linux and macOS.
+if [[ "$1" == native || "$1" == macos ]]; then
+  cd "$repo_root/cmd/spxgodebug"
+  # The DAP driver and C/Go bridge fixtures live outside this module.
+  covered_test "coverage-gohost-$1.out" -count=1 -v ./...
+fi
+
 # Cross-package profiles repeat blocks across test binaries. Compact before upload.
 cd "$repo_root"
 # The profile processor runs on the host even when callers export a Web target.

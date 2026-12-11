@@ -31,6 +31,7 @@ import (
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/interpsession"
+	"github.com/goplus/spx/v4/internal/spxdebug/probe"
 	"github.com/goplus/spx/v4/pkg/ispx"
 )
 
@@ -80,11 +81,27 @@ func run(env []string) (int, error) {
 	if err := ispx.ConfigureFilesystemRoots(roots.ProjectDir, roots.AssetDir); err != nil {
 		return 1, fmt.Errorf("configure filesystem roots: %w", err)
 	}
-	if err := ispx.Init(nil); err != nil {
+	debugger, err := probe.Connect(env)
+	if err != nil {
+		return 1, fmt.Errorf("connect script debugger: %w", err)
+	}
+	if debugger == nil {
+		return runProject(roots.ProjectDir, configOverlay)
+	}
+	code, err := runProject(roots.ProjectDir, configOverlay, ispx.WithScriptDebugger(debugger))
+	// On success the engine keeps calling script callbacks after run returns.
+	if err != nil || code != 0 {
+		debugger.Close()
+	}
+	return code, err
+}
+
+func runProject(projectDir string, configOverlay *portableConfigOverlay, options ...ispx.InitOption) (int, error) {
+	if err := ispx.Init(nil, options...); err != nil {
 		return 1, fmt.Errorf("initialize interpreter: %w", err)
 	}
 
-	if err := buildPinnedProject(roots.ProjectDir, configOverlay, ispx.BuildFS); err != nil {
+	if err := buildPinnedProject(projectDir, configOverlay, ispx.BuildFS); err != nil {
 		return 1, fmt.Errorf("build project: %w", err)
 	}
 

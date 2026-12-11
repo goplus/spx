@@ -29,6 +29,7 @@ Most project commands accept `--path <directory>` and default to the current dir
 | --- | --- |
 | `build` | Build the current project. |
 | `run` | Run in interpreted mode. |
+| `debug` | Start the script debug adapter on standard input and output for an editor. |
 | `runnative` | Run with the native desktop runtime. |
 | `rune` | Import assets and run with the editor runtime. |
 | `export` | Export a desktop package. |
@@ -78,6 +79,20 @@ spx rune --path ./games/demo
 ```
 
 `run` uses interpreted mode. `runnative` requires prepared host runtime assets. `rune` uses the editor/import runtime and is useful when assets must first be imported by Godot.
+
+### Debug a script
+
+To debug a demo in this checkout, open the preset workspace and select the launch or attach configuration in Run and Debug. [SPX debug workspace](../../../../tools/vscode-spx-debug/spx-debug.code-workspace)
+
+Install the SPX Debug VS Code extension and build the CLI and native interpreter bridge together with `make install`. Open a project's `.spx` or `.xgo` file, set a line breakpoint and press F5. With the entire repository open, the active script selects the demo. [Extension installation and launch configuration](../../../../tools/vscode-spx-debug/README.md)
+
+To launch from a terminal, run `spx run --debug --path tutorial/00-Hello`, set a breakpoint on line 2 of `Calf.spx`, then use **SPX: Attach to spx run** in VS Code. Paste the one-time pairing code printed in the terminal. The default port is 4711. Pass `--debug-port 0` for an available port. Disconnecting the editor resumes the game. Press Ctrl+C in the terminal to stop it.
+
+At a breakpoint, select a script frame in Call Stack to inspect its local variables. Watch accepts the field and index paths shown in Variables. Expand `this` to inspect the sprite and stage fields, including fields shadowed by locals. To inspect host state, set a Go breakpoint and select the relevant Go frame. Press F10 to step over a line, F11 to enter a script function, or Shift+F11 to return to its script caller. Stepping out of an outermost event handler lets the game run until it hits a breakpoint or exits. Click the green Restart arrow to start the same game again with its breakpoints.
+
+For example, set a breakpoint on line 7 (`wait 0.3`) in `tutorial/05-Animation/Bullet.spx`. Press F10 to reach `clone` on line 8. Press F11 there to reach the `onTouchStart` registration on line 1. The host calls the clone's script `Main` to register its event handlers.
+
+To stop in SPX's Go source, build the checkout with `SPX_GO_DEBUG=1 make install` and install its VS Code extension. Set a breakpoint in `sprite_clone.go` on `dest := createRuntimeClone(src)`. While paused at the script's `clone`, run **SPX: Attach to Go Host**. On Windows press F5 in the Go host session to continue from GDB’s initial attach stop. Select the script session in Call Stack and continue. The Go host session stops at the breakpoint. On macOS and Linux the debug build installs a Delve helper next to `spx`. On Windows x64 install the MSYS2 UCRT64 GDB and set `spxDebug.gdbPath` if it is outside PATH. Both debuggers can inspect SPX and ixgo frames. [Native debugging instructions](../../../../tools/vscode-spx-debug/README.md#break-in-spx-go-source)
 
 ### Desktop export
 
@@ -143,6 +158,8 @@ spx exportminiprogram
 | `--target` | TinyGo target board; default is `esp32`. |
 | `--nomap` | Disable map-related output where supported. |
 | `--install` | Install after export where supported. |
+| `--debug` | For `run`, wait for an editor to connect before starting the game. |
+| `--debug-port <port>` | Local port for `run --debug`. Defaults to 4711. Use 0 to select an available port. |
 | `--debugweb` | Enable the Web debug service. |
 | `--fullscreen` | Export in full-screen mode. |
 | `--build` | Mini-game build mode: `normal` or `fast`; default is `normal`. |

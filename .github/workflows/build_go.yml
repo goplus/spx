@@ -4,6 +4,19 @@ on:
   workflow_call:
 
 jobs:
+  intel-go-host:
+    name: Test native Go breakpoints on Intel macOS
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-toolchain
+      - name: Break on a C-to-Go call and inspect its goroutine
+        working-directory: cmd/spxgodebug
+        env:
+          GOWORK: 'off'
+          SPX_TEST_GO_HOST: '1'
+        run: go test -count=1 -run '^TestHostGoDAP$' .
+
   build-go:
     name: Build and test Go (${{ matrix.os }})
     strategy:
@@ -35,11 +48,16 @@ jobs:
           packages="$(go list ./... | grep -v '/cmd/ispxnative$')"
           go build -v $packages
 
+      - name: Check script debugger for data races
+        if: runner.os == 'Linux'
+        run: go test -race ./internal/spxdebug/... ./internal/engine/coroutine ./pkg/ispx
+
       - name: Test native platform behavior
         id: native-tests
         if: matrix.coverage-suite != ''
         shell: bash
         env:
+          SPX_TEST_GO_HOST: '1'
           COVERAGE_SUITE: ${{ matrix.coverage-suite }}
         run: bash .github/scripts/ci/test_go_coverage.sh "$COVERAGE_SUITE"
 
@@ -62,3 +80,26 @@ jobs:
         shell: bash
         working-directory: cmd/ispxnative
         run: ./build.sh
+
+      - name: Build debug native bridge and verify Go symbols
+        shell: bash
+        working-directory: cmd/ispxnative
+        env:
+          SPX_GO_DEBUG: '1'
+        run: |
+          ./build.sh
+          shopt -s nullglob
+          go run ../../.github/cmd/check-bridge-dwarf ../../sprite_transform.go gdspx-*.{so,dylib,dll}
+
+      - name: Set up Windows GDB with DAP
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          install: mingw-w64-ucrt-x86_64-gdb mingw-w64-ucrt-x86_64-gcc
+
+      - name: Test Go host breakpoints and variables on Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: python tools/vscode-spx-debug/test/host_dap.py

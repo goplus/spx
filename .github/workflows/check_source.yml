@@ -46,13 +46,13 @@ jobs:
           done < <(find .github/actions .github/scripts -name '*.sh' -type f -print0)
           bash -n cmd/ispx/build.sh
 
-      - name: Set up Node.js for Web bridge tests
+      - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      - name: Test Web bridge
-        run: node --test cmd/ispx/tests/*.test.cjs godot_modules/spx/web/tests/*.test.cjs
+      - name: Test Web bridge and VS Code debugger
+        run: node --test cmd/ispx/tests/*.test.cjs godot_modules/spx/web/tests/*.test.cjs tools/vscode-spx-debug/test/*.test.cjs
 
       - name: Test Web recorder C++ lifecycle
         run: python3 godot_modules/spx/tests/standalone/run_web_recorder_test.py
@@ -105,6 +105,8 @@ jobs:
 
       - name: Test Go modules
         id: go-tests
+        env:
+          SPX_TEST_GO_HOST: '1'
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh native
 

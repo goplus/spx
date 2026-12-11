@@ -1,0 +1,92 @@
+{
+  "name": "spx-debug",
+  "displayName": "SPX Debug",
+  "description": "Debug interpreted SPX scripts and the Go code in their game engine.",
+  "version": "0.3.1",
+  "publisher": "goplus",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/goplus/spx.git",
+    "directory": "tools/vscode-spx-debug"
+  },
+  "engines": { "vscode": "^1.85.0" },
+  "extensionKind": ["workspace"],
+  "categories": ["Debuggers"],
+  "activationEvents": ["onDebugResolve:spx"],
+  "main": "./extension.cjs",
+  "files": ["extension.cjs", "native.cjs", "README.md", "LICENSE"],
+  "contributes": {
+    "languages": [{ "id": "gop", "extensions": [".spx", ".xgo"] }],
+    "breakpoints": [{ "language": "gop" }, { "language": "go" }],
+    "commands": [
+      { "command": "spxDebug.attach", "title": "SPX: Attach to spx run" },
+      { "command": "spxDebug.attachGoHost", "title": "SPX: Attach to Go Host" }
+    ],
+    "configuration": {
+      "title": "SPX Debug",
+      "properties": {
+        "spxDebug.executable": {
+          "type": "string",
+          "default": "spx",
+          "scope": "machine",
+          "description": "SPX CLI executable on PATH or its absolute path."
+        },
+        "spxDebug.lldbDapPath": {
+          "type": "string",
+          "scope": "machine",
+          "description": "Absolute path to lldb-dap for direct Go host attachment. Supervised Linux engines use their own Delve connection."
+        },
+        "spxDebug.gdbPath": {
+          "type": "string",
+          "scope": "machine",
+          "description": "Absolute path to a Python-enabled GDB with DAP support for Windows host debugging. Defaults to gdb.exe on PATH."
+        }
+      }
+    },
+    "debuggers": [{
+      "type": "spx",
+      "label": "SPX",
+      "languages": ["gop"],
+      "configurationAttributes": {
+        "launch": {
+          "properties": {
+            "projectDir": {
+              "type": "string",
+              "description": "Game directory containing assets/index.json or assets/index_pack.json. Defaults to the active SPX file's project."
+            },
+            "headless": {
+              "type": "boolean",
+              "default": false,
+              "description": "Run the game without a display."
+            }
+          }
+        },
+        "attach": {
+          "properties": {
+            "port": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535,
+              "description": "Optional expected port for the pairing code printed by spx run --debug."
+            }
+          }
+        }
+      },
+      "initialConfigurations": [
+        { "type": "spx", "request": "launch", "name": "SPX: Run current project" },
+        { "type": "spx", "request": "attach", "name": "SPX: Attach to spx run" }
+      ]
+    }, {
+      "type": "spx-native",
+      "label": "SPX Go Host",
+      "configurationAttributes": {
+        "attach": {
+          "properties": {
+            "pid": { "type": "integer", "description": "Local engine PID supplied by SPX: Attach to Go Host." }
+          }
+        }
+      }
+    }]
+  }
+}
