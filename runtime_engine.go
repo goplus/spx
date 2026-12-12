@@ -58,6 +58,7 @@ func (p *Game) OnEngineStart() {
 
 func (p *Game) OnEngineDestroy() {
 	p.lifecycle.reset()
+	p.dialogState.AskPanel = nil
 	p.discardPenCommands()
 	p.abortInputSession("game destroyed")
 }

@@ -117,15 +117,17 @@ func TestUiAskShow(t *testing.T) {
 			if !mgr.visible[rootID] {
 				t.Error("Ask root was not shown")
 			}
-			if panel.lastEnterState {
-				t.Error("last Enter state was not reset")
+			if !panel.lastEnterState {
+				t.Error("showing a new question reset a held Enter key")
 			}
 			mgr.text[inputID] = "answer"
 			panel.handleCheck()
 			if !callbackCalled {
 				t.Error("Ask callback was not retained")
 			}
-			panel.OnCheck = nil
+			if panel.OnCheck != nil {
+				t.Error("submitted callback was retained")
+			}
 			mgr.visible[rootID] = true
 			panel.handleCheck()
 			if !mgr.visible[rootID] {
@@ -145,21 +147,31 @@ func TestUiAskUpdateOnlySubmitsOnKeyEdge(t *testing.T) {
 	field := &UiNode{}
 	field.SetId(2)
 	count := 0
-	panel := &UiAsk{input: field, OnCheck: func(s string) {
+	panel := &UiAsk{input: field, askLabel: field, askBody: field}
+	submit := func(s string) {
 		if s != "answer" {
 			t.Errorf("answer=%q", s)
 		}
 		count++
-	}}
+	}
 	panel.SetId(1)
-	for _, key := range []int64{int64(gdx.KeyEnter), int64(gdx.KeyKPEnter)} {
+	show := func() {
+		panel.Show(false, "", submit)
+		mgr.text[2] = "answer"
+	}
+	show()
+	for i, key := range []int64{int64(gdx.KeyEnter), int64(gdx.KeyKPEnter)} {
 		input.pressed[key] = true
 		panel.Update()
+		if count != i+1 || mgr.visible[1] {
+			t.Fatalf("key %d: submissions=%d visible=%v", key, count, mgr.visible[1])
+		}
+		show() // The next question must wait for release.
 		panel.Update()
 		delete(input.pressed, key)
 		panel.Update()
 	}
-	if count != 2 || panel.lastEnterState || mgr.visible[1] {
+	if count != 2 || panel.lastEnterState || !mgr.visible[1] {
 		t.Fatalf("submissions=%d held=%v visible=%v", count, panel.lastEnterState, mgr.visible[1])
 	}
 	panel.OnCheck = nil

@@ -18,6 +18,7 @@ package spx
 
 import (
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -121,8 +122,9 @@ type gameDisplayState struct {
 }
 
 type gameDialogState struct {
-	AskPanel  *ui.UiAsk
-	AnswerVal string
+	AskPanel *ui.UiAsk
+	turns    []*coroutine.Latch // FIFO, owned by the engine thread.
+	answer   atomic.Pointer[string]
 }
 
 type gameDebugState struct {
@@ -163,12 +165,14 @@ func (p *Game) Dayssince2000() float64 {
 
 // Dialog.
 func (p *Game) Ask(question any) {
-	msgStr := dialogText(question)
-	p.ask(true, msgStr, func(answer string) {})
+	p.ask(nil, question)
 }
 
 func (p *Game) Answer() string {
-	return p.dialogState.AnswerVal
+	if answer := p.dialogState.answer.Load(); answer != nil {
+		return *answer
+	}
+	return ""
 }
 
 func (p *Game) initGame(sprites []Sprite) *Game {
@@ -201,21 +205,65 @@ func (p *Game) baseGame() *Game {
 	return p
 }
 
-// showQuestionInPanel controls whether the question appears in the bottom Ask panel.
-func (p *Game) ask(showQuestionInPanel bool, question string, callback func(string)) {
-	if p.dialogState.AskPanel == nil {
-		p.dialogState.AskPanel = ui.NewUiAsk()
-		p.scene.add(p.dialogState.AskPanel)
+// The asking script owns its turn until it returns or unwinds on cancellation.
+func (p *Game) ask(sprite *SpriteImpl, question any) {
+	message := dialogText(question)
+	dialog := &p.dialogState
+	turn := scheduler.NewLatch()
+	owner := scheduler.Caller()
+	var active atomic.Pointer[ui.UiAsk]
+	var bubble bubbleToken
+	finish := func(answer *string) {
+		panel := active.Swap(nil)
+		if panel == nil {
+			return
+		}
+		if answer != nil && (owner == nil || !owner.Stopped()) {
+			dialog.answer.Store(answer)
+		}
+		panel.Dismiss()
+		if bubble.bubble != nil {
+			sprite.bubble().stopTextIf(bubble)
+		}
 	}
-	hasAnswer := false
-	p.dialogState.AskPanel.Show(showQuestionInPanel, question, func(msg string) {
-		p.dialogState.AnswerVal = msg
-		callback(msg)
-		hasAnswer = true
+	defer scheduler.CleanupMainThread(func() {
+		defer dialog.release(turn)
+		finish(nil)
 	})
-	for !hasAnswer {
-		p.dialogState.AskPanel.Update()
+	engine.WaitMainThread(func() {
+		dialog.turns = append(dialog.turns, turn)
+		if len(dialog.turns) == 1 {
+			turn.Open()
+		}
+	})
+	turn.Wait()
+	engine.WaitMainThread(func() {
+		if dialog.AskPanel == nil {
+			dialog.AskPanel = ui.NewUiAsk()
+			p.scene.add(dialog.AskPanel)
+		}
+		panel := dialog.AskPanel
+		active.Store(panel)
+		showInPanel := sprite == nil || !sprite.Visible()
+		if !showInPanel {
+			bubble = sprite.sayOrThink(message, ui.StyleSay)
+		}
+		panel.Show(showInPanel, message, func(answer string) { finish(&answer) })
+	})
+	for panel := active.Load(); panel != nil; panel = active.Load() {
+		engine.WaitMainThread(panel.Update)
 		engine.WaitNextFrame()
+	}
+}
+
+func (p *gameDialogState) release(turn *coroutine.Latch) {
+	index := slices.Index(p.turns, turn)
+	if index < 0 { // Canceled before reaching the engine thread.
+		return
+	}
+	p.turns = slices.Delete(p.turns, index, index+1)
+	if index == 0 && len(p.turns) != 0 {
+		p.turns[0].Open()
 	}
 }
 

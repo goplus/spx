@@ -3199,14 +3199,20 @@ func TestAskQuestionPlacement(t *testing.T) {
 	}
 }
 
-func TestAskWaitsForAnswerAcrossFrames(t *testing.T) {
+func setupQueuedAskTest(t *testing.T) (*askTestUiMgr, *coroutine.Scheduler) {
+	t.Helper()
 	mgr := installAskTestUiMgr(t)
 	originalInput := pkgengine.InputMgr
 	pkgengine.InputMgr = askDelayedInputMgr{}
 	t.Cleanup(func() { pkgengine.InputMgr = originalInput })
 	t.Cleanup(clock.ClearTimers)
-	currentScheduler := setupRuntimeScheduler(t)
+	current := setupRuntimeScheduler(t)
 	clock.Start()
+	return mgr, current
+}
+
+func TestAskWaitsForAnswerAcrossFrames(t *testing.T) {
+	mgr, currentScheduler := setupQueuedAskTest(t)
 	game := &Game{}
 	game.scene.init()
 	answered := false
@@ -3222,6 +3228,83 @@ func TestAskWaitsForAnswerAcrossFrames(t *testing.T) {
 		t.Fatalf("Ask resumed=%v, answer=%q", answered, game.Answer())
 	}
 	currentScheduler.Join(thread)
+}
+
+func TestAskQueuesStageAndSpriteQuestions(t *testing.T) {
+	mgr, current := setupQueuedAskTest(t)
+	game, sprite, bubble := newBubbleTestSprite()
+	var resumed []string
+	ask := func(question string, fn func(any)) coroutine.Thread {
+		th := current.Create(game, func(coroutine.Thread) {
+			fn(question)
+			resumed = append(resumed, question+"="+game.Answer())
+		})
+		current.JoinFirstSlice(th)
+		return th
+	}
+	frame := func() {
+		clock.Update(1.0/30, 30)
+		current.Update()
+	}
+	ask("first", game.Ask)
+	stale := game.dialogState.AskPanel.OnCheck
+	ask("second", sprite.Ask)
+	canceled := ask("canceled", game.Ask)
+	ask("third", game.Ask)
+	canceled.Cancel()
+	current.Join(canceled)
+	label := mgr.bound[askTestBinding{parent: mgr.askRoot, path: "MF/Frame/AskBody/LabelAsk"}]
+	if mgr.text[label] != "first" || bubble.textObj != nil {
+		t.Fatalf("queued question replaced visible question: label=%q bubble=%v", mgr.text[label], bubble.textObj != nil)
+	}
+	stale("one")
+	stale("duplicate")
+	frame()
+	if !slices.Equal(resumed, []string{"first=one"}) || bubble.textObj == nil || bubble.textObj.msg != "second" {
+		t.Fatalf("second prompt: resumed=%v, bubble=%v", resumed, bubble.textObj != nil)
+	}
+	stale("stale")
+	game.dialogState.AskPanel.OnCheck("two")
+	if bubble.textObj != nil || game.Answer() != "two" {
+		t.Fatal("submission did not immediately retire the question bubble and publish the answer")
+	}
+	frame()
+	if bubble.textObj != nil || mgr.text[label] != "third" {
+		t.Fatalf("third prompt: label=%q bubble=%v", mgr.text[label], bubble.textObj != nil)
+	}
+	game.dialogState.AskPanel.OnCheck("three")
+	frame()
+	if !slices.Equal(resumed, []string{"first=one", "second=two", "third=three"}) {
+		t.Fatalf("completed questions = %v", resumed)
+	}
+}
+
+func TestAskCancellationRetiresOnlyItsOwnPresentation(t *testing.T) {
+	mgr, current := setupQueuedAskTest(t)
+	game, sprite, bubble := newBubbleTestSprite()
+	active := current.Create(sprite, func(coroutine.Thread) { sprite.Ask("active") })
+	current.JoinFirstSlice(active)
+	stale := game.dialogState.AskPanel.OnCheck
+	next := current.Create(game, func(coroutine.Thread) { game.Ask("next") })
+	current.JoinFirstSlice(next)
+	current.RunBetweenScripts(func() {
+		sprite.sayOrThink("replacement", ui.StyleSay)
+		active.Cancel()
+		stale("after cancel")
+	})
+	current.Join(active)
+	clock.Update(1.0/30, 30)
+	current.Update()
+	label := mgr.bound[askTestBinding{parent: mgr.askRoot, path: "MF/Frame/AskBody/LabelAsk"}]
+	if game.Answer() != "" || mgr.text[label] != "next" || bubble.textObj == nil || bubble.textObj.msg != "replacement" {
+		t.Fatalf("active cancellation: answer=%q prompt=%q bubble=%v", game.Answer(), mgr.text[label], bubble.textObj)
+	}
+	stale = game.dialogState.AskPanel.OnCheck
+	current.RunAfterStop(game.OnEngineDestroy)
+	stale("after exit")
+	if game.Answer() != "" || mgr.visible[mgr.askRoot] || game.dialogState.AskPanel != nil || len(game.dialogState.turns) != 0 {
+		t.Fatal("shutdown retained a prompt, queued script or submitted answer")
+	}
 }
 
 func TestSpriteDialogueDebugModeKeepsPresentationAndAnswer(t *testing.T) {
