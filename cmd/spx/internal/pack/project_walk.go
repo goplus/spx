@@ -34,9 +34,19 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
-	skipDirs := map[string]struct{}{".git": {}, "project": {}}
 	entries := make([]archiveEntry, 0)
 	err = filepath.Walk(projectDir, func(name string, info os.FileInfo, err error) error {
+		rel, relErr := filepath.Rel(projectDir, name)
+		if relErr != nil {
+			return relErr
+		}
+		switch rel {
+		case ".temp", "go.sum", "xgo_autogen.go":
+			if info != nil && info.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -53,19 +63,15 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 		if absolute == destination || (destinationInfo != nil && os.SameFile(info, destinationInfo)) {
 			return nil
 		}
-		rel, err := filepath.Rel(projectDir, name)
-		if err != nil {
-			return err
-		}
 		if rel == "." {
 			return nil
 		}
 		if strings.HasSuffix(name, ".import") {
 			return nil
 		}
-		parts := strings.Split(rel, string(filepath.Separator))
-		if len(parts) == 1 || (len(parts) == 2 && info.IsDir()) {
-			if _, ok := skipDirs[info.Name()]; ok {
+		if info.Name() == ".git" || info.Name() == "project" {
+			parent := filepath.Dir(rel)
+			if parent == "." || (info.IsDir() && filepath.Dir(parent) == ".") {
 				if info.IsDir() {
 					return filepath.SkipDir
 				}

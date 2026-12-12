@@ -118,7 +118,7 @@ spx exportweb
 spx stopweb
 ```
 
-Web commands require prepared Web runtime assets. Worker exports also require worker-mode assets.
+Web commands require prepared Web runtime assets. Worker exports also require worker-mode assets. Each Web export prepares its bundle in a temporary directory and publishes it to `project/.builds/web` after packaging succeeds. A packaging failure preserves the previous bundle. Source module files and other platform builds remain available.
 
 ### Android and iOS
 
