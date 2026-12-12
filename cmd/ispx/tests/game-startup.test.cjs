@@ -44,11 +44,10 @@ function newRunner(fetch, calls) {
             'engine.zip': '/engine.zip',
         },
     })
-    runner.loadLogicWasm = async response => {
+    runner.startLogicWasm = async response => {
         calls.push('logic')
         assert.equal((await response).url, '/ispx.wasm')
     }
-    runner.runLogicWasm = () => {}
     return runner
 }
 
@@ -140,4 +139,150 @@ test('retries engine initialization after failed downloads skip queued stops', a
     assert.deepEqual(calls.slice(3), [
         '/engine.wasm', '/ispx.wasm', '/engine.zip', 'logic', 'init', 'unpack', 'start',
     ])
+})
+
+test('runner page retries failed initialization and resets a ready engine', async () => {
+    const html = readFileSync(path.join(__dirname, '../web/runner.html'), 'utf8')
+    const script = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g)).at(-1)[1]
+    let attempts = 0
+    let resets = 0
+    const error = new Error('pack download failed')
+    const context = {
+        EnginePackMode: 'normal',
+        LOG_LEVEL_NONE: 0,
+        document: { getElementById: () => ({}) },
+        addEventListener() {},
+        dispatchEvent() {},
+        Event,
+        createCaptureBridge: () => ({}),
+        GameRunner: class {
+            async InitEngine() {
+                if (++attempts === 1) throw error
+                this.engine = {}
+            }
+            async ResetGame() { resets++ }
+        },
+    }
+    context.window = context
+    vm.runInNewContext(script, context)
+    await assert.rejects(context.initEngine(), err => err === error)
+    await context.initEngine()
+    await context.initEngine()
+    assert.equal(attempts, 2)
+    assert.equal(resets, 1)
+})
+
+function loadEngine(overrides) {
+    const dir = path.join(__dirname, '../../../godot_modules/spx/web/js/engine')
+    const context = { Features: {}, Preloader: class { setProgressFunc() {} }, ...overrides }
+    context.window = context
+    for (const file of ['config.js', 'engine.js']) {
+        vm.runInNewContext(readFileSync(path.join(dir, file), 'utf8'), context)
+    }
+    return context
+}
+
+test('Godot initialization is shared only by calls on the same engine', async () => {
+    const loading = deferred()
+    const context = loadEngine({ Godot: () => loading.promise })
+    const first = new context.Engine()
+    const second = new context.Engine()
+    const expected = new Error('wasm module failed')
+    const started = first.init()
+    const joined = first.init()
+    assert.equal(started, joined)
+    loading.reject(expected)
+    await assert.rejects(started, err => err === expected)
+    const fsFailure = new Error('file system startup failed')
+    let releases = 0
+    context.Godot = async () => ({
+        initFS: async () => { throw fsFailure },
+        onExit: () => { releases++ },
+    })
+    await assert.rejects(first.init(), err => err === fsFailure)
+    assert.equal(releases, 1)
+    assert.equal(context.Module, null)
+    context.Godot = async () => ({ initFS: async () => {} })
+    await first.init()
+    await second.init()
+    assert.ok(first.rtenv)
+    assert.ok(second.rtenv)
+    assert.notEqual(first.rtenv, second.rtenv)
+})
+
+test('engine initialization rejects when its Emscripten instantiateWasm hook fails', async () => {
+    const error = new Error('invalid engine.wasm')
+    const context = loadEngine({
+        WebAssembly: { instantiate: async () => { throw error } },
+        Godot: config => new Promise(resolve => config.instantiateWasm({}, resolve)),
+    })
+    await assert.rejects(new context.Engine().init(), err => err === error)
+})
+
+test('an HTTP error body is rejected before retrying the pack download', async () => {
+    let downloads = 0
+    const calls = []
+    const runner = newRunner(async url => {
+        if (url === '/engine.zip' && ++downloads === 1) {
+            return new Response('Not Found', { status: 404 })
+        }
+        return { url, arrayBuffer: async () => url === '/engine.zip' ? 'pack bytes' : 'engine bytes' }
+    }, calls)
+    await assert.rejects(runner.InitEngine(), /engine\.zip.*404/)
+    await runner.InitEngine()
+    assert.equal(downloads, 2)
+    assert.equal(calls.filter(call => call === 'start').length, 1)
+})
+
+test('Engine.load retries rejected downloads and preserves a newer pending load', async () => {
+    const pending = []
+    const context = loadEngine({
+        requestAnimationFrame() {},
+        Preloader: class {
+            loadPromise() {
+                const download = deferred()
+                pending.push(download)
+                return download.promise
+            }
+        },
+    })
+    const first = context.Engine.load('a')
+    pending[0].reject(new Error('offline'))
+    await assert.rejects(first, /offline/)
+    const second = context.Engine.load('b')
+    assert.equal(pending.length, 2)
+    context.Engine.unload()
+    const third = context.Engine.load('c')
+    pending[1].reject(new Error('old load failed'))
+    await assert.rejects(second, /old load failed/)
+    assert.equal(context.Engine.load('c'), third)
+    pending[2].resolve('wasm')
+    assert.equal(await third, 'wasm')
+})
+
+test('a failed extension load rejects start before Godot runs main', async () => {
+    const library = deferred()
+    const loaded = []
+    let mainCalls = 0
+    const context = loadEngine({
+        HTMLCanvasElement: class {},
+        Godot: async () => ({
+            async initFS() {},
+            initConfig() {},
+            setRecorderCanvas() {},
+            loadDynamicLibrary(name) { loaded.push(name); return library.promise },
+            callMain() { mainCalls++ },
+        }),
+    })
+    const engine = new context.Engine({
+        canvas: new context.HTMLCanvasElement(),
+        locale: 'en',
+        gdextensionLibs: ['gdspx.wasm', 'extension.wasm'],
+    })
+    const starting = engine.start()
+    await new Promise(setImmediate)
+    assert.deepEqual(loaded, ['extension.wasm'])
+    assert.equal(mainCalls, 0)
+    library.reject(new Error('extension download failed'))
+    await assert.rejects(starting, /extension download failed/)
 })

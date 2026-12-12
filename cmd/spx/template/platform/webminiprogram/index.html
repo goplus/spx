@@ -164,19 +164,15 @@
 				},
 			};
 
-			if (gameRunner != null) {
+			if (gameRunner == null) {
+				gameRunner = new GameRunner(config);
+				window.gdspx_on_runtime_reset = code => gameRunner.onRuntimeReset(code);
+			} else if (gameRunner.engine) {
 				await gameRunner.ResetGame();
 			}
-
-			try {
-				gameRunner = new GameRunner(config);
-				await gameRunner.InitEngine();
-				await gameRunner.InitGame(files);
-				await gameRunner.StartGame();
-			} catch (error) {
-				console.error("Stack trace:", error.stack);
-				throw error;
-			}
+			await gameRunner.InitEngine();
+			await gameRunner.InitGame(files);
+			await gameRunner.StartGame();
 		}
 
 		// Parse URL parameters

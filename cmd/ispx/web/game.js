@@ -23,9 +23,6 @@ class GameRunner {
             canvas: this.canvas,
             logLevel: this.logLevel,
             canvasResizePolicy: 2,
-            onExit: (code) => {
-                this.onGodotExit(code)
-            },
         };
         this.recordingOnGameStart = config.recordingOnGameStart || false
         this.autoDownloadRecordedVideo = config.autoDownloadRecordedVideo || false
@@ -34,7 +31,6 @@ class GameRunner {
         this.minigameMode = EnginePackMode == "minigame"
         this.miniprogramMode = EnginePackMode == "miniprogram"
         this.normalMode = !this.workerMode && !this.minigameMode && !this.miniprogramMode
-        this.logicWasmInstance = null
         this.go = null
 
         profiler.enabled = this.useProfiler;
@@ -197,13 +193,13 @@ class GameRunner {
         }
 
         const engineReady = profiler.profile('loadEngineWasm', () => this.loadEngineWasm());
-        const logicReady = !this.workerMode && !this.minigameMode
-            ? fetch(this.wasmURL('ispx.wasm')) : null;
-        const packReady = fetch(this.assetURLs[this.packName]).then(response => response.arrayBuffer());
+        const logicReady = !this.workerMode && !this.minigameMode && !this.go
+            ? this.fetchAsset(this.wasmURL('ispx.wasm')) : null;
+        const packReady = this.fetchAsset(this.assetURLs[this.packName]).then(response => response.arrayBuffer());
         // Handle early rejections until these downloads are awaited.
         if (logicReady) logicReady.catch(() => {});
         packReady.catch(() => {});
-        await engineReady;
+        const wasmEngine = await engineReady;
         if (this.pendingStops > 0) return;
 
         const args = ['--main-pack', `${this.persistentPath}/${this.packName}`];
@@ -213,38 +209,51 @@ class GameRunner {
 
         this.logVerbose('Starting engine:', args);
         this.onProgress(0.5);
-        this.engine = new Engine(this.engineConfig);
-        const engine = this.engine;
-        this.bindRuntimeCallbacks();
-        await profiler.profile('prepareRuntime', () => this.prepareRuntime(logicReady));
-        this.onProgress(0.5);
+        let exited = false;
+        const engine = new Engine({
+            ...this.engineConfig,
+            wasmEngine,
+            onExit: code => {
+                exited = true;
+                if (this.engine === engine) this.onGodotExit(code);
+            },
+        });
+        try {
+            // The running Go interpreter owns its registered JS callbacks across retries.
+            if (!this.go) this.bindRuntimeCallbacks();
+            await profiler.profile('prepareRuntime', () => this.prepareRuntime(engine, logicReady));
+            this.onProgress(0.5);
+            await profiler.profile('engine.init', () => engine.init());
 
-        await profiler.profile('engine.init', () => engine.init());
+            this.onProgress(0.6);
+            await profiler.profile('unpackEngineData', () => packReady.then(data =>
+                engine.unpackEngineData(this.persistentPath, this.packName, data)));
 
-        this.onProgress(0.6);
+            this.onProgress(0.7);
+            await profiler.profile('initRuntime', () => this.initRuntime(engine));
 
-        await profiler.profile('unpackEngineData', () => packReady.then(data =>
-            engine.unpackEngineData(this.persistentPath, this.packName, data)));
-
-        this.onProgress(0.7);
-
-        await profiler.profile('initRuntime', () => this.initRuntime(engine));
-
-        this.onProgress(0.8);
-
-        await profiler.profile('engine.start', () => engine.start({ args, canvas: this.canvas }));
-
+            this.onProgress(0.8);
+            await profiler.profile('engine.start', () => engine.start({ args, canvas: this.canvas }));
+            if (exited) throw new Error('Engine exited during startup');
+        } catch (error) {
+            engine.discardStartup?.();
+            if (this.minigameMode && GameGlobal.engine === engine) {
+                GameGlobal.engine = null;
+                godotSdk.set_engine(null);
+            }
+            throw error;
+        }
+        this.engine = engine;
+        this.projectFilesMeta = Object.create(null);
         this.onProgress(1.0);
         this.logVerbose('Engine started');
     }
 
     async loadEngineWasm() {
         const url = this.wasmURL('engine.wasm')
-        if (this.minigameMode) {
-            this.engineConfig.wasmEngine = url
-        } else if (!this.engineConfig.wasmEngine) {
-            this.engineConfig.wasmEngine = await (await fetch(url)).arrayBuffer();
-        }
+        if (this.minigameMode) return url
+        if (this.engineConfig.wasmEngine) return this.engineConfig.wasmEngine
+        return (await this.fetchAsset(url)).arrayBuffer()
     }
 
     bindRuntimeCallbacks() {
@@ -259,15 +268,14 @@ class GameRunner {
         }
     }
 
-    async prepareRuntime(logicReady) {
+    async prepareRuntime(engine, logicReady) {
         if (this.minigameMode) {
-            GameGlobal.engine = this.engine;
-            godotSdk.set_engine(this.engine);
+            GameGlobal.engine = engine;
+            godotSdk.set_engine(engine);
         } else if (this.workerMode) {
             return;
         } else {
-            await profiler.profile('loadLogicWasm', () => this.loadLogicWasm(logicReady));
-            await profiler.profile('runLogicWasm', () => this.runLogicWasm());
+            await this.startLogicWasm(logicReady);
         }
         self.initExtensionWasm = function () { }
     }
@@ -277,7 +285,8 @@ class GameRunner {
             this.workerMessageManager.bindMainThreadCallbacks(engine)
         }
         if (this.minigameMode) {
-            await this.loadLogicWasm()
+            globalThis.FFI = self;
+            await this.startLogicWasm();
         }
     }
 
@@ -360,10 +369,6 @@ class GameRunner {
     }
 
     async runProject(engine, inputSession) {
-        if (this.minigameMode) {
-            globalThis.FFI = self;
-            this.runLogicWasm()
-        }
         if (this.workerMode) {
             const threads = engine.getPThread()
             this.workerMessageManager.setPThreads(threads)
@@ -457,32 +462,45 @@ class GameRunner {
         if (fn != null) return fn()
     }
 
-    async loadLogicWasm(logicReady) {
-        const url = this.wasmURL('ispx.wasm')
-        this.go = new Go();
-        if (this.minigameMode) {
-            const wasmResult = await WebAssembly.instantiate(url, this.go.importObject);
-            // Adapt the mini-engine instance.
-            this.logicWasmInstance = Object.create(WebAssembly.Instance.prototype);
-            this.logicWasmInstance.exports = wasmResult.instance.exports;
-            Object.defineProperty(this.logicWasmInstance, 'constructor', {
-                value: WebAssembly.Instance,
-                writable: false,
-                enumerable: false,
-                configurable: true
-            });
-        } else {
-            const { instance } = await WebAssembly.instantiateStreaming(logicReady || fetch(url), this.go.importObject);
-            this.logicWasmInstance = instance;
-        }
+    async startLogicWasm(logicReady) {
+        if (this.go) return;
+        const go = new Go();
+        const instance = await profiler.profile('loadLogicWasm', () => this.loadLogicWasm(go, logicReady));
+        let exited = false;
+        go.exit = code => {
+            exited = true;
+            if (this.go === go) {
+                this.go = null;
+                this.notifyExit(code);
+            }
+        };
+        // Go.run registers callbacks synchronously. Its promise stays pending until exit.
+        await profiler.profile('runLogicWasm', () => new Promise((resolve, reject) => {
+            go.run(instance).catch(reject);
+            Promise.resolve().then(resolve);
+        }));
+        if (exited) throw new Error('Go runtime exited during startup');
+        this.go = go;
     }
 
-    runLogicWasm() {
-        this.go.exit = (code) => {
-            this.notifyExit(code);
-        };
-        // go.run resolves when the runtime exits.
-        this.go.run(this.logicWasmInstance);
+    async loadLogicWasm(go, logicReady) {
+        const url = this.wasmURL('ispx.wasm');
+        if (this.minigameMode) {
+            const { instance } = await WebAssembly.instantiate(url, go.importObject);
+            // wasm_exec.js checks the mini-engine instance against WebAssembly.Instance.
+            return Object.create(WebAssembly.Instance.prototype, {
+                exports: { value: instance.exports },
+                constructor: { value: WebAssembly.Instance },
+            });
+        }
+        const { instance } = await WebAssembly.instantiateStreaming(logicReady || this.fetchAsset(url), go.importObject);
+        return instance;
+    }
+
+    async fetchAsset(url) {
+        const response = await fetch(url);
+        if (response.ok === false) throw new Error(`Failed to fetch ${url}: HTTP ${response.status}`);
+        return response;
     }
 
     wasmURL(name) {

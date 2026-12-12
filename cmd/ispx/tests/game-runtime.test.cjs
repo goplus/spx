@@ -13,6 +13,7 @@ function newRunner(mode) {
     const progress = []
     const threads = {}
     const exports = {}
+    const goImports = {}
     const extension = () => {}
     const runtime = {
         _gdspx_ext_request_restart() { calls.push('restart') },
@@ -63,6 +64,8 @@ function newRunner(mode) {
                 assert.equal(canvas, runner.canvas)
                 calls.push('engine.start')
             }
+            updateAssetsData() {}
+            deleteAssetsData() {}
             getPThread() {
                 calls.push('threads')
                 return threads
@@ -70,7 +73,7 @@ function newRunner(mode) {
         },
         WorkerMessageManager: class {
             bindMainThreadCallbacks(engine) {
-                assert.equal(engine, runner.engine)
+                assert.equal(engine.rtenv, runtime)
                 calls.push('callbacks')
             }
             setPThreads(value) {
@@ -86,11 +89,12 @@ function newRunner(mode) {
         Go: class {
             constructor() {
                 checkBindings()
-                this.importObject = {}
+                this.importObject = goImports
             }
             run(instance) {
                 assert.equal(instance.exports, exports)
                 calls.push('logic.run')
+                context.ispx_build = () => { calls.push('project.build') }
                 return new Promise(() => {})
             }
         },
@@ -98,13 +102,13 @@ function newRunner(mode) {
             Instance: class {},
             async instantiate(url, imports) {
                 assert.equal(url, '/ispx.wasm.br')
-                assert.equal(imports, runner.go.importObject)
+                assert.equal(imports, goImports)
                 calls.push('logic.load')
                 return { instance: { exports } }
             },
             async instantiateStreaming(response, imports) {
                 assert.equal((await response).url, '/ispx.wasm.br')
-                assert.equal(imports, runner.go.importObject)
+                assert.equal(imports, goImports)
                 calls.push('logic.load')
                 return { instance: { exports } }
             },
@@ -145,7 +149,7 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
         await runner.InitEngine()
         const prepare = mode === 'minigame' ? ['sdk']
             : mode === 'worker' ? [] : ['logic.load', 'logic.run']
-        const initialize = mode === 'minigame' ? ['logic.load']
+        const initialize = mode === 'minigame' ? ['logic.load', 'logic.run']
             : mode === 'worker' ? ['callbacks'] : []
         assert.deepEqual(calls, [
             'engine.create', ...prepare, 'engine.init', 'engine.unpack', ...initialize, 'engine.start',
@@ -156,10 +160,11 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
         assert.deepEqual(progress, [0.5, 0.5, 0.6, 0.7, 0.8, 1])
 
         calls.length = 0
+        await runner.InitGame({})
         await runner.StartGame()
         const startup = mode === 'worker' ? ['threads', 'bindThreads', 'project.update']
-            : mode === 'minigame' ? ['logic.run', 'project.start'] : ['project.start']
-        assert.deepEqual(calls, ['restart', ...startup, 'focus'])
+            : ['project.start']
+        assert.deepEqual(calls, [...(mode === 'worker' ? [] : ['project.build']), 'restart', ...startup, 'focus'])
         if (mode !== 'worker') {
             const createAudio = context.gdspx_audio_create_audio
             assert.deepEqual({ ...createAudio() }, { low: 0, high: 0 })
@@ -168,16 +173,75 @@ for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
 }
 
 for (const mode of ['normal', 'minigame']) {
-    test(`reports logic startup failure as a rejection in ${mode} mode`, async () => {
-        const { runner, context } = newRunner(mode)
+    test(`${mode} retries a failed Go launch before building the project`, async () => {
+        const { runner, context, calls } = newRunner(mode)
+        const run = context.Go.prototype.run
         const error = new Error('logic startup failed')
-        context.Go.prototype.run = () => { throw error }
-        if (mode === 'normal') {
-            await assert.rejects(runner.InitEngine(), actual => actual === error)
-        } else {
-            await runner.InitEngine()
-            await assert.rejects(runner.StartGame(), actual => actual === error)
-            assert.equal(runner.gameLifecycle.completed, true)
+        context.Go.prototype.run = function () {
+            context.Go.prototype.run = run
+            if (mode === 'minigame') throw error
+            return Promise.reject(error)
         }
+        await assert.rejects(runner.InitEngine(), actual => actual === error)
+        assert.equal(runner.engine, null)
+        await runner.InitEngine()
+        await runner.InitGame({})
+        await runner.StartGame()
+        assert.equal(calls.filter(call => call === 'logic.load').length, 2)
+        assert.ok(calls.includes('project.start'))
     })
 }
+
+for (const step of ['init', 'unpackEngineData', 'start']) {
+    test(`retries after engine.${step} fails without starting another Go runtime`, async () => {
+        const { runner, context, calls } = newRunner('normal')
+        const expected = new Error(step)
+        const original = context.Engine.prototype[step]
+        context.Engine.prototype[step] = function (...args) {
+            context.Engine.prototype[step] = original
+            throw expected
+        }
+        // A real Go runtime installs these callbacks, then stays alive across games.
+        const run = context.Go.prototype.run
+        const dispatch = () => {}
+        context.Go.prototype.run = function (instance) {
+            context.gdspx_dispatch = dispatch
+            return run.call(this, instance)
+        }
+        await assert.rejects(runner.InitEngine(), err => err === expected)
+        await runner.InitEngine()
+        await runner.StartGame()
+        assert.equal(calls.filter(call => call === 'logic.run').length, 1)
+        assert.equal(calls.filter(call => call === 'engine.start').length, 1)
+        assert.equal(context.gdspx_dispatch, dispatch)
+    })
+}
+
+test('failed and exited engines cannot retire their successor', async () => {
+    const { runner, context, calls } = newRunner('normal')
+    const Base = context.Engine
+    const engines = []
+    context.Engine = class extends Base {
+        constructor(config) {
+            super(config)
+            this.exit = config.onExit
+            engines.push(this)
+        }
+        async start(args) {
+            if (engines.length === 1) {
+                this.exit(1)
+                return
+            }
+            return super.start(args)
+        }
+    }
+    await assert.rejects(runner.InitEngine(), /exited during startup/)
+    await runner.InitEngine()
+    engines[0].exit(1)
+    assert.equal(runner.engine, engines[1])
+    engines[1].exit(0)
+    assert.equal(runner.engine, null)
+    await runner.InitEngine()
+    assert.equal(runner.engine, engines[2])
+    assert.equal(calls.filter(call => call === 'logic.run').length, 1)
+})
