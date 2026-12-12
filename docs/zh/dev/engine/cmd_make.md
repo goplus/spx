@@ -52,6 +52,7 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 | `GODOT_SRC` | `./godot` | `dev` 和引擎 `build-*` 目标使用的 Godot 源码 checkout。 |
 | `SPX_MODULE_SRC` | `./godot_modules/spx` | 引擎构建和 `make generate` 使用的外置 SPX Godot 模块。 |
 | `MODE` | `normal` | Web 环境准备、构建、导出，以及 `dev` 中的 Web 构建。 |
+| `PATCHED` | 使用普通 Go | `make build-web PATCHED=1` 和 `make install WEB=1 PATCHED=1` 使用自动缓存的补丁 Go 构建 Web 解释器。设为 `0` 可切回普通 Go。 |
 | `WEB_LINK_OPTIMIZE` | 未设置，继承 module profile | `build-web` 和 `dev` 的 Web 链接覆盖项；设为 `1` 开启完整链接优化，设为 `0` 使用快速链接。 |
 | `DEMO_INDEX` | `3` | demo 命令选择的 tutorial 索引。 |
 | `PORT` | `8106` | Web demo 命令使用的端口。 |
