@@ -84,7 +84,7 @@ func TestOpenVerifiedAcquireRootFileClosesRejectedAsset(t *testing.T) {
 	}
 }
 
-func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
+func TestPublishAssetTemporaryFilePermissionFailure(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("permission failure requires an unprivileged process")
 	}
@@ -94,11 +94,10 @@ func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	lease, err := acquirePlatformRootFileLock(t.Context(), path, root, "asset", lockExclusive)
-	if err != nil {
+	// The sidecar must already exist when we make the directory read-only.
+	if err := os.WriteFile(filepath.Join(path, lockSidecarPath("asset")), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	defer lease.Close()
 	if err := root.Chmod(".", 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +108,36 @@ func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
 		t.Error("temporary-file failure fetched a payload")
 		return nil
 	}
-	if got, err := acquireLockedPath(t.Context(), path, root, spec); got != "" || !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("unwritable acquisition root = %q, %v; want permission error", got, err)
+	if err := publishAsset(t.Context(), path, root, spec); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("unwritable acquisition root: got %v, want permission error", err)
 	}
 	if names := acquireTestEntryNames(t, path); len(names) != 0 {
 		t.Fatalf("temporary-file failure left assets: %v", names)
+	}
+}
+
+func TestAcquireRepairsUnreadableRegularFileOnlyOnline(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read permissionless files")
+	}
+	root := t.TempDir()
+	spec := acquireTestSpec("asset", "replacement")
+	if err := os.WriteFile(filepath.Join(root, spec.Name), []byte("stale"), 0); err != nil {
+		t.Fatal(err)
+	}
+	spec.Offline = true
+	if file, err := AcquireFile(t.Context(), root, spec); file != nil || !errors.Is(err, os.ErrPermission) {
+		file.Close()
+		t.Fatalf("offline: got %v, want permission error", err)
+	}
+	spec.Offline = false
+	file, err := AcquireFile(t.Context(), root, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if got, err := io.ReadAll(file); err != nil || string(got) != "replacement" {
+		t.Fatalf("online: read %q, %v", got, err)
 	}
 }
 

@@ -456,8 +456,12 @@ func normalizeEntryName(name string) (normalized, folded string, isDir bool, err
 	// NFC plus Unicode case folding catches both common case-insensitive filesystem
 	// aliases and composed/decomposed Unicode aliases. This key is only used
 	// for collision detection; original UTF-8 names remain in the manifest.
-	folded = cases.Fold().String(norm.NFC.String(base))
+	folded = foldedName(base)
 	return normalized, folded, isDir, nil
+}
+
+func foldedName(name string) string {
+	return cases.Fold().String(norm.NFC.String(name))
 }
 
 func isDriveAbsolute(name string) bool {
