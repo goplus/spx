@@ -17,6 +17,7 @@
 package command
 
 import (
+	"embed"
 	"errors"
 	"fmt"
 	"net"
@@ -27,6 +28,31 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestExportRejectsInvalidProjectPathBeforeSetup(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for _, spec := range commandSpecs {
+		if spec.unavailable || !strings.HasPrefix(spec.name, "export") {
+			continue
+		}
+		for _, tc := range []struct{ arg, want string }{
+			{"other-project", "use --path"},
+			{"--path=", "project path is empty"},
+		} {
+			t.Run(spec.name+"/"+tc.arg, func(t *testing.T) {
+				setTestCommandLine(t, "spx", spec.name, tc.arg)
+				cmd := &CmdTool{}
+				err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Errorf("invalid project path: got %v, want %q", err, tc.want)
+				}
+				if cmd.TargetDir != "" {
+					t.Errorf("export started setup in %q", cmd.TargetDir)
+				}
+			})
+		}
+	}
+}
 
 func TestExportPackUsesPackOnlyExport(t *testing.T) {
 	for _, tt := range []struct{ goos, platform string }{{goosDarwin, "Mac"}, {goosLinux, "Linux"}, {goosWindows, "Win"}} {
