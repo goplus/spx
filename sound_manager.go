@@ -50,6 +50,7 @@ type soundManager struct {
 	current        map[soundPlaybackKey]int64
 	obj2ids        map[engine.Object][]int64
 	playbacks      map[int64]soundPlaybackInfo
+	waiting        map[any]map[int64]struct{}
 	pendingDestroy map[engine.Object]struct{}
 }
 
@@ -61,9 +62,10 @@ type soundPlaybackKey struct {
 }
 
 type soundPlaybackInfo struct {
-	key      soundPlaybackKey
-	soundObj engine.Object
-	loop     bool
+	key       soundPlaybackKey
+	soundObj  engine.Object
+	waitOwner any
+	loop      bool
 }
 
 func (m *soundManager) Init(backend soundBackend) {
@@ -71,6 +73,7 @@ func (m *soundManager) Init(backend soundBackend) {
 	m.current = make(map[soundPlaybackKey]int64)
 	m.obj2ids = make(map[engine.Object][]int64)
 	m.playbacks = make(map[int64]soundPlaybackInfo)
+	m.waiting = make(map[any]map[int64]struct{})
 	m.pendingDestroy = make(map[engine.Object]struct{})
 }
 
@@ -190,7 +193,14 @@ func (m *soundManager) Play(
 	if curID == invalidPlaybackID {
 		return invalidPlaybackID
 	}
-	m.trackPlayback(curID, key, soundObj, isLoop)
+	// Waiting-sound cleanup follows the executing script, not the audio receiver.
+	var waitOwner any
+	if isWait {
+		if caller := scheduler.Caller(); caller != nil {
+			waitOwner = caller.Owner
+		}
+	}
+	m.trackPlayback(curID, key, soundObj, waitOwner, isLoop)
 	if isLoop {
 		m.backend.SetLoop(curID, true)
 	} else if isWait {
@@ -206,6 +216,7 @@ func (m *soundManager) StopAll() {
 	clear(m.current)
 	clear(m.obj2ids)
 	clear(m.playbacks)
+	clear(m.waiting)
 	if m.backend != nil {
 		m.backend.StopAll()
 	}
@@ -269,14 +280,35 @@ func (m *soundManager) destroyReleasedSoundIfIdle(soundObj engine.Object) {
 	m.backend.DestroyAudio(soundObj)
 }
 
-func (m *soundManager) trackPlayback(id int64, key soundPlaybackKey, soundObj engine.Object, loop bool) {
+func (m *soundManager) StopWaitingIf(filter func(owner any) bool) {
+	for owner := range m.waiting {
+		if filter(owner) {
+			m.StopWaiting(owner)
+		}
+	}
+}
+
+func (m *soundManager) StopWaiting(owner any) {
+	for id := range m.waiting[owner] {
+		m.StopID(id)
+	}
+}
+
+func (m *soundManager) trackPlayback(id int64, key soundPlaybackKey, soundObj engine.Object, waitOwner any, loop bool) {
 	m.current[key] = id
 	m.playbacks[id] = soundPlaybackInfo{
-		key:      key,
-		soundObj: soundObj,
-		loop:     loop,
+		key:       key,
+		soundObj:  soundObj,
+		waitOwner: waitOwner,
+		loop:      loop,
 	}
 	m.obj2ids[soundObj] = append(m.obj2ids[soundObj], id)
+	if waitOwner != nil {
+		if m.waiting[waitOwner] == nil {
+			m.waiting[waitOwner] = make(map[int64]struct{})
+		}
+		m.waiting[waitOwner][id] = struct{}{}
+	}
 }
 
 func (m *soundManager) removeID(id int64) {
@@ -289,7 +321,18 @@ func (m *soundManager) removeID(id int64) {
 	}
 	delete(m.playbacks, id)
 	m.dropSoundPlaybackID(info.soundObj, id)
+	m.dropWaitingPlaybackID(info.waitOwner, id)
 	m.destroyReleasedSoundIfIdle(info.soundObj)
+}
+
+func (m *soundManager) dropWaitingPlaybackID(owner any, id int64) {
+	if owner == nil {
+		return
+	}
+	delete(m.waiting[owner], id)
+	if len(m.waiting[owner]) == 0 {
+		delete(m.waiting, owner)
+	}
 }
 
 func (m *soundManager) dropSoundPlaybackID(soundObj engine.Object, id int64) {
