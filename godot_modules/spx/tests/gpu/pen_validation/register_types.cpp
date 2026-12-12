@@ -9,6 +9,7 @@
 #include "scene/2d/animated_sprite_2d.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/resources/image_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/shader.h"
@@ -52,16 +53,20 @@ class PenValidation : public Node2D {
 		check(matches, p_label + ": actual=" + actual.to_html(true) + " expected=" + p_expected.to_html(true));
 	}
 
-	AnimatedSprite2D *sprite(const Ref<Image> &p_image, Vector2 p_position = Vector2(), const Ref<Material> &p_material = Ref<Material>()) {
+	AnimatedSprite2D *sprite_from_texture(const Ref<Texture2D> &p_texture, Vector2 p_position = Vector2(), const Ref<Material> &p_material = Ref<Material>()) {
 		Ref<SpriteFrames> frames;
 		frames.instantiate();
-		frames->add_frame("default", ImageTexture::create_from_image(p_image));
+		frames->add_frame("default", p_texture);
 		AnimatedSprite2D *result = memnew(AnimatedSprite2D);
 		result->set_sprite_frames(frames);
 		result->set_material(p_material);
 		result->set_position(p_position);
 		add_child(result);
 		return result;
+	}
+
+	AnimatedSprite2D *sprite(const Ref<Image> &p_image, Vector2 p_position = Vector2(), const Ref<Material> &p_material = Ref<Material>()) {
+		return sprite_from_texture(ImageTexture::create_from_image(p_image), p_position, p_material);
 	}
 
 	AnimatedSprite2D *sprite(const Color &p_color, Vector2 p_position) {
@@ -273,6 +278,96 @@ public:
 		image = capture("spx_grayscale_color_effect");
 		pixel(image, Vector2i(-4, 0), Color(0.91, 1, 1), "SPX color effect slightly saturates white pixels");
 		pixel(image, Vector2i(4, 0), Color(0, 0.055, 0.055), "SPX color effect lifts black pixels before rotating hue");
+
+		surface->clear();
+		Ref<Image> atlas_image = Image::create_empty(32, 16, false, Image::FORMAT_RGBA8);
+		atlas_image->fill(Color(0, 0, 0, 0));
+		atlas_image->fill_rect(Rect2i(16, 0, 16, 16), Color(1, 0, 0, 1));
+		Ref<AtlasTexture> atlas_frame;
+		atlas_frame.instantiate();
+		atlas_frame->set_atlas(ImageTexture::create_from_image(atlas_image));
+		atlas_frame->set_region(Rect2(0, 0, 16, 16));
+		Ref<ShaderMaterial> atlas_material;
+		atlas_material.instantiate();
+		atlas_material->set_shader(effect_shader);
+		atlas_material->set_shader_parameter("atlas_uv_rect2", Vector4(0, 0, 0.5, 1));
+		atlas_material->set_shader_parameter("atlas_frame_enabled", true);
+		atlas_material->set_shader_parameter("pixleate_amount", 40.0);
+		AnimatedSprite2D *atlas_sprite = sprite_from_texture(atlas_frame, Vector2(), atlas_material);
+		SpxPixelQuery::Snapshot atlas_query;
+		Color atlas_query_color;
+		check(SpxPixelQuery::capture(atlas_sprite, false, atlas_query) && SpxPixelQuery::load_image(atlas_query) &&
+					SpxPixelQuery::sample(atlas_query, atlas_sprite->get_global_position(), atlas_query_color) && atlas_query_color.a == 0.0f,
+				"atlas CPU query stays within the transparent frame after pixelation");
+		surface->draw_stamp(atlas_sprite);
+		memdelete(atlas_sprite);
+		image = capture("atlas_effect_frame_bounds");
+		pixel(image, Vector2i(), Color(0, 0, 0, 0), "atlas shader does not sample the adjacent red frame");
+
+		surface->clear();
+		Ref<Image> repeated_image = Image::create_empty(16, 16, false, Image::FORMAT_RGBA8);
+		repeated_image->fill(Color(1, 0, 0, 1));
+		repeated_image->fill_rect(Rect2i(0, 0, 8, 16), Color(0, 1, 0, 1));
+		Ref<ShaderMaterial> repeated_material;
+		repeated_material.instantiate();
+		repeated_material->set_shader(effect_shader);
+		repeated_material->set_shader_parameter("pixleate_amount", 40.0);
+		AnimatedSprite2D *repeated_sprite = sprite(repeated_image, Vector2(), repeated_material);
+		repeated_sprite->set_texture_repeat(CanvasItem::TEXTURE_REPEAT_ENABLED);
+		surface->draw_stamp(repeated_sprite);
+		memdelete(repeated_sprite);
+		image = capture("plain_texture_effect_repeat");
+		pixel(image, Vector2i(), Color(0, 1, 0, 1), "plain texture effects preserve repeat sampling");
+
+		surface->clear();
+		Ref<Image> tiled_image = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+		tiled_image->fill(Color(1, 0, 0, 1));
+		tiled_image->set_pixel(1, 0, Color(0, 0, 1, 1));
+		tiled_image->set_pixel(1, 1, Color(0, 0, 1, 1));
+		Ref<ShaderMaterial> tiled_material;
+		tiled_material.instantiate();
+		tiled_material->set_shader(effect_shader);
+		tiled_material->set_shader_parameter("repeat_scale", Vector4(2, 1, 0, 0));
+		AnimatedSprite2D *tiled_sprite = sprite(tiled_image, Vector2(), tiled_material);
+		tiled_sprite->set_scale(Vector2(2, 2));
+		tiled_sprite->set_texture_filter(CanvasItem::TEXTURE_FILTER_NEAREST);
+		tiled_sprite->set_texture_repeat(CanvasItem::TEXTURE_REPEAT_ENABLED);
+		SpxPixelQuery::Snapshot tiled_query;
+		check(SpxPixelQuery::capture(tiled_sprite, false, tiled_query) && SpxPixelQuery::load_image(tiled_query),
+				"plain tiled backdrop query captures its rendered texture state");
+		SpxPixelQuery::Layer tiled_layer;
+		tiled_layer.order = SpxPixelQuery::Layer::BACKDROP;
+		tiled_layer.pixel_query = tiled_query;
+		const Vector2 tiled_sample_position = tiled_sprite->get_global_transform().xform(Vector2(0.75, 0.25));
+		const Color tiled_composite = SpxPixelQuery::composite({ tiled_layer }, tiled_sample_position);
+		check(tiled_composite == Color(0, 0, 1, 1),
+				"plain tiled backdrop sensing reaches the final rendered texel: actual=" + tiled_composite.to_html(true));
+		surface->draw_stamp(tiled_sprite);
+		memdelete(tiled_sprite);
+		image = capture("plain_tiled_backdrop_sampling");
+		pixel(image, Vector2i(1, 0), Color(0, 0, 1, 1), "plain tiled backdrop GPU sampling reaches the final texel");
+
+		Ref<Shader> defaults_shader;
+		defaults_shader.instantiate();
+		defaults_shader->set_code("shader_type canvas_item; uniform float whirl_amount = 1.0;");
+		Ref<ShaderMaterial> defaults_material;
+		defaults_material.instantiate();
+		defaults_material->set_shader(defaults_shader);
+		AnimatedSprite2D *defaults_sprite = sprite(tiled_image, Vector2(), defaults_material);
+		SpxPixelQuery::Snapshot defaults_query;
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "shader-default query captures its texture state");
+		std::optional<real_t> default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 1.0f), "pixel queries read an unset shader default");
+		defaults_material->set_shader_parameter("whirl_amount", 3.0);
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "explicit shader parameter query captures its texture state");
+		default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 3.0f), "explicit shader parameters override cached defaults");
+		defaults_material->set_shader_parameter("whirl_amount", Variant());
+		defaults_shader->set_code("shader_type canvas_item; uniform float whirl_amount = 2.0;");
+		check(SpxPixelQuery::capture(defaults_sprite, false, defaults_query), "changed shader query captures its texture state");
+		default_whirl = defaults_query.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
+		check(default_whirl.has_value() && Math::is_equal_approx(*default_whirl, 2.0f), "shader changes invalidate cached defaults");
+		memdelete(defaults_sprite);
 
 		SubViewport *target = Object::cast_to<SubViewport>(surface->get_node_or_null(NodePath("pen_render_target")));
 		check(target != nullptr, "pen render target is available for deferred rendering checks");

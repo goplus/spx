@@ -109,15 +109,16 @@ type Game struct {
 }
 
 type gameDisplayState struct {
-	WorldWidth   int
-	WorldHeight  int
-	MinWorldX    int
-	MinWorldY    int
-	MapMode      int
-	WindowWidth  int
-	WindowHeight int
-	WindowScale  float64
-	StretchMode  bool
+	WorldWidth        int
+	WorldHeight       int
+	MinWorldX         int
+	MinWorldY         int
+	MapMode           int
+	WindowWidth       int
+	WindowHeight      int
+	WindowScale       float64
+	StretchMode       bool
+	atlasRepeatWarned bool
 }
 
 type gameDialogState struct {

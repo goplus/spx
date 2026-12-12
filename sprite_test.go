@@ -2554,6 +2554,40 @@ func TestBaseObjGraphicEffectsAccumulateBeforeProxyExists(t *testing.T) {
 	}
 }
 
+func TestWhirlEffectUsesScratchRadians(t *testing.T) {
+	for _, tt := range []struct {
+		value float64
+		want  float64
+	}{
+		{0, 0},
+		{73.215, 73.215 * math.Pi / 180},
+		{-90, -math.Pi / 2},
+		{1800, 10 * math.Pi},
+	} {
+		if got := normalizeEffectValue(WhirlEffect, tt.value); math.Abs(got-tt.want) > 1e-12 {
+			t.Fatalf("normalized whirl effect for %v = %v, want %v", tt.value, got, tt.want)
+		}
+	}
+}
+
+func TestMosaicEffectNormalization(t *testing.T) {
+	for _, tt := range []struct {
+		value float64
+		want  float64
+	}{
+		{0, 0},
+		{4, 0},
+		{5, 1},
+		{50, 5},
+		{-50, 0},
+		{10000, 1000},
+	} {
+		if got := normalizeEffectValue(MosaicEffect, tt.value); got != tt.want {
+			t.Errorf("normalized mosaic effect for %v = %v, want %v", tt.value, got, tt.want)
+		}
+	}
+}
+
 func TestBaseObjGraphicEffectLimits(t *testing.T) {
 	for _, tt := range []struct {
 		name                string
