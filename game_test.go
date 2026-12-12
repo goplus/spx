@@ -1708,38 +1708,147 @@ func TestTouchFiltersReuseLayersAndCurrentTargets(t *testing.T) {
 	}
 }
 
-func TestTouchFiltersCommitBeforeProxyWrites(t *testing.T) {
-	setupRuntimeScheduler(t)
+func setupTouchFilterProxies(t testing.TB, filters map[string]*touchFilter, names ...string) (*Game, *touchFilterSpriteMgr) {
+	t.Helper()
+	installRuntimeScheduler(t, coroutine.New(nil), nil)
 	setupImmediateEngineCalls(t)
-	game := &Game{autoTouchLayers: true, touchFilters: map[string]*touchFilter{
+	previous := pkgengine.SpriteMgr
+	mgr := &touchFilterSpriteMgr{}
+	pkgengine.SpriteMgr = mgr
+	t.Cleanup(func() { pkgengine.SpriteMgr = previous })
+
+	game := &Game{autoTouchLayers: true, touchFilters: filters}
+	sprites := make([]Sprite, len(names))
+	for i, name := range names {
+		sprite := newTouchEventSprite(game, name)
+		sprite.components.initComponents(&sprite.SpriteImpl, &coreproject.SpriteConfig{RotationStyle: "normal"})
+		sprite.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: int64(i + 1)}}
+		sprites[i] = sprite
+	}
+	game.setupTouchEntries(sprites)
+	return game, mgr
+}
+
+func TestTouchFiltersCommitBeforeProxyWrites(t *testing.T) {
+	game, mgr := setupTouchFilterProxies(t, map[string]*touchFilter{
 		"A": {Layer: 1}, "B": {Layer: 2},
-	}}
-	a := newCollisionLayerOrderSprite(game, "A", nil)
-	b := newCollisionLayerOrderSprite(game, "B", nil)
-	a.physics().touchTargets["B"] = true
-	b.physics().touchTargets["A"] = true
+	}, "A", "B")
+	game.touchEntries[0].sprite.physics().touchTargets["B"] = true
+	game.touchEntries[1].sprite.physics().touchTargets["A"] = true
 	var writes []int64
 	var layerWrites []pkgengine.Object
-	manager := &touchFilterSpriteMgr{onLayer: func(id pkgengine.Object, _ int64) {
+	mgr.onLayer = func(id pkgengine.Object, _ int64) {
 		if game.touchFilters["A"].Mask != 2 || game.touchFilters["B"].Mask != 1 {
 			t.Fatal("proxy write preceded complete mask commit")
 		}
 		layerWrites = append(layerWrites, id)
-	}, onMask: func(_ pkgengine.Object, mask int64) {
-		writes = append(writes, mask)
-	}}
-	previous := pkgengine.SpriteMgr
-	pkgengine.SpriteMgr = manager
-	t.Cleanup(func() { pkgengine.SpriteMgr = previous })
-	for i, sprite := range []*collisionLayerOrderSprite{a, b} {
-		sprite.physics().triggerCollider.Type = collision.ColliderNone
-		sprite.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: int64(i + 1)}}
 	}
-	game.setupTouchEntries([]Sprite{a, b})
+	mgr.onMask = func(_ pkgengine.Object, mask int64) { writes = append(writes, mask) }
+	for _, entry := range game.touchEntries {
+		entry.sprite.physics().triggerCollider.Type = collision.ColliderNone
+	}
 	game.refreshTouchFilters()
 	if !slices.Equal(layerWrites, []pkgengine.Object{1, 2}) || !slices.Equal(writes, []int64{2, 1}) {
 		t.Fatalf("proxy IDs = %v, masks = %v; want [1 2], [2 1]", layerWrites, writes)
 	}
+}
+
+func TestTouchFiltersUpdateOnlyChangedProxies(t *testing.T) {
+	// Two instances of A share a filter, while B reuses A's layer.
+	game, mgr := setupTouchFilterProxies(t, map[string]*touchFilter{
+		"A": {Layer: 1}, "B": {Layer: 1}, "C": {Layer: 2},
+	}, "A", "A", "B", "C")
+	entries := game.touchEntries
+	a, other, b, c := entries[0].sprite, entries[1].sprite, entries[2].sprite, entries[3].sprite
+	lateProxy := other.runtimeState.proxy
+	other.runtimeState.proxy = nil
+
+	var layers, masks []pkgengine.Object
+	mgr.onLayer = func(id pkgengine.Object, _ int64) { layers = append(layers, id) }
+	mgr.onMask = func(id pkgengine.Object, _ int64) { masks = append(masks, id) }
+	checkWrites := func(want ...pkgengine.Object) {
+		t.Helper()
+		if !slices.Equal(layers, want) || !slices.Equal(masks, want) {
+			t.Fatalf("layer writes %v, mask writes %v, want %v", layers, masks, want)
+		}
+		layers, masks = nil, nil
+	}
+
+	game.refreshTouchFilters()
+	checkWrites(1, 3, 4)
+	game.refreshTouchFilters()
+	checkWrites()
+	other.runtimeState.proxy = lateProxy
+	game.refreshTouchFilters()
+	checkWrites(2)
+	a.physics().addTouchTargets("C")
+	checkWrites(1, 2, 3)
+	b.physics().addTouchTargets("C")
+	checkWrites()
+	other.physics().addTouchTargets("A")
+	checkWrites(1, 2, 3)
+	for _, sprite := range []*SpriteImpl{a, other, b} {
+		if got := sprite.physics().triggerCollider.Mask; got != 3 {
+			t.Fatalf("%s shared mask = %d, want 3", sprite.name, got)
+		}
+	}
+	c.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: 5}}
+	game.refreshTouchFilters()
+	checkWrites(5)
+	clear(other.physics().touchTargets)
+	game.refreshTouchFilters()
+	checkWrites(1, 2, 3)
+}
+
+func TestTouchFiltersRetryInterruptedProxyUpdate(t *testing.T) {
+	game, mgr := setupTouchFilterProxies(t, map[string]*touchFilter{
+		"A": {Layer: 1}, "B": {Layer: 1}, "C": {Layer: 2},
+	}, "A", "B")
+	var writes []pkgengine.Object
+	fail := false
+	mgr.onLayer = func(pkgengine.Object, int64) {}
+	mgr.onMask = func(id pkgengine.Object, _ int64) {
+		if fail && id == 2 {
+			panic("interrupted mask write")
+		}
+		writes = append(writes, id)
+	}
+	game.refreshTouchFilters()
+	writes, fail = nil, true
+	register := func() { game.touchEntries[0].sprite.physics().addTouchTargets("C") }
+	requireSyncPanic(t, register, "interrupted mask write")
+	fail = false
+	register()
+	if !slices.Equal(writes, []pkgengine.Object{1, 2}) {
+		t.Fatalf("successful mask writes = %v, want [1 2]", writes)
+	}
+}
+
+func BenchmarkTouchFilterUpdates(b *testing.B) {
+	names := make([]string, touchLayerCount)
+	filters := make(map[string]*touchFilter)
+	for i := range names {
+		names[i] = fmt.Sprintf("sprite%d", i)
+		filters[names[i]] = &touchFilter{Layer: 1 << i}
+	}
+	game, mgr := setupTouchFilterProxies(b, filters, names...)
+	writes := 0
+	mgr.onLayer = func(pkgengine.Object, int64) { writes++ }
+	mgr.onMask = mgr.onLayer
+	game.refreshTouchFilters()
+	writes = 0
+	// Alternate the targets so each pass changes one mask per sprite.
+	offset := 1
+	b.ReportAllocs()
+	for b.Loop() {
+		for i, entry := range game.touchEntries {
+			physics := entry.sprite.physics()
+			clear(physics.touchTargets)
+			physics.addTouchTargets(names[(i+offset)%len(names)])
+		}
+		offset = offset%2 + 1
+	}
+	b.ReportMetric(float64(writes)/float64(b.N), "writes/op")
 }
 
 // Debug drawing.

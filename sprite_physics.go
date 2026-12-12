@@ -62,7 +62,9 @@ type physicsComponent struct {
 	gravity         float64
 	autoShapesDirty bool
 
-	touchTargets map[string]bool
+	touchTargets      map[string]bool
+	touchTargetsDirty bool
+	triggerProxyID    engine.Object // Nonzero after a complete filter write.
 }
 
 type colliderConfig struct {
@@ -217,13 +219,15 @@ func (p *physicsComponent) cloneFor(newSprite *SpriteImpl) *physicsComponent {
 }
 
 func (p *physicsComponent) initializeProxy(proxy *engine.Sprite) {
+	var filter *touchFilter
 	if p.sprite.g.autoTouchLayers {
 		p.bodyCollider.Layer = 0
 		p.bodyCollider.Mask = 0
+		filter = p.sprite.g.getTouchFilter(p.sprite.name)
 	}
 	proxy.SetCollisionLayer(p.bodyCollider.Layer)
 	proxy.SetCollisionMask(p.bodyCollider.Mask)
-	p.syncTriggerFilters(proxy)
+	p.syncTriggerFilters(proxy, filter)
 	p.bodyCollider.initializeShape(proxy, false, p.sprite)
 	p.triggerCollider.initializeShape(proxy, true, p.sprite)
 	proxy.SetGravityScale(p.gravity)
@@ -292,6 +296,7 @@ func (p *physicsComponent) isCollisionEnabled() bool {
 }
 
 func (p *physicsComponent) setTriggerLayer(layer int64) {
+	p.triggerProxyID = 0
 	p.triggerCollider.Layer = layer
 	p.sprite.runtimeState.proxy.SetTriggerLayer(layer)
 }
@@ -301,6 +306,7 @@ func (p *physicsComponent) getTriggerLayer() int64 {
 }
 
 func (p *physicsComponent) setTriggerMask(mask int64) {
+	p.triggerProxyID = 0
 	p.triggerCollider.Mask = mask
 	p.sprite.runtimeState.proxy.SetTriggerMask(mask)
 }
@@ -358,26 +364,33 @@ func (p *physicsComponent) getColliderPivot(isTrigger bool) (offsetX, offsetY fl
 }
 
 func (p *physicsComponent) addTouchTargets(targets ...string) {
-	changed := false
 	for _, target := range targets {
 		if !p.touchTargets[target] {
 			p.touchTargets[target] = true
-			changed = true
+			p.touchTargetsDirty = true
 		}
 	}
-	if changed && p.sprite != nil && !p.sprite.IsCloned() && p.sprite.g != nil {
-		p.sprite.g.refreshTouchFilters()
+	if p.touchTargetsDirty && p.sprite != nil && !p.sprite.IsCloned() && p.sprite.g != nil {
+		// A failed registration can retry the same targets.
+		p.touchTargetsDirty = !p.sprite.g.refreshTouchFilters()
 	}
 }
 
-func (p *physicsComponent) syncTriggerFilters(proxy *engine.Sprite) {
-	if p.sprite.g.autoTouchLayers {
-		filter := p.sprite.g.getTouchFilter(p.sprite.name)
+func (p *physicsComponent) syncTriggerFilters(proxy *engine.Sprite, filter *touchFilter) {
+	if filter != nil {
+		// Instances can share a filter but have different proxy lifetimes.
+		if p.triggerProxyID != 0 && p.triggerProxyID == proxy.Id &&
+			p.triggerCollider.Layer == filter.Layer && p.triggerCollider.Mask == filter.Mask {
+			return
+		}
 		p.triggerCollider.Layer = filter.Layer
 		p.triggerCollider.Mask = filter.Mask
 	}
+	// A panic between the two setters must leave the pair eligible for retry.
+	p.triggerProxyID = 0
 	proxy.SetTriggerLayer(p.triggerCollider.Layer)
 	proxy.SetTriggerMask(p.triggerCollider.Mask)
+	p.triggerProxyID = proxy.Id
 }
 
 func (p *physicsComponent) refreshAutoShapes(proxy *engine.Sprite) {
