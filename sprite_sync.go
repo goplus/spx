@@ -24,6 +24,7 @@ import (
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/base"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
+	"github.com/goplus/spx/v4/internal/core/scratch"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 )
@@ -174,7 +175,7 @@ func (p *SpriteImpl) ensureProxyInitialized() {
 	if p.runtimeState.proxy != nil || p.isDestroyed() {
 		return
 	}
-	p.runtimeState.proxy = engine.BridgeNewBareSprite(p, mathf.NewVec2(p.getXY()))
+	p.runtimeState.proxy = engine.BridgeNewBareSprite(p, p.proxyPosition())
 	p.runtimeState.proxy.CallbackAlive = func() bool { return !p.isDestroyed() }
 	p.runtimeState.proxy.MirrorPosition = p.mirrorPosition
 	p.physics().initializeProxy(p.runtimeState.proxy)
@@ -228,6 +229,16 @@ func (p *SpriteImpl) handleAnimationLooped() {
 // Sprite Sync.
 func (p *SpriteImpl) shouldPullPhysicsPosition() bool {
 	return p.runtimeState.proxy != nil && p.PhysicsMode() != NoPhysics
+}
+
+// Scratch snaps the drawable position used by rendering and pixel sensing.
+// The sprite's logical position and engine physics positions stay continuous.
+func (p *SpriteImpl) proxyPosition() mathf.Vec2 {
+	x, y := p.getXY()
+	if p.PhysicsMode() == NoPhysics {
+		x, y = scratch.Round(x), scratch.Round(y)
+	}
+	return mathf.NewVec2(x, y)
 }
 
 // mergeEnginePosition preserves pending Go writes per axis while merging engine coordinates.
@@ -349,7 +360,7 @@ func (p *SpriteImpl) snapshotProxy() proxySnapshot {
 	}
 	return proxySnapshot{
 		transform: engine.SpriteTransform{
-			Position:     mathf.NewVec2(p.getXY()),
+			Position:     p.proxyPosition(),
 			Rotation:     visual.rotation,
 			Scale:        visual.scale,
 			RenderOffset: visual.renderOffset,
