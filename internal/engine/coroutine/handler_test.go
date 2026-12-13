@@ -251,3 +251,52 @@ func TestHandlerRestartFrameOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingRestartWaiterResumesAfterReplacementStarts(t *testing.T) {
+	scheduler := New(nil)
+	clock.Start()
+	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	state := NewHandlerState(RestartExisting)
+	pending := true
+	register := func(thread Thread) func() {
+		return state.RegisterInvocationWithHandoff(thread, func(Thread) bool { return pending })
+	}
+	var order []string
+
+	previous := scheduler.StartBatch([]Task{{
+		Owner:              "previous",
+		RegisterInvocation: register,
+		Run: func(me Thread) {
+			scheduler.YieldToNextRoundFor(me)
+			state.InvocationStarted(me)
+			order = append(order, "previous-started")
+		},
+	}}, BatchAsync)[0]
+	scheduler.JoinFirstSlice(previous)
+
+	waiter := scheduler.Create("waiter", func(Thread) {
+		scheduler.Join(previous)
+		order = append(order, "waiter-resumed")
+	})
+	scheduler.JoinFirstSlice(waiter)
+
+	replacement := scheduler.StartBatch([]Task{{
+		Owner:              "replacement",
+		RegisterInvocation: register,
+		Run: func(me Thread) {
+			pending = false
+			state.InvocationStarted(me)
+			order = append(order, "replacement-started")
+			scheduler.WaitNextFrame()
+			order = append(order, "replacement-finished")
+		},
+	}}, BatchAsync)[0]
+
+	scheduler.Update()
+	if want := []string{"replacement-started", "waiter-resumed"}; !slices.Equal(order, want) {
+		t.Fatalf("restart order = %v, want %v", order, want)
+	}
+	if replacement.Stopped() {
+		t.Fatal("replacement stopped before its second slice")
+	}
+}

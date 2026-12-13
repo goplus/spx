@@ -44,6 +44,25 @@ func NewHandlerState(policy HandlerPolicy) HandlerState {
 // RegisterInvocation admits or cancels an invocation and returns its cleanup.
 // Cleanup from an older invocation cannot release a newer invocation's state.
 func (p *HandlerState) RegisterInvocation(thread Thread) func() {
+	return p.registerInvocation(thread, nil)
+}
+
+// RegisterInvocationWithHandoff applies RegisterInvocation and, when handoff
+// accepts the active invocation, moves its managed completion waiters to the
+// replacement before cancellation.
+func (p *HandlerState) RegisterInvocationWithHandoff(thread Thread, handoff func(previous Thread) bool) func() {
+	return p.registerInvocation(thread, handoff)
+}
+
+// InvocationStarted releases callers inherited from an invocation that was
+// replaced before it entered the handler body.
+func (p *HandlerState) InvocationStarted(thread Thread) {
+	if thread != nil {
+		thread.manager.markInvocationStarted(thread)
+	}
+}
+
+func (p *HandlerState) registerInvocation(thread Thread, handoff func(previous Thread) bool) func() {
 	p.mu.Lock()
 	previous := p.active
 	if p.policy == IgnoreWhileRunning && previous != nil && !previous.Stopped() {
@@ -53,9 +72,14 @@ func (p *HandlerState) RegisterInvocation(thread Thread) func() {
 		}
 		return nil
 	}
-	if p.policy == RestartExisting && thread != nil && previous != nil &&
-		!previous.canceled() {
-		thread.resumeOrder = previous.resumeOrder
+	if p.policy == RestartExisting && thread != nil {
+		handoffPrevious := handoff != nil && handoff(previous)
+		if previous != nil && !previous.canceled() {
+			thread.resumeOrder = previous.resumeOrder
+			if handoffPrevious {
+				thread.manager.handoffPendingWaiters(previous, thread)
+			}
+		}
 	}
 	// Retire the previous invocation before another registration can inherit
 	// its position, keeping at most one live invocation at that position.

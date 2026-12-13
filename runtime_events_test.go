@@ -2687,6 +2687,33 @@ func TestBroadcastAndWaitResumesSiblingReceiversInThreadOrder(t *testing.T) {
 	})
 }
 
+func TestRepeatedBroadcastAndWaitRunsReceiverOnEachScriptPass(t *testing.T) {
+	currentScheduler, game := setupRuntimeEventGame(t)
+	var measured []int
+	current := 0
+
+	game.OnMsg__1("measure", func() {
+		measured = append(measured, current)
+	})
+	for range 2 {
+		game.OnMsg__1("start", func() {
+			for value := 1; value <= 3; value++ {
+				current = value
+				game.BroadcastAndWait__0("measure")
+			}
+		})
+	}
+
+	game.Broadcast__0("start")
+	for range 3 {
+		currentScheduler.Update()
+		clock.Update(0, 0)
+	}
+	if want := []int{1, 2, 3}; !reflect.DeepEqual(measured, want) {
+		t.Fatalf("measured values = %v, want %v", measured, want)
+	}
+}
+
 func TestBroadcastAndWaitPreservesQueuedCleanupOrder(t *testing.T) {
 	currentScheduler, game, panel, transition := setupEventOrderGame(t)
 	var log eventOrderLog

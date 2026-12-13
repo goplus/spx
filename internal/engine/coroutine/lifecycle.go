@@ -140,8 +140,9 @@ func (p *Scheduler) runThread(th Thread, fn func(Thread), cleanup func()) {
 
 func (p *Scheduler) finishThread(th Thread, gid uint64, recovered any) {
 	p.schedulerMu.Lock()
-	// Both waiter groups participate in the same scheduler selection.
+	// All waiter groups participate in the same scheduler selection.
 	p.markWaitersPendingLocked(th.firstSlice.complete())
+	p.completeInvocationStartedLocked(th)
 	// Publish context cancellation before any caller observes thread completion.
 	th.cancelFunc()
 	p.markWaitersPendingLocked(th.finished.complete())

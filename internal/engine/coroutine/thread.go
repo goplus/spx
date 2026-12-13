@@ -65,8 +65,9 @@ type threadImpl struct {
 	warpStart       atomic.Int64
 	stopAtNextYield atomic.Bool
 
-	finished   completion
-	firstSlice completion
+	finished          completion
+	firstSlice        completion
+	invocationStarted *completion
 }
 
 // Thread represents a coroutine.

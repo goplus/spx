@@ -87,3 +87,77 @@ func (p *Scheduler) wakeWaiters(waiters map[Thread]struct{}) {
 	p.schedulerCond.Signal()
 	p.schedulerMu.Unlock()
 }
+
+// handoffPendingWaiters keeps managed completion callers behind a replacement
+// until it enters the handler body. Repeated pending replacements carry both
+// the original completion waiters and waiters inherited by an earlier restart.
+func (p *Scheduler) handoffPendingWaiters(previous, replacement Thread) {
+	if previous == nil || replacement == nil || previous.manager != p || replacement.manager != p {
+		return
+	}
+
+	p.schedulerMu.Lock()
+	defer p.schedulerMu.Unlock()
+
+	previousStarted := previous.invocationStarted
+	if previousStarted != nil {
+		previousStarted.mu.Lock()
+	}
+	previous.finished.mu.Lock()
+	if replacement.invocationStarted == nil {
+		started := newCompletion()
+		replacement.invocationStarted = &started
+	}
+	replacementStarted := replacement.invocationStarted
+	replacementStarted.mu.Lock()
+	if replacementStarted.closed {
+		replacementStarted.mu.Unlock()
+		previous.finished.mu.Unlock()
+		if previousStarted != nil {
+			previousStarted.mu.Unlock()
+		}
+		return
+	}
+	previousStartedWaiters := 0
+	if previousStarted != nil {
+		previousStartedWaiters = len(previousStarted.threads)
+	}
+	if replacementStarted.threads == nil &&
+		(previousStartedWaiters != 0 || len(previous.finished.threads) != 0) {
+		replacementStarted.threads = make(map[Thread]struct{})
+	}
+	if previousStarted != nil {
+		for waiter := range previousStarted.threads {
+			replacementStarted.threads[waiter] = struct{}{}
+		}
+		previousStarted.threads = nil
+	}
+	for waiter := range previous.finished.threads {
+		replacementStarted.threads[waiter] = struct{}{}
+	}
+	previous.finished.threads = nil
+	replacementStarted.mu.Unlock()
+	previous.finished.mu.Unlock()
+	if previousStarted != nil {
+		previousStarted.mu.Unlock()
+	}
+}
+
+func (p *Scheduler) markInvocationStarted(thread Thread) {
+	if thread == nil || thread.manager != p {
+		return
+	}
+	p.schedulerMu.Lock()
+	p.completeInvocationStartedLocked(thread)
+	p.scheduleLocked()
+	p.schedulerCond.Signal()
+	p.schedulerMu.Unlock()
+}
+
+func (p *Scheduler) completeInvocationStartedLocked(thread Thread) {
+	if thread.invocationStarted == nil {
+		return
+	}
+	p.markWaitersPendingLocked(thread.invocationStarted.complete())
+	thread.invocationStarted = nil
+}

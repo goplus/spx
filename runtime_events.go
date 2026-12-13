@@ -63,7 +63,39 @@ type scriptEventLifecycle interface {
 // Each registration owns its execution state; clones re-register their handlers.
 type scriptEventHandler struct {
 	coroutine.HandlerState
-	run any
+	pendingMu sync.Mutex
+	pending   coroutine.Thread
+	run       any
+}
+
+func (p *scriptEventHandler) RegisterInvocation(thread coroutine.Thread) func() {
+	cleanup := p.HandlerState.RegisterInvocationWithHandoff(thread, func(previous coroutine.Thread) bool {
+		p.pendingMu.Lock()
+		handoff := previous != nil && p.pending == previous
+		p.pending = thread
+		p.pendingMu.Unlock()
+		return handoff
+	})
+	if cleanup == nil {
+		return nil
+	}
+	return func() {
+		p.clearPending(thread)
+		cleanup()
+	}
+}
+
+func (p *scriptEventHandler) markStarted(thread coroutine.Thread) {
+	p.clearPending(thread)
+	p.HandlerState.InvocationStarted(thread)
+}
+
+func (p *scriptEventHandler) clearPending(thread coroutine.Thread) {
+	p.pendingMu.Lock()
+	if p.pending == thread {
+		p.pending = nil
+	}
+	p.pendingMu.Unlock()
 }
 
 type scriptEventDispatch struct {
@@ -309,11 +341,12 @@ func (p *scriptEventBindings) doWhenClick() {
 	p.dispatchTarget(coreevent.BucketClick, owner, scriptEventDispatch{
 		mode:      coroutine.BatchAsync,
 		matchData: owner,
-		run: func(_ coroutine.Thread, ev *eventSink) {
+		run: func(thread coroutine.Thread, ev *eventSink) {
 			if isDebugEventEnabled() {
 				spxlog.Debug("OnClick: %s", nameOf(owner))
 			}
 			handler := ev.Handler.(*scriptEventHandler)
+			handler.markStarted(thread)
 			handler.run.(func())()
 		},
 	})
@@ -335,8 +368,9 @@ func (p *scriptEventBindings) doWhenKeyPressed(key Key) {
 	p.dispatchSinks(slices.Concat(specific, anyKey), scriptEventDispatch{
 		mode:      coroutine.BatchAsync,
 		matchData: key,
-		run: func(_ coroutine.Thread, ev *eventSink) {
+		run: func(thread coroutine.Thread, ev *eventSink) {
 			handler := ev.Handler.(*scriptEventHandler)
+			handler.markStarted(thread)
 			handler.run.(func(Key))(key)
 		},
 	})
@@ -361,17 +395,16 @@ func (p *scriptEventBindings) doWhenIReceive(msg string, data any, wait bool) {
 		run: func(thread coroutine.Thread, ev *eventSink) {
 			receiver := ev.Handler.(*scriptEventHandler)
 			if thread != nil {
-				context.waitForTurn(thread, receiver)
 				if registry.messageExecutions == nil {
 					registry.messageExecutions = make(map[coroutine.Thread]messageReceiverExecution)
 				}
-				registry.messageExecutions[thread] = messageReceiverExecution{
-					context:  context,
-					receiver: receiver,
-				}
+				execution := messageReceiverExecution{context: context, receiver: receiver}
+				registry.messageExecutions[thread] = execution
 				// Yield reacquires runMu before cancellation unwinds this defer;
 				// runThread releases it only after Run and its defers finish.
 				defer delete(registry.messageExecutions, thread)
+				context.waitForTurn(thread, receiver)
+				receiver.markStarted(thread)
 			}
 			receiver.run.(func(string, any))(msg, data)
 		},
@@ -382,8 +415,9 @@ func (p *scriptEventBindings) doWhenBackdropChanged(name BackdropName, wait bool
 	p.dispatchGlobal(coreevent.BucketBackdropChanged, scriptEventDispatch{
 		mode:      eventBatchMode(wait),
 		matchData: name,
-		run: func(_ coroutine.Thread, ev *eventSink) {
+		run: func(thread coroutine.Thread, ev *eventSink) {
 			handler := ev.Handler.(*scriptEventHandler)
+			handler.markStarted(thread)
 			handler.run.(func(BackdropName))(name)
 		},
 	})
