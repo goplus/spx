@@ -372,8 +372,7 @@ func (p *visualObject) doSetGraphicEffect(kind EffectKind, isSync bool) {
 		return
 	}
 
-	normalizedVal := normalizeEffectValue(kind, val)
-	p.setMaterialParams(kind.String(), normalizedVal, isSync)
+	p.setMaterialParams(kind.String(), normalizeEffectValue(kind, val), isSync)
 }
 
 // setMaterialParams sets a material parameter (scalar).
@@ -453,7 +452,8 @@ func normalizeEffectValue(kind EffectKind, val float64) float64 {
 	case MosaicEffect:
 		return math.Max(math.Floor((val+5)/10), 0)
 	case WhirlEffect:
-		return mathf.Clamp(val/50, -20, 20)
+		// The shader negates this value, so convert degrees to radians here.
+		return val * math.Pi / 180
 	case FishEyeEffect:
 		return math.Max(-1, val/100)
 	case PixelateEffect:

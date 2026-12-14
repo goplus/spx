@@ -172,7 +172,15 @@ func (p *Game) applyBackdropLayout() {
 		p.displayState.MapMode,
 	)
 	if layout.RepeatScale != nil {
-		p.setMaterialParamsVec4("repeat_scale", *layout.RepeatScale, false)
+		repeatScale := *layout.RepeatScale
+		if p.isCostumeAtlas() {
+			repeatScale = mathf.Vec4{X: 1, Y: 1}
+			if !p.displayState.atlasRepeatWarned {
+				spxlog.Warn("AtlasTexture backdrops do not support repeat mode; falling back to stretched rendering")
+				p.displayState.atlasRepeatWarned = true
+			}
+		}
+		p.setMaterialParamsVec4("repeat_scale", repeatScale, false)
 	}
 	p.runtimeState.scale = 1
 	engine.WaitMainThread(func() {

@@ -519,7 +519,7 @@ TEST_CASE("[SceneTree][SPX] Authored sprite shaders receive current atlas UVs wi
 	animation->set_sprite_frames(frames);
 	Ref<Shader> shader;
 	shader.instantiate();
-	shader->set_code("shader_type canvas_item; uniform vec4 atlas_uv_rect2;");
+	shader->set_code("shader_type canvas_item; uniform vec4 atlas_uv_rect2; uniform bool atlas_frame_enabled;");
 	Ref<ShaderMaterial> material;
 	material.instantiate();
 	material->set_shader(shader);
@@ -528,15 +528,48 @@ TEST_CASE("[SceneTree][SPX] Authored sprite shaders receive current atlas UVs wi
 	sprite->on_start();
 	CHECK(animation->get_material() == material);
 	CHECK(Vector4(material->get_shader_parameter("atlas_uv_rect2")) == Vector4(0.25, 0.25, 0.5, 0.5));
+	CHECK(bool(material->get_shader_parameter("atlas_frame_enabled")));
 	sprite->set_anim_frame(1);
 	CHECK(Vector4(material->get_shader_parameter("atlas_uv_rect2")) == Vector4(0, 0, 1, 1));
+	CHECK_FALSE(bool(material->get_shader_parameter("atlas_frame_enabled")));
 	Ref<ShaderMaterial> replacement;
 	replacement.instantiate();
 	replacement->set_shader(shader);
 	animation->set_material(replacement);
 	sprite->set_anim_frame(0);
 	CHECK(Vector4(replacement->get_shader_parameter("atlas_uv_rect2")) == Vector4(0.25, 0.25, 0.5, 0.5));
+	CHECK(bool(replacement->get_shader_parameter("atlas_frame_enabled")));
 	CHECK(Vector4(material->get_shader_parameter("atlas_uv_rect2")) == Vector4(0, 0, 1, 1));
+	CHECK_FALSE(bool(material->get_shader_parameter("atlas_frame_enabled")));
+}
+
+TEST_CASE("[SceneTree][SPX] Installing a sprite shader syncs the current atlas frame") {
+	TestSpx::TempDirectory files("spx_atlas_shader_sync");
+	files.write("sprite.gdshader", "shader_type canvas_item; uniform vec4 atlas_uv_rect2; uniform bool atlas_frame_enabled;");
+	TestSpx::EngineScene scene;
+	auto *manager = scene.engine->get_sprite();
+	const GdObj id = manager->create_bare_sprite(Vector2());
+	auto *sprite = manager->get_sprite(id);
+	auto *animation = sprite->get_anim2d();
+	Ref<PlaceholderTexture2D> texture;
+	texture.instantiate();
+	texture->set_size(Vector2(100, 80));
+	Ref<AtlasTexture> atlas;
+	atlas.instantiate();
+	atlas->set_atlas(texture);
+	atlas->set_region(Rect2(25, 20, 50, 40));
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", atlas);
+	animation->set_sprite_frames(frames);
+	CHECK(animation->get_material().is_null());
+
+	const CharString shader_path = files.file("sprite.gdshader").utf8();
+	manager->set_material_shader(id, shader_path.get_data());
+	Ref<ShaderMaterial> material = animation->get_material();
+	REQUIRE(material.is_valid());
+	CHECK(Vector4(material->get_shader_parameter("atlas_uv_rect2")) == Vector4(0.25, 0.25, 0.5, 0.5));
+	CHECK(bool(material->get_shader_parameter("atlas_frame_enabled")));
 }
 
 TEST_CASE("[SceneTree][SPX] Packed scenes isolate authored shader materials per sprite") {

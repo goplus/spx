@@ -51,6 +51,7 @@ void SpxSprite::set_material_shader(GdString p_path) {
 
 	material->set_shader(shader);
 	anim2d->set_texture_repeat(TEXTURE_REPEAT_ENABLED);
+	_update_current_frame_shader_uv_rect();
 }
 
 GdString SpxSprite::get_material_shader() {

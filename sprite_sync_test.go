@@ -1441,6 +1441,11 @@ func (m *preparedResourceSpriteMgr) SetTexture(id pkgengine.Object, path string)
 
 func (m *preparedResourceSpriteMgr) SetTextureAtlas(id pkgengine.Object, path string, rect mathf.Rect2) {
 	m.touchingSyncSpriteMgr.SetTextureAtlas(id, path, rect)
+	if proxy := engine.GetSprite(id); proxy != nil {
+		if sprite, ok := proxy.Target.(*SpriteImpl); ok {
+			m.uvRemaps[id] = sprite.currentCostume().frame.AtlasUVRect
+		}
+	}
 	m.framesChanged(id)
 }
 
@@ -1532,6 +1537,26 @@ func setupPreparedResourceSync(t *testing.T) (*SpriteImpl, *SpriteImpl, *prepare
 		})
 	}
 	return sprite, later, mgr
+}
+
+func TestAnimatedAtlasSizeChangePreservesCurrentFrameUV(t *testing.T) {
+	sprite, _, mgr := setupPreparedResourceSync(t)
+	game := sprite.g
+	game.flushSpriteProxyChanges(game.scene.items)
+
+	costume := sprite.currentCostume()
+	costume.atlas = true
+	costume.frame.AtlasUVRect = mathf.NewVec4(0, 0, 0.5, 1)
+	currentFrameUV := mathf.NewVec4(0.5, 0, 0.5, 1)
+	mgr.uvRemaps[sprite.runtimeState.proxy.Id] = currentFrameUV
+	sprite.runtimeState.isAnimating = true
+
+	sprite.SetSize(2)
+	game.flushSpriteProxyChanges(game.scene.items)
+
+	if got := mgr.uvRemaps[sprite.runtimeState.proxy.Id]; got != currentFrameUV {
+		t.Fatalf("animated atlas UV after SetSize = %v, want current frame %v", got, currentFrameUV)
+	}
 }
 
 func requirePreparedResource(t *testing.T, sprite *SpriteImpl, mgr *preparedResourceSpriteMgr, index int, size float64) {

@@ -504,9 +504,8 @@ func (p *visualObject) applyCostumeTexture() {
 		renderScale := p.getCostumeRenderScale()
 		if p.isCostumeAtlas() {
 			rect := p.getCostumeAtlasRegion()
-			uvRemap := p.currentCostume().frame.AtlasUVRect
+			// The engine derives atlas shader parameters from the frame it commits.
 			proxy.UpdateTextureAtlas(path, rect, renderScale, !p.runtimeState.isAnimating)
-			p.setMaterialParamsVec4("atlas_uv_rect2", uvRemap, true)
 		} else {
 			proxy.UpdateTexture(path, renderScale, !p.runtimeState.isAnimating)
 		}
