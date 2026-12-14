@@ -30,21 +30,12 @@ import (
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
-// InitOption configures interpreter initialization.
-type InitOption func(*initOptions)
-
-type initOptions struct {
-	optimizeSSA bool
-	debugger    ScriptDebugger
-}
-
 var (
-	mu           sync.Mutex
-	ixgoCtx      *ixgo.Context
-	ixgoInterp   *ixgo.Interp
-	runDone      chan struct{}
-	binding      debuggerBinding
-	buildOptions initOptions
+	mu          sync.Mutex
+	ixgoCtx     *ixgo.Context
+	ixgoInterp  *ixgo.Interp
+	runDone     chan struct{}
+	optimizeSSA bool
 )
 
 var preloadImportPaths = []string{
@@ -83,6 +74,13 @@ func XGot_Game_XGox_GetWidget[T any](sg ShapeGetter, name WidgetName) *T {
 	return widget
 }
 `
+
+// InitOption configures interpreter initialization.
+type InitOption func(*initOptions)
+
+type initOptions struct {
+	optimizeSSA bool
+}
 
 // WithSSAOptimization enables ixgo's default SSA transformation pipeline before
 // creating the interpreter.
@@ -135,8 +133,7 @@ func Init(ctx *ixgo.Context, options ...InitOption) error {
 	}
 
 	ixgoCtx = ctx
-	buildOptions = opts
-	installScriptDebugger(ctx, opts.debugger)
+	optimizeSSA = opts.optimizeSSA
 	return nil
 }
 
@@ -148,7 +145,7 @@ func Build(files map[string][]byte) error {
 // BuildFS builds from a borrowed file system that must remain usable while the
 // Engine can load project resources.
 func BuildFS(fsys fs.FS) error {
-	stopRunAndLock(true)
+	stopRunAndLock()
 	defer mu.Unlock()
 
 	if ixgoCtx == nil {
@@ -166,23 +163,24 @@ func BuildFS(fsys fs.FS) error {
 		return fmt.Errorf("failed to build XGo source: %w", err)
 	}
 
-	pkg, bind, err := loadScript(ixgoCtx, source, buildOptions.debugger)
+	pkg, err := ixgoCtx.LoadFile("main.go", source)
 	if err != nil {
 		return fmt.Errorf("failed to load XGo source: %w", err)
 	}
-	if buildOptions.optimizeSSA {
+	if optimizeSSA {
 		if err := transform.Transform(pkg); err != nil {
 			return fmt.Errorf("failed to transform SSA: %w", err)
 		}
 	}
+
 	interp, err := ixgoCtx.NewInterp(pkg)
 	if err != nil {
 		return fmt.Errorf("failed to create interp: %w", err)
 	}
 
-	// Publish the debugger's source map and the lazily loaded project
-	// resources together, after every fallible build step has succeeded.
-	binding.publish(buildOptions.debugger, source, pkg, bind)
+	// Project resources are loaded lazily from Engine callbacks, so publish
+	// the new schema only after every fallible build step has succeeded. A
+	// failed rebuild must not replace a previously working resource source.
 	spxfs.RegisterSchema("", func(path string) (spxfs.Dir, error) {
 		return newResourceDir(fsys, path), nil
 	})
@@ -204,7 +202,6 @@ func Run() (exitCode int, err error) {
 	}
 	ctx, interp := ixgoCtx, ixgoInterp
 	runDone = make(chan struct{})
-	binding.started = true
 	mu.Unlock()
 
 	defer func() {
@@ -219,28 +216,22 @@ func Run() (exitCode int, err error) {
 
 // Shutdown requests the game to stop and waits for it to exit.
 func Shutdown() error {
-	stopRunAndLock(false)
+	stopRunAndLock()
 	mu.Unlock()
 	return nil
 }
 
 // stopRunAndLock requests exit for any active Run and returns with mu held.
-// Only a rebuild releases a bound program that has never run.
-func stopRunAndLock(replacing bool) {
-	for {
-		mu.Lock()
-		if binding.unbind != nil && (replacing || binding.started) {
-			binding.unbind()
-			binding = debuggerBinding{}
-		}
+func stopRunAndLock() {
+	mu.Lock()
+	for runDone != nil {
 		done := runDone
-		if done == nil {
-			return
-		}
 		mu.Unlock()
 
 		engine.RequestExit(0)
 		<-done
+
+		mu.Lock()
 	}
 }
 

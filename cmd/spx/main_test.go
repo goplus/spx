@@ -19,8 +19,6 @@ package main
 import (
 	"encoding/json"
 	"flag"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -81,33 +79,6 @@ func TestMainCommand(t *testing.T) {
 			}
 			if !strings.Contains(string(output), tt.want) {
 				t.Fatalf("CLI output = %q, want %q", output, tt.want)
-			}
-		})
-	}
-}
-
-func TestDebugClosedStdout(t *testing.T) {
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.Close() // The editor stopped reading before the adapter could reply.
-	defer w.Close()
-
-	for _, tc := range []struct {
-		name   string
-		stderr io.Writer
-	}{{"closed stdout", nil}, {"closed stdout and stderr", w}} {
-		t.Run(tc.name, func(t *testing.T) {
-			const request = `{"seq":1,"type":"request","command":"disconnect"}`
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMainCommand$")
-			cmd.Dir = t.TempDir()
-			cmd.Env = append(os.Environ(), `SPX_CLI_TEST_ARGS=["debug"]`)
-			cmd.Stdin = strings.NewReader(fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(request), request))
-			cmd.Stdout = w
-			cmd.Stderr = tc.stderr
-			if err := cmd.Run(); cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != 1 {
-				t.Fatalf("adapter exit = %v (%v), want exit code 1", cmd.ProcessState, err)
 			}
 		})
 	}
