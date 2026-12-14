@@ -175,10 +175,6 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 	if cmd.Args.ScriptDebug && cmd.Args.CmdName != "run" {
 		return fmt.Errorf("%s: --debug requires the run command", cmd.Args.CmdName)
 	}
-	switch cmd.Args.CmdName {
-	case "init", "clear", "clearbuild":
-		return cmd.parseProjectPath(flag.CommandLine)
-	}
 	return nil
 }
 

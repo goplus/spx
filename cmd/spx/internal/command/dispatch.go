@@ -17,9 +17,11 @@
 package command
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type commandSetup uint8
@@ -90,6 +92,11 @@ func (cmd *CmdTool) dispatch(spec commandSpec, fsRelDir, dstRelDir string) error
 	if spec.name == "help" || spec.name == "version" {
 		cmd.ShowHelpInfo()
 		return nil
+	}
+	if spec.name == "init" || spec.name == "clear" || spec.name == "clearbuild" || strings.HasPrefix(spec.name, "export") {
+		if err := cmd.parseProjectPath(flag.CommandLine); err != nil {
+			return err
+		}
 	}
 	if err := cmd.prepareCommand(spec, fsRelDir, dstRelDir); err != nil {
 		return err
