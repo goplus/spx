@@ -30,6 +30,9 @@ type Sprite struct {
 	CallbackAlive func() bool
 	// MirrorPosition receives successful direct writes without movement effects.
 	MirrorPosition func(*Sprite, mathf.Vec2, PositionAxes)
+	// ResolvePositionDelta separates the submitted and mirrored positions
+	// for sprites whose proxy loses precision.
+	ResolvePositionDelta func(proxy *Sprite, current, delta mathf.Vec2, axes PositionAxes) (submitted, logical mathf.Vec2)
 }
 
 // PositionAxes identifies the coordinates explicitly written by a position helper.
@@ -158,15 +161,22 @@ func (s *Sprite) SetColliderEnabled(trigger bool, enabled bool) {
 }
 
 func (s *Sprite) setPosition(position mathf.Vec2, axes PositionAxes) {
-	s.Sprite.SetPosition(position)
+	s.writePosition(position, position, axes)
+}
+
+func (s *Sprite) writePosition(submitted, logical mathf.Vec2, axes PositionAxes) {
+	s.Sprite.SetPosition(submitted)
 	if s.MirrorPosition != nil {
-		s.MirrorPosition(s, position, axes)
+		s.MirrorPosition(s, logical, axes)
 	}
 }
 
 func (s *Sprite) addPosition(deltaX, deltaY float64, axes PositionAxes) {
-	position := s.GetPosition()
-	position.X += deltaX
-	position.Y += deltaY
-	s.setPosition(position, axes)
+	current, delta := s.GetPosition(), mathf.NewVec2(deltaX, deltaY)
+	if s.ResolvePositionDelta != nil {
+		submitted, logical := s.ResolvePositionDelta(s, current, delta, axes)
+		s.writePosition(submitted, logical, axes)
+		return
+	}
+	s.setPosition(current.Add(delta), axes)
 }

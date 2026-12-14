@@ -1998,7 +1998,11 @@ func setupPositionSyncSprite(t *testing.T) (*SpriteImpl, *positionSyncSpriteMgr)
 	sprite := &newCloneAwakeOrderSprite(game, "position").SpriteImpl
 	sprite.transform().x, sprite.transform().y = 10, 20
 	sprite.runtimeState.isCostumeDirty = false
-	sprite.runtimeState.proxy = &engine.Sprite{Target: sprite, MirrorPosition: sprite.mirrorPosition}
+	sprite.runtimeState.proxy = &engine.Sprite{
+		Target:               sprite,
+		MirrorPosition:       sprite.mirrorPosition,
+		ResolvePositionDelta: sprite.resolvePositionDelta,
+	}
 	sprite.runtimeState.proxy.Id = 1
 	game.scene.add(sprite)
 	return sprite, mgr

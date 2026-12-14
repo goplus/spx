@@ -151,3 +151,38 @@ func TestProxyPositionInitialization(t *testing.T) {
 		requirePosition(t, s, tt.x, tt.y)
 	}
 }
+
+func TestNoPhysicsRelativeProxyWrites(t *testing.T) {
+	s, m := setupModePosition(t, NoPhysics)
+	proxy := s.runtimeState.proxy
+	check := func(x, y, px, py float64) {
+		t.Helper()
+		requirePosition(t, s, x, y)
+		if m.position != mathf.NewVec2(px, py) {
+			t.Fatalf("proxy = %v, want (%v, %v)", m.position, px, py)
+		}
+	}
+	proxy.AddPosX(0)
+	check(50.5, -60.5, 51, -60)
+	proxy.AddPosX(0.25)
+	check(50.75, -60.5, 51, -60)
+	proxy.AddPosY(-0.25)
+	check(50.75, -60.75, 51, -61)
+	proxy.AddPos(-0.5, 0.5)
+	check(50.25, -60.25, 50, -60)
+	s.SetYpos(7.25)
+	proxy.AddPosX(0.25)
+	check(50.5, 7.25, 51, -60)
+	if s.transform().pendingPosition.y == 0 {
+		t.Fatal("relative X write cleared the pending Y write")
+	}
+	s.g.flushSpriteProxyChanges(s.g.scene.items)
+	check(50.5, 7.25, 51, 7)
+}
+
+func TestPhysicsRelativeProxyWritesUseEngineMotion(t *testing.T) {
+	s, m := setupModePosition(t, DynamicPhysics)
+	m.position = mathf.NewVec2(10.25, -12.75)
+	s.runtimeState.proxy.AddPos(0.25, 0.5)
+	requirePosition(t, s, 10.5, -12.25)
+}

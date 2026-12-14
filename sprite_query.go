@@ -258,6 +258,23 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 }
 
 func (p *SpriteImpl) touchBounds(usePixels bool) (collision.AABB, bool) {
+	box, ok := p.logicalTouchBounds(usePixels)
+	if !ok || p.PhysicsMode() != NoPhysics {
+		return box, ok
+	}
+	// Named queries must not cull an overlap introduced by proxy rounding.
+	// Include both positions without changing logical bounds used elsewhere.
+	x, y := p.getXY()
+	pos := p.proxyPosition()
+	dx, dy := pos.X-x, pos.Y-y
+	box.MinX += math.Min(0, dx)
+	box.MaxX += math.Max(0, dx)
+	box.MinY += math.Min(0, dy)
+	box.MaxY += math.Max(0, dy)
+	return box, true
+}
+
+func (p *SpriteImpl) logicalTouchBounds(usePixels bool) (collision.AABB, bool) {
 	if usePixels {
 		return p.costumeTouchBounds(false)
 	}

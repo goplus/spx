@@ -188,3 +188,64 @@ func TestHandoffReleasesWaitersOnStartOrExit(t *testing.T) {
 		})
 	}
 }
+
+func TestHandoffRejectsClosedStartSignal(t *testing.T) {
+	s := New(nil)
+	old, next, waiter := s.newThread("old"), s.newThread("next"), s.newThread("waiter")
+	defer old.Cancel()
+	defer next.Cancel()
+	defer waiter.Cancel()
+
+	// Normally the scheduler clears the pointer when closing the signal.
+	// Keep it installed here to exercise the defensive check.
+	closed := newCompletion()
+	closed.complete()
+	s.schedulerMu.Lock()
+	next.invocationStartOrExit = &closed
+	old.finished.add(waiter)
+	waiter.waitSignal = &old.finished
+	s.schedulerMu.Unlock()
+
+	s.handoffPendingWaiters(old, next)
+	checkCompletionWaiters(t, &old.finished, waiter)
+	checkCompletionWaiters(t, &closed)
+	s.schedulerMu.Lock()
+	defer s.schedulerMu.Unlock()
+	if waiter.waitSignal != &old.finished || next.invocationStartOrExit != &closed {
+		t.Fatal("handoff changed the registration or replaced the closed signal")
+	}
+}
+
+func TestMarkInvocationStartedIgnoresNilAndForeignThreads(t *testing.T) {
+	s, other := New(nil), New(nil)
+	foreign := other.newThread("foreign")
+	defer foreign.Cancel()
+	signal := newCompletion()
+	other.schedulerMu.Lock()
+	foreign.invocationStartOrExit = &signal
+	other.schedulerMu.Unlock()
+
+	s.markInvocationStarted(nil)
+	s.markInvocationStarted(foreign)
+	if startSignal(t, foreign) != &signal {
+		t.Fatal("foreign start signal was replaced")
+	}
+	select {
+	case <-signal.done:
+		t.Fatal("foreign start signal was completed")
+	default:
+	}
+	other.markInvocationStarted(foreign)
+	waitForThreadSignal(t, signal.done, "owning scheduler did not complete the signal")
+}
+
+func TestCompletionRejectsLateWaiter(t *testing.T) {
+	waiter := New(nil).newThread("waiter")
+	defer waiter.Cancel()
+	signal := newCompletion()
+	signal.complete()
+	if signal.add(waiter) {
+		t.Fatal("completed signal accepted a late waiter")
+	}
+	checkCompletionWaiters(t, &signal)
+}

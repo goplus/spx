@@ -1399,3 +1399,35 @@ func newTouchingPair(t *testing.T, byShape bool) (*Game, *touchingSyncSpriteMgr,
 	mgr.positions[2] = mathf.NewVec2(0, 0)
 	return game, mgr, receiver, target
 }
+
+func TestTouchingNameIncludesRoundedProxyBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		byShape bool
+	}{
+		{"pixels", false},
+		{"trigger", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, mgr, receiver, target := newTouchingPair(t, tc.byShape)
+			for _, s := range []*touchingQuerySprite{receiver, target} {
+				if !tc.byShape {
+					s.runtimeState.scale = 2.5
+				}
+				s.physics().triggerCollider = colliderConfig{Type: collision.ColliderRect, Params: []float64{2.5, 2.5}}
+			}
+			receiver.SetXYpos(0.51, -3.49)
+			target.SetXYpos(3.49, -0.51)
+			mgr.collisionResult = func(a, b pkgengine.Object) bool {
+				p, q := mgr.positions[a], mgr.positions[b]
+				return math.Abs(p.X-q.X) < 2.5 && math.Abs(p.Y-q.Y) < 2.5
+			}
+			if !receiver.Touching__0(target) {
+				t.Fatalf("expected overlap at submitted positions %v", mgr.positions)
+			}
+			if !receiver.Touching__1("target") || !target.Touching__1("receiver") {
+				t.Fatalf("named query culled overlap at %v", mgr.positions)
+			}
+		})
+	}
+}

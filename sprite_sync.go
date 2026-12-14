@@ -89,6 +89,24 @@ type proxyQueue struct {
 }
 
 // Engine Callbacks.
+// resolvePositionDelta keeps fractional motion across repeated proxy writes.
+// Leave an untouched engine axis alone until its pending write is submitted.
+func (p *SpriteImpl) resolvePositionDelta(proxy *engine.Sprite, current, delta mathf.Vec2, axes engine.PositionAxes) (submitted, logical mathf.Vec2) {
+	if p.isDestroyed() || p.runtimeState.proxy != proxy || p.PhysicsMode() != NoPhysics {
+		position := current.Add(delta)
+		return position, position
+	}
+	logical = mathf.NewVec2(p.getXY()).Add(delta)
+	submitted = current
+	if axes&engine.PositionX != 0 {
+		submitted.X = scratch.Round(logical.X)
+	}
+	if axes&engine.PositionY != 0 {
+		submitted.Y = scratch.Round(logical.Y)
+	}
+	return submitted, logical
+}
+
 // mirrorPosition applies engine position writes without movement side effects.
 func (p *SpriteImpl) mirrorPosition(proxy *engine.Sprite, position mathf.Vec2, axes engine.PositionAxes) {
 	if p.isDestroyed() || p.runtimeState.proxy != proxy {
@@ -189,6 +207,7 @@ func (p *SpriteImpl) ensureProxyInitialized() {
 	p.runtimeState.proxy = engine.BridgeNewBareSprite(p, p.proxyPosition())
 	p.runtimeState.proxy.CallbackAlive = func() bool { return !p.isDestroyed() }
 	p.runtimeState.proxy.MirrorPosition = p.mirrorPosition
+	p.runtimeState.proxy.ResolvePositionDelta = p.resolvePositionDelta
 	p.physics().initializeProxy(p.runtimeState.proxy)
 	p.runtimeState.proxy.SetVisible(p.effectiveProxyVisibility())
 	p.runtimeState.proxy.SetTypeName(p.name)
