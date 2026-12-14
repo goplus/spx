@@ -47,7 +47,7 @@ git diff --exit-code
 untracked=$(git ls-files --others --exclude-standard -- \
   internal/gdengine internal/engine/wrap pkg/spx/pkg/engine \
   godot_modules/spx cmd/spx/template/platform/webworker \
-  pkg/ispx/internal/pkg pkg/ispx/private_interface_methods_gen.go cmd/spx/internal/command/builderai)
+  pkg/ispx/internal/pkg pkg/ispx/private_interface_methods_gen.go)
 if [ -n "$untracked" ]; then
   printf 'Generated files are not tracked:\n%s\n' "$untracked" >&2
   exit 1

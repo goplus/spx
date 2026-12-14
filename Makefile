@@ -117,7 +117,6 @@ help-advanced: ## Show all commands, including low-level targets
 	@echo "Advanced variable notes:"
 	@echo "  MODE defaults to normal for Web-related targets."
 	@echo "  WEB defaults to 0; truthy values enable web tooling/runtime for 'make install'."
-	@echo "  SPX_ISPX_PROFILE defaults to ai; use base for a Web interpreter without Builder AI."
 	@echo "  PLATFORM is required by download-engine."
 	@echo "  GODOT_REF is optional for pin-godot targets; omitting it retains the current lock ref."
 	@echo "  bump-release requires authenticated gh access; current tags must be public and target tags unused."
@@ -244,10 +243,9 @@ stop: ## Stop running processes
 # ============================================
 format: ## Format Go code
 	$(LOCKED_GO) fmt ./...
-	cd ./cmd/ispx && $(LOCKED_GO) fmt ./...
-	cd ./cmd/ispx/ai && $(LOCKED_GO) fmt ./...
+	GOOS=js GOARCH=wasm $(LOCKED_GO) fmt ./cmd/ispx
 
-generate: ## Generate bindings and both runtime variants, then format all modules
+generate: ## Generate bindings and interpreter registrations, then format Go code
 	$(MAKE) generate-bindings
 	$(MAKE) generate-runtime
 	$(MAKE) format
@@ -255,10 +253,8 @@ generate: ## Generate bindings and both runtime variants, then format all module
 generate-bindings: ## Generate Godot/GDExtension binding code
 	cd ./internal/cmd/codegen && $(LOCKED_GO) run .
 
-generate-runtime: ## Generate interpreter registrations, icall filter data, and CLI dependency metadata
+generate-runtime: ## Generate interpreter registrations and icall filter data
 	$(LOCKED_GO) generate ./pkg/ispx/...
-	$(LOCKED_GO) generate ./cmd/spx/internal/command/...
-	cd ./cmd/ispx/ai && $(LOCKED_GO) generate ./...
 
 clean-projects: ## Delete generated artifacts (.temp/, project/, .gdspx_web_server*.pid, go.mod, go.sum, gox.mod) from tutorial/test projects
 	@find -P tutorial test \( \

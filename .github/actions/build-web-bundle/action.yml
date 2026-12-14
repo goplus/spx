@@ -1,5 +1,5 @@
 name: Build Web bundle
-description: Prepare Web assets and export the official base-profile bundle.
+description: Prepare Web assets and export the runtime bundle.
 inputs:
   web-mode:
     description: 'Web runtime mode: normal, worker, minigame, or miniprogram'
@@ -26,7 +26,6 @@ runs:
       env:
         BUILDCTL: ${{ steps.buildctl.outputs.path }}
         GOWORK: 'off'
-        SPX_ISPX_PROFILE: base
         WEB_MODE: ${{ inputs.web-mode }}
         ENGINE_ASSET_DIR: ${{ inputs.engine-asset-dir }}
       run: |

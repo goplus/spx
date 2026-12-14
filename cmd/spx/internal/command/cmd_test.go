@@ -31,7 +31,6 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/goplus/spx/v4/cmd/spx/internal/command/builderai"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 )
 
@@ -937,7 +936,7 @@ func TestEngineCommandsUseGeneratedProjectDirectory(t *testing.T) {
 }
 
 func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
-	for _, scenario := range []string{"AI module", "Go directory", "generated main", "wasm output", "TinyGo output"} {
+	for _, scenario := range []string{"Go directory", "generated main", "wasm output", "TinyGo output"} {
 		t.Run(scenario, func(t *testing.T) {
 			installCommandTestTools(t, map[string]string{
 				"xgo": `printf 'package main\n' > xgo_autogen.go`,
@@ -947,10 +946,6 @@ func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
 			cmd := &CmdTool{TargetDir: root, ProjectDir: filepath.Join(root, "project"), GoDir: filepath.Join(root, "project", "go")}
 			want := ""
 			switch scenario {
-			case "AI module":
-				writeCommandTestFile(t, filepath.Join(root, builderai.DescriptionFile), "summary")
-				writeCommandTestFile(t, filepath.Join(root, "gox.mod", "keep"), "existing directory")
-				want = "failed to read gox.mod"
 			case "Go directory":
 				writeCommandTestFile(t, cmd.GoDir, "existing file")
 				want = "failed to create GoDir"
@@ -972,11 +967,6 @@ func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("build error = %v, want %q", err, want)
-			}
-			if scenario == "AI module" {
-				if _, err := os.Stat(filepath.Join(root, "xgo_autogen.go")); !os.IsNotExist(err) {
-					t.Fatalf("ran XGo after module preparation failed: %v", err)
-				}
 			}
 		})
 	}
