@@ -65,9 +65,14 @@ type threadImpl struct {
 	warpStart       atomic.Int64
 	stopAtNextYield atomic.Bool
 
-	finished          completion
-	firstSlice        completion
-	invocationStarted *completion
+	finished   completion
+	firstSlice completion
+	// Under schedulerMu. A thread can block in only one waitOn at a time.
+	// Handoff updates the cleanup target until that wait unwinds.
+	waitSignal *completion
+	// Under schedulerMu. Releases inherited waiters on entry to the handler
+	// body or on early exit. A completed signal does not imply user code ran.
+	invocationStartOrExit *completion
 }
 
 // Thread represents a coroutine.

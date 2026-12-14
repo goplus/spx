@@ -63,39 +63,41 @@ type scriptEventLifecycle interface {
 // Each registration owns its execution state; clones re-register their handlers.
 type scriptEventHandler struct {
 	coroutine.HandlerState
-	pendingMu sync.Mutex
-	pending   coroutine.Thread
-	run       any
+	invocationMu sync.Mutex
+	// invocationMu guards unstartedInvocation, which tracks a registered
+	// invocation until it enters user code or its cleanup clears it.
+	unstartedInvocation coroutine.Thread
+	run                 any
 }
 
 func (p *scriptEventHandler) RegisterInvocation(thread coroutine.Thread) func() {
 	cleanup := p.HandlerState.RegisterInvocationWithHandoff(thread, func(previous coroutine.Thread) bool {
-		p.pendingMu.Lock()
-		handoff := previous != nil && p.pending == previous
-		p.pending = thread
-		p.pendingMu.Unlock()
-		return handoff
+		p.invocationMu.Lock()
+		shouldHandoffWaiters := previous != nil && p.unstartedInvocation == previous
+		p.unstartedInvocation = thread
+		p.invocationMu.Unlock()
+		return shouldHandoffWaiters
 	})
 	if cleanup == nil {
 		return nil
 	}
 	return func() {
-		p.clearPending(thread)
+		p.clearUnstartedInvocation(thread)
 		cleanup()
 	}
 }
 
-func (p *scriptEventHandler) markStarted(thread coroutine.Thread) {
-	p.clearPending(thread)
+func (p *scriptEventHandler) markInvocationStarted(thread coroutine.Thread) {
+	p.clearUnstartedInvocation(thread)
 	p.HandlerState.InvocationStarted(thread)
 }
 
-func (p *scriptEventHandler) clearPending(thread coroutine.Thread) {
-	p.pendingMu.Lock()
-	if p.pending == thread {
-		p.pending = nil
+func (p *scriptEventHandler) clearUnstartedInvocation(thread coroutine.Thread) {
+	p.invocationMu.Lock()
+	if p.unstartedInvocation == thread {
+		p.unstartedInvocation = nil
 	}
-	p.pendingMu.Unlock()
+	p.invocationMu.Unlock()
 }
 
 type scriptEventDispatch struct {
@@ -346,7 +348,7 @@ func (p *scriptEventBindings) doWhenClick() {
 				spxlog.Debug("OnClick: %s", nameOf(owner))
 			}
 			handler := ev.Handler.(*scriptEventHandler)
-			handler.markStarted(thread)
+			handler.markInvocationStarted(thread)
 			handler.run.(func())()
 		},
 	})
@@ -370,7 +372,7 @@ func (p *scriptEventBindings) doWhenKeyPressed(key Key) {
 		matchData: key,
 		run: func(thread coroutine.Thread, ev *eventSink) {
 			handler := ev.Handler.(*scriptEventHandler)
-			handler.markStarted(thread)
+			handler.markInvocationStarted(thread)
 			handler.run.(func(Key))(key)
 		},
 	})
@@ -403,8 +405,9 @@ func (p *scriptEventBindings) doWhenIReceive(msg string, data any, wait bool) {
 				// Yield reacquires runMu before cancellation unwinds this defer;
 				// runThread releases it only after Run and its defers finish.
 				defer delete(registry.messageExecutions, thread)
+				// This can yield and complete firstSlice before user code starts.
 				context.waitForTurn(thread, receiver)
-				receiver.markStarted(thread)
+				receiver.markInvocationStarted(thread)
 			}
 			receiver.run.(func(string, any))(msg, data)
 		},
@@ -417,7 +420,7 @@ func (p *scriptEventBindings) doWhenBackdropChanged(name BackdropName, wait bool
 		matchData: name,
 		run: func(thread coroutine.Thread, ev *eventSink) {
 			handler := ev.Handler.(*scriptEventHandler)
-			handler.markStarted(thread)
+			handler.markInvocationStarted(thread)
 			handler.run.(func(BackdropName))(name)
 		},
 	})

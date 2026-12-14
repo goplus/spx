@@ -94,7 +94,18 @@ func (p *SpriteImpl) mirrorPosition(proxy *engine.Sprite, position mathf.Vec2, a
 	if p.isDestroyed() || p.runtimeState.proxy != proxy {
 		return
 	}
-	pending := &p.transform().pendingPosition
+	transform := p.transform()
+	pending := &transform.pendingPosition
+	// A direct single-axis write echoes the other proxy coordinate.
+	// In NoPhysics that coordinate may have lost its fractional part.
+	if axes != engine.PositionXY && p.PhysicsMode() == NoPhysics {
+		if axes&engine.PositionX == 0 {
+			position.X = transform.x
+		}
+		if axes&engine.PositionY == 0 {
+			position.Y = transform.y
+		}
+	}
 	if axes&engine.PositionX != 0 {
 		pending.x = 0
 	}

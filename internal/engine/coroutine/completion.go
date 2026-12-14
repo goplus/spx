@@ -68,14 +68,21 @@ func (p *Scheduler) waitOn(me Thread, signal *completion) {
 	p.schedulerMu.Lock()
 	registered := signal.add(me)
 	if registered {
+		me.waitSignal = signal
 		p.blockThreadLocked(me)
 	}
 	p.schedulerCond.Signal()
 	p.schedulerMu.Unlock()
 
 	if registered {
-		// Cancellation unregisters even when yield panics.
-		defer signal.remove(me)
+		// A restart may move the registration while yield is suspended.
+		// Unregister from its latest signal even if cancellation panics.
+		defer func() {
+			p.schedulerMu.Lock()
+			me.waitSignal.remove(me)
+			me.waitSignal = nil
+			p.schedulerMu.Unlock()
+		}()
 		p.yield(me)
 	}
 }
@@ -89,58 +96,71 @@ func (p *Scheduler) wakeWaiters(waiters map[Thread]struct{}) {
 }
 
 // handoffPendingWaiters keeps managed completion callers behind a replacement
-// until it enters the handler body. Repeated pending replacements carry both
-// the original completion waiters and waiters inherited by an earlier restart.
+// until it enters the handler body or exits. Transfer both direct waiters on
+// previous.finished and waiters inherited by previous from an earlier restart
+// so neither group can resume while the latest replacement is still waiting
+// to enter user code. schedulerMu guards the signal pointers, and each
+// completion's mu guards its waiter set.
 func (p *Scheduler) handoffPendingWaiters(previous, replacement Thread) {
-	if previous == nil || replacement == nil || previous.manager != p || replacement.manager != p {
+	if previous == nil || replacement == nil || previous == replacement ||
+		previous.manager != p || replacement.manager != p {
 		return
 	}
 
 	p.schedulerMu.Lock()
 	defer p.schedulerMu.Unlock()
 
-	previousStarted := previous.invocationStarted
-	if previousStarted != nil {
-		previousStarted.mu.Lock()
+	// A canceled replacement can still release waiters in finishThread.
+	// Once finished, it can never complete a newly installed signal.
+	select {
+	case <-replacement.finished.done:
+		return
+	default:
+	}
+
+	previousStartSignal := previous.invocationStartOrExit
+	waiterCount := 0
+	if previousStartSignal != nil {
+		previousStartSignal.mu.Lock()
+		waiterCount = len(previousStartSignal.threads)
 	}
 	previous.finished.mu.Lock()
-	if replacement.invocationStarted == nil {
-		started := newCompletion()
-		replacement.invocationStarted = &started
-	}
-	replacementStarted := replacement.invocationStarted
-	replacementStarted.mu.Lock()
-	if replacementStarted.closed {
-		replacementStarted.mu.Unlock()
+	defer func() {
 		previous.finished.mu.Unlock()
-		if previousStarted != nil {
-			previousStarted.mu.Unlock()
+		if previousStartSignal != nil {
+			previousStartSignal.mu.Unlock()
 		}
+	}()
+	waiterCount += len(previous.finished.threads)
+	if waiterCount == 0 {
 		return
 	}
-	previousStartedWaiters := 0
-	if previousStarted != nil {
-		previousStartedWaiters = len(previousStarted.threads)
+
+	if replacement.invocationStartOrExit == nil {
+		signal := newCompletion()
+		replacement.invocationStartOrExit = &signal
 	}
-	if replacementStarted.threads == nil &&
-		(previousStartedWaiters != 0 || len(previous.finished.threads) != 0) {
-		replacementStarted.threads = make(map[Thread]struct{})
+	replacementStartSignal := replacement.invocationStartOrExit
+	replacementStartSignal.mu.Lock()
+	defer replacementStartSignal.mu.Unlock()
+	if replacementStartSignal.closed {
+		return
 	}
-	if previousStarted != nil {
-		for waiter := range previousStarted.threads {
-			replacementStarted.threads[waiter] = struct{}{}
+	if replacementStartSignal.threads == nil {
+		replacementStartSignal.threads = make(map[Thread]struct{}, waiterCount)
+	}
+	if previousStartSignal != nil {
+		for waiter := range previousStartSignal.threads {
+			replacementStartSignal.threads[waiter] = struct{}{}
+			waiter.waitSignal = replacementStartSignal
 		}
-		previousStarted.threads = nil
+		previousStartSignal.threads = nil
 	}
 	for waiter := range previous.finished.threads {
-		replacementStarted.threads[waiter] = struct{}{}
+		replacementStartSignal.threads[waiter] = struct{}{}
+		waiter.waitSignal = replacementStartSignal
 	}
 	previous.finished.threads = nil
-	replacementStarted.mu.Unlock()
-	previous.finished.mu.Unlock()
-	if previousStarted != nil {
-		previousStarted.mu.Unlock()
-	}
 }
 
 func (p *Scheduler) markInvocationStarted(thread Thread) {
@@ -148,16 +168,16 @@ func (p *Scheduler) markInvocationStarted(thread Thread) {
 		return
 	}
 	p.schedulerMu.Lock()
-	p.completeInvocationStartedLocked(thread)
+	p.completeInvocationStartOrExitLocked(thread)
 	p.scheduleLocked()
 	p.schedulerCond.Signal()
 	p.schedulerMu.Unlock()
 }
 
-func (p *Scheduler) completeInvocationStartedLocked(thread Thread) {
-	if thread.invocationStarted == nil {
+func (p *Scheduler) completeInvocationStartOrExitLocked(thread Thread) {
+	if thread.invocationStartOrExit == nil {
 		return
 	}
-	p.markWaitersPendingLocked(thread.invocationStarted.complete())
-	thread.invocationStarted = nil
+	p.markWaitersPendingLocked(thread.invocationStartOrExit.complete())
+	thread.invocationStartOrExit = nil
 }

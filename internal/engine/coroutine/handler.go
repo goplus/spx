@@ -31,7 +31,9 @@ const (
 // HandlerState owns execution admission for a single registration.
 // It must not be copied after its first use.
 type HandlerState struct {
-	mu     sync.Mutex
+	mu sync.Mutex
+	// active is the current registered invocation, including after its
+	// handler starts. mu protects it through replacement and cleanup.
 	active Thread
 	policy HandlerPolicy
 }
@@ -47,11 +49,14 @@ func (p *HandlerState) RegisterInvocation(thread Thread) func() {
 	return p.registerInvocation(thread, nil)
 }
 
-// RegisterInvocationWithHandoff applies RegisterInvocation and, when handoff
-// accepts the active invocation, moves its managed completion waiters to the
-// replacement before cancellation.
-func (p *HandlerState) RegisterInvocationWithHandoff(thread Thread, handoff func(previous Thread) bool) func() {
-	return p.registerInvocation(thread, handoff)
+// RegisterInvocationWithHandoff applies RegisterInvocation and moves managed
+// waiters before cancellation when shouldHandoffWaiters accepts the active
+// invocation. Pass a fresh, unpublished thread from the same scheduler.
+// The callback runs under HandlerState.mu. It must not block, yield, or
+// reenter this state (including cleanup). A panic leaves active unchanged
+// but cannot roll back the callback's own side effects.
+func (p *HandlerState) RegisterInvocationWithHandoff(thread Thread, shouldHandoffWaiters func(previous Thread) bool) func() {
+	return p.registerInvocation(thread, shouldHandoffWaiters)
 }
 
 // InvocationStarted releases callers inherited from an invocation that was
@@ -62,21 +67,38 @@ func (p *HandlerState) InvocationStarted(thread Thread) {
 	}
 }
 
-func (p *HandlerState) registerInvocation(thread Thread, handoff func(previous Thread) bool) func() {
-	p.mu.Lock()
-	previous := p.active
-	if p.policy == IgnoreWhileRunning && previous != nil && !previous.Stopped() {
-		p.mu.Unlock()
+func (p *HandlerState) registerInvocation(thread Thread, shouldHandoffWaiters func(previous Thread) bool) func() {
+	if !p.admitInvocation(thread, shouldHandoffWaiters) {
 		if thread != nil {
 			thread.Cancel()
 		}
 		return nil
 	}
+	return func() {
+		p.mu.Lock()
+		if p.active == thread {
+			p.active = nil
+		}
+		p.mu.Unlock()
+	}
+}
+
+// Keep the admission decision and retirement atomic, including when the
+// callback unwinds. Rejected threads are canceled outside the lock.
+func (p *HandlerState) admitInvocation(thread Thread, shouldHandoffWaiters func(Thread) bool) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	previous := p.active
+	if p.policy == IgnoreWhileRunning && previous != nil && !previous.Stopped() {
+		return false
+	}
 	if p.policy == RestartExisting && thread != nil {
-		handoffPrevious := handoff != nil && handoff(previous)
+		transferPreviousWaiters := shouldHandoffWaiters != nil && shouldHandoffWaiters(previous)
 		if previous != nil && !previous.canceled() {
 			thread.resumeOrder = previous.resumeOrder
-			if handoffPrevious {
+			if transferPreviousWaiters {
+				// Cancel can lead to finishThread releasing the old waiters.
+				// Move them to the replacement before that can happen.
 				thread.manager.handoffPendingWaiters(previous, thread)
 			}
 		}
@@ -87,12 +109,5 @@ func (p *HandlerState) registerInvocation(thread Thread, handoff func(previous T
 		previous.Cancel()
 	}
 	p.active = thread
-	p.mu.Unlock()
-	return func() {
-		p.mu.Lock()
-		if p.active == thread {
-			p.active = nil
-		}
-		p.mu.Unlock()
-	}
+	return true
 }

@@ -232,7 +232,17 @@ func (p *physicsComponent) initializeProxy(proxy *engine.Sprite) {
 }
 
 func (p *physicsComponent) setPhysicsMode(mode PhysicsMode) {
+	previous := p.physicsMode
 	p.physicsMode = mode
+	if previous == NoPhysics && mode != NoPhysics {
+		// Protect the logical position from a pull of the snapped proxy
+		// until the first continuous transform has been submitted.
+		transform := p.sprite.transform()
+		transform.writePosition(transform.x, transform.y, engine.PositionXY)
+	} else if previous != NoPhysics && mode == NoPhysics {
+		// Resubmit with pixel rounding even if the sprite hasn't moved.
+		p.sprite.markProxyDirty()
+	}
 	engine.Managers().SpriteMgr.SetPhysicsMode(p.sprite.proxyID(), mode)
 }
 

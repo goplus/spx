@@ -142,7 +142,9 @@ func (p *Scheduler) finishThread(th Thread, gid uint64, recovered any) {
 	p.schedulerMu.Lock()
 	// All waiter groups participate in the same scheduler selection.
 	p.markWaitersPendingLocked(th.firstSlice.complete())
-	p.completeInvocationStartedLocked(th)
+	// A canceled replacement can exit before entering its handler. Release
+	// inherited waiters here if the handler entry did not already do so.
+	p.completeInvocationStartOrExitLocked(th)
 	// Publish context cancellation before any caller observes thread completion.
 	th.cancelFunc()
 	p.markWaitersPendingLocked(th.finished.complete())

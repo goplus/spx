@@ -108,7 +108,9 @@ type Scheduler struct {
 // A runnableState keeps queue membership and pending cleanup together. It must
 // not be copied because threads retain pointers into its ready heaps.
 type runnableState struct {
-	readyQueue       readyQueue
+	readyQueue readyQueue
+	// Under schedulerMu. Tracks work to execute or clean up, including
+	// canceled threads. Handler registration and entry are tracked separately.
 	pendingExecution map[Thread]struct{}
 }
 
