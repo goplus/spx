@@ -31,6 +31,7 @@
 #ifndef TEST_SPX_PHYSICS_MGR_H
 #define TEST_SPX_PHYSICS_MGR_H
 #include "../spx_camera_mgr.h"
+#include "../spx_image_texture.h"
 #include "../spx_physics_mgr.h"
 #include "../spx_sprite.h"
 #include "../spx_sprite_mgr.h"
@@ -97,6 +98,46 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 	ERR_PRINT_ON;
 }
 
+TEST_CASE("[SceneTree][SPX] Rotated automatic edge queries follow the alpha silhouette") {
+	TestSpx::EngineScene scene;
+	auto *physics = scene.engine->get_physics();
+	auto *sprites = scene.engine->get_sprite();
+	scene.engine->get_camera()->set_camera_limit(SIDE_TOP, -180);
+	const GdObj id = sprites->create_bare_sprite(Vector2(0, 157));
+	sprites->set_auto_trigger_rect(id, Vector2(), Vector2(38, 38), 2);
+	sprites->set_rotation(id, Math_PI / 4);
+
+	// RGBA8 中 25/255 和 26/255 分别位于 0.1 两侧，只有圆内的像素应参与判定。
+	Ref<Image> image = Image::create_empty(40, 40, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 1, 0, 25.0f / 255));
+	for (int y = 0; y < 40; y++) {
+		for (int x = 0; x < 40; x++) {
+			if (Vector2(x + 0.5, y + 0.5).distance_to(Vector2(20, 20)) <= 20) {
+				image->set_pixel(x, y, Color(1, 1, 0, 26.0f / 255));
+			}
+		}
+	}
+	Ref<ImageTexture> texture = SpxImageTexture::create_from_image(image);
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", texture);
+	sprites->get_sprite(id)->get_anim2d()->set_sprite_frames(frames);
+
+	// 中心离上边缘 23 像素。旋转 45° 后，触发器半高约 26.9，圆形轮廓半高约 20.5。
+	// 此时只有低于阈值的边角越界，中心移到距边缘 20 像素处才应检测到圆形越界。
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	sprites->set_position(id, Vector2(0, 160));
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_TOP);
+	CHECK(physics->check_touched_stage_boundaries(id) == BOUND_TOP);
+
+	// 原地替换为全透明图像后，同一纹理不能再沿用旧圆形的凸包。
+	image->fill(Color(0, 0, 0, 0));
+	SpxImageTexture::replace_image(texture, image);
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+}
+
 TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and camera edge queries") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
@@ -110,6 +151,7 @@ TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and
 	// The costume's left edge is half a pixel inside the stage at spawn.
 	sprites->set_auto_trigger_rect(grape, Vector2(-19.5, -16), Vector2(42, 58), 2);
 	CHECK(physics->check_touched_stage_boundaries(grape) == 0);
+	CHECK(physics->check_nearest_touched_stage_boundary(grape) == 0);
 	const GdObj other = sprites->create_bare_sprite(Vector2(-240, -16));
 	sprites->set_trigger_rect(other, Vector2(), Vector2(0.5, 1));
 	CHECK(sprites->check_collision(grape, other, true, true));

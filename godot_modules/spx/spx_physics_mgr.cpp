@@ -45,6 +45,8 @@
 #include "spx_camera_mgr.h"
 #include "spx_coordinate.h"
 #include "spx_engine.h"
+#include "spx_image_texture.h"
+#include "spx_pixel_query.h"
 #include "spx_sprite.h"
 #include "spx_sprite_mgr.h"
 
@@ -179,10 +181,37 @@ SpxPhysicsMgr::RayHit SpxPhysicsMgr::_query_ray(GdVec2 from, GdVec2 to, GdArray 
 	return info;
 }
 
-static CollisionShape2D *get_sprite_trigger(GdObj obj) {
-	SpxSprite *sprite = spriteMgr->get_sprite(obj);
-	ERR_FAIL_NULL_V_MSG(sprite, nullptr, "try to get property of a null sprite gid=" + itos(obj));
-	return sprite->get_trigger();
+// 圆形造型旋转时，外接矩形的透明角会伸出轮廓，导致斜向运动时提前反弹。
+// 先变换造型凸包，再取世界坐标的极值。精灵互碰所用的触发器余量不参与计算。
+static Rect2 costume_edge_bounds(SpxSprite *sprite, CollisionShape2D *trigger) {
+	AnimatedSprite2D *animation = sprite->get_anim2d();
+	Ref<Texture2D> frame = SpxPixelQuery::frame_texture(animation);
+	const SpxImageTexture *texture = dynamic_cast<const SpxImageTexture *>(frame.ptr());
+	if (!texture) {
+		// 没有当前帧或纹理类型不支持凸包时，退回到已扣除触发器余量的矩形。
+		const Rect2 rect = trigger->get_shape()->get_meta(SpxSprite::costume_bounds_meta());
+		return trigger->get_global_transform().xform(rect);
+	}
+	const Vector<Vector2> &hull = texture->get_alpha_hull();
+	if (hull.is_empty()) {
+		return Rect2();
+	}
+	// 将归一化坐标映射到造型局部矩形。翻转时从另一端开始，沿反方向取点。
+	Rect2 local = SpxPixelQuery::local_rect(animation, frame->get_size());
+	if (animation->is_flipped_h()) {
+		local.position.x += local.size.x;
+		local.size.x = -local.size.x;
+	}
+	if (animation->is_flipped_v()) {
+		local.position.y += local.size.y;
+		local.size.y = -local.size.y;
+	}
+	const Transform2D transform = animation->get_global_transform();
+	Rect2 bounds(transform.xform(local.position + hull[0] * local.size), Vector2());
+	for (const Vector2 &point : hull) {
+		bounds.expand_to(transform.xform(local.position + point * local.size));
+	}
+	return bounds;
 }
 
 static Rect2 get_boundary_limits(bool use_stage_limits) {
@@ -190,7 +219,9 @@ static Rect2 get_boundary_limits(bool use_stage_limits) {
 }
 
 GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limits) {
-	CollisionShape2D *trigger = get_sprite_trigger(obj);
+	SpxSprite *sprite = spriteMgr->get_sprite(obj);
+	ERR_FAIL_NULL_V_MSG(sprite, 0, "try to get property of a null sprite gid=" + itos(obj));
+	CollisionShape2D *trigger = sprite->get_trigger();
 	const Ref<Shape2D> shape = trigger ? trigger->get_shape() : Ref<Shape2D>();
 	if (shape.is_null()) {
 		return 0;
@@ -198,12 +229,12 @@ GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limit
 	const Transform2D transform = trigger->get_global_transform();
 	const Rect2 limits = get_boundary_limits(use_stage_limits);
 
+	// 只有自动触发器带造型标记，自定义形状仍按原有物理形状检测。
 	if (shape->has_meta(SpxSprite::costume_bounds_meta())) {
-		const Rect2 local_bounds = shape->get_meta(SpxSprite::costume_bounds_meta());
-		if (!local_bounds.has_area()) {
+		const Rect2 bounds = costume_edge_bounds(sprite, trigger);
+		if (!bounds.has_area()) {
 			return 0;
 		}
-		const Rect2 bounds = transform.xform(local_bounds);
 		return (bounds.position.x < limits.position.x ? BOUND_LEFT : 0) |
 				(bounds.position.y < limits.position.y ? BOUND_TOP : 0) |
 				(bounds.get_end().x > limits.get_end().x ? BOUND_RIGHT : 0) |
@@ -229,13 +260,23 @@ GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limit
 }
 
 GdInt SpxPhysicsMgr::_first_touched_boundary(GdObj obj, GdBool use_stage_limits) {
-	CollisionShape2D *trigger = get_sprite_trigger(obj);
+	SpxSprite *sprite = spriteMgr->get_sprite(obj);
+	ERR_FAIL_NULL_V_MSG(sprite, 0, "try to get property of a null sprite gid=" + itos(obj));
+	CollisionShape2D *trigger = sprite->get_trigger();
 	if (!trigger || trigger->get_shape().is_null()) {
 		return 0;
 	}
 
-	// BounceOffEdge uses the full trigger bounds, including exact contact.
-	const Rect2 bounds = trigger->get_global_transform().xform(trigger->get_shape()->get_rect());
+	// 沿用原有判定规则，反弹在恰好接触时触发，碰边查询则要求越过边界。
+	Rect2 bounds;
+	if (trigger->get_shape()->has_meta(SpxSprite::costume_bounds_meta())) {
+		bounds = costume_edge_bounds(sprite, trigger);
+		if (!bounds.has_area()) {
+			return 0;
+		}
+	} else {
+		bounds = trigger->get_global_transform().xform(trigger->get_shape()->get_rect());
+	}
 	const Rect2 limits = get_boundary_limits(use_stage_limits);
 	if (bounds.position.x <= limits.position.x) {
 		return BOUND_LEFT;

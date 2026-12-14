@@ -30,6 +30,7 @@
 
 #include "spx_pixel_query.h"
 
+#include "core/math/geometry_2d.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/material.h"
@@ -38,6 +39,49 @@
 
 #include <map>
 #include <string>
+
+const Vector<Vector2> &SpxImageTexture::get_alpha_hull() const {
+	if (alpha_hull_valid) {
+		return alpha_hull;
+	}
+	Ref<Image> image = get_image();
+	alpha_hull.clear();
+	if (image.is_null() || (image->is_compressed() && image->decompress() != OK)) {
+		return alpha_hull;
+	}
+
+	// 与自动触发器的 BitMap::create_from_image_alpha 默认阈值一致，只计入 alpha > 0.1 的像素。
+	constexpr float alpha_threshold = 0.1f;
+
+	// 每行中间的像素都在左右两端围成的矩形内，旋转或缩放后也不会超出它。
+	// 因此只需收集每行的四个外角，就能求出决定上下左右边界的凸包。
+	const int width = image->get_width();
+	const int height = image->get_height();
+	Vector<Vector2> corners;
+	for (int y = 0; y < height; y++) {
+		int left = 0;
+		while (left < width && image->get_pixel(left, y).a <= alpha_threshold) {
+			left++;
+		}
+		if (left == width) {
+			continue;
+		}
+		// 扫描结束后，right 指向最后一个超过阈值的像素的右边界，与下边界 y + 1 一起覆盖整个像素。
+		int right = width;
+		while (right > left + 1 && image->get_pixel(right - 1, y).a <= alpha_threshold) {
+			right--;
+		}
+		for (int x : { left, right }) {
+			corners.push_back(Vector2(x, y) / Vector2(width, height));
+			corners.push_back(Vector2(x, y + 1) / Vector2(width, height));
+		}
+	}
+	if (!corners.is_empty()) {
+		alpha_hull = Geometry2D::convex_hull(corners);
+	}
+	alpha_hull_valid = true;
+	return alpha_hull;
+}
 
 namespace SpxPixelQuery {
 

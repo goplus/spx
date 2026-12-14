@@ -11,6 +11,10 @@
 class SpxImageTexture : public ImageTexture {
 	mutable Ref<Image> cpu_image;
 	mutable Ref<BitMap> cpu_alpha_cache;
+	// 同一纹理的克隆体共享归一化凸包，各自的旋转和缩放留到查询时处理。
+	mutable Vector<Vector2> alpha_hull;
+	// 全透明纹理的凸包为空，仍是有效结果，避免每次查询都重新扫描。
+	mutable bool alpha_hull_valid = false;
 	// Desired drawing size; pixel dimensions remain available through get_size().
 	Vector2 logical_size;
 	bool uploading_image = false;
@@ -23,6 +27,8 @@ class SpxImageTexture : public ImageTexture {
 			logical_size = Vector2();
 		}
 		cpu_alpha_cache.unref();
+		// 纹理内容变化后，下一次边缘查询需要重新计算轮廓。
+		alpha_hull_valid = false;
 	}
 
 	void _upload_image(const Ref<Image> &p_image, const Vector2 &p_logical_size) {
@@ -34,6 +40,7 @@ class SpxImageTexture : public ImageTexture {
 	}
 
 public:
+	const Vector<Vector2> &get_alpha_hull() const;
 	uint64_t image_version() const { return content_version; }
 
 	SpxImageTexture() {
