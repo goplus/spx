@@ -27,7 +27,9 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -84,7 +86,7 @@ func TestOpenVerifiedAcquireRootFileClosesRejectedAsset(t *testing.T) {
 	}
 }
 
-func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
+func TestPublishAssetTemporaryFilePermissionFailure(t *testing.T) {
 	if os.Getuid() == 0 {
 		t.Skip("permission failure requires an unprivileged process")
 	}
@@ -94,11 +96,10 @@ func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	lease, err := acquirePlatformRootFileLock(t.Context(), path, root, "asset", lockExclusive)
-	if err != nil {
+	// The sidecar must already exist when we make the directory read-only.
+	if err := os.WriteFile(filepath.Join(path, lockSidecarPath("asset")), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	defer lease.Close()
 	if err := root.Chmod(".", 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -109,11 +110,99 @@ func TestAcquireLockedPathTemporaryFilePermissionFailure(t *testing.T) {
 		t.Error("temporary-file failure fetched a payload")
 		return nil
 	}
-	if got, err := acquireLockedPath(t.Context(), path, root, spec); got != "" || !errors.Is(err, os.ErrPermission) {
-		t.Fatalf("unwritable acquisition root = %q, %v; want permission error", got, err)
+	if err := publishAsset(t.Context(), path, root, spec); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("unwritable acquisition root: got %v, want permission error", err)
 	}
 	if names := acquireTestEntryNames(t, path); len(names) != 0 {
 		t.Fatalf("temporary-file failure left assets: %v", names)
+	}
+}
+
+func TestAcquireFileSyncFailuresReleaseLeases(t *testing.T) {
+	for _, stage := range []string{"downloaded asset", "acquired asset directory"} {
+		t.Run(stage, func(t *testing.T) {
+			directory := stage == "acquired asset directory"
+			if directory && os.Geteuid() == 0 {
+				t.Skip("permission failure requires an unprivileged process")
+			}
+			root := t.TempDir()
+			t.Cleanup(func() {
+				if err := os.Chmod(root, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+			spec := acquireTestSpec("asset", "trusted")
+			fetch := spec.Fetch
+			spec.Fetch = func(ctx context.Context, url string, dst io.Writer) error {
+				if err := fetch(ctx, url, dst); err != nil {
+					return err
+				}
+				if directory {
+					// Publication only needs write and search permissions. Opening
+					// the directory for its final sync must fail without read access.
+					return os.Chmod(root, 0o300)
+				}
+				return dst.(*acquireLimitWriter).destination.(*os.File).Close()
+			}
+			file, err := AcquireFile(t.Context(), root, spec)
+			defer file.Close()
+			if restoreErr := os.Chmod(root, 0o700); restoreErr != nil {
+				t.Fatal(restoreErr)
+			}
+			want := os.ErrClosed
+			if directory {
+				want = os.ErrPermission
+			}
+			if file != nil || !errors.Is(err, want) || !strings.Contains(err.Error(), "sync "+stage) {
+				t.Fatalf("failed sync = %v, %v; want nil file and sync %s: %v", file, err, stage, want)
+			}
+			names := acquireTestEntryNames(t, root)
+			if directory {
+				if len(names) != 1 || names[0] != spec.Name {
+					t.Fatalf("directory sync failure left assets %v, want only %q", names, spec.Name)
+				}
+			} else if len(names) != 0 {
+				t.Fatalf("asset sync failure left assets: %v", names)
+			}
+
+			// A new generation needs both publication and exclusive use locks,
+			// including when the previous generation was already renamed.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			file, err = AcquireFile(ctx, root, acquireTestSpec(spec.Name, "replacement"))
+			if err != nil {
+				t.Fatalf("acquire after failed sync: %v", err)
+			}
+			defer file.Close()
+			if data, err := io.ReadAll(file); err != nil || string(data) != "replacement" {
+				t.Fatalf("recovered asset = %q, %v; want replacement", data, err)
+			}
+		})
+	}
+}
+
+func TestAcquireRepairsUnreadableRegularFileOnlyOnline(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read permissionless files")
+	}
+	root := t.TempDir()
+	spec := acquireTestSpec("asset", "replacement")
+	if err := os.WriteFile(filepath.Join(root, spec.Name), []byte("stale"), 0); err != nil {
+		t.Fatal(err)
+	}
+	spec.Offline = true
+	if file, err := AcquireFile(t.Context(), root, spec); file != nil || !errors.Is(err, os.ErrPermission) {
+		file.Close()
+		t.Fatalf("offline: got %v, want permission error", err)
+	}
+	spec.Offline = false
+	file, err := AcquireFile(t.Context(), root, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if got, err := io.ReadAll(file); err != nil || string(got) != "replacement" {
+		t.Fatalf("online: read %q, %v", got, err)
 	}
 }
 

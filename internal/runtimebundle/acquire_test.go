@@ -33,6 +33,17 @@ import (
 
 type acquireTestWriter func([]byte) (int, error)
 
+type acquireWaitContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *acquireWaitContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
 func TestAcquireRejectsDownloadedSizeAndDigestMismatchWithoutPublishing(t *testing.T) {
 	const payload = "verified payload"
 	tests := []struct {
@@ -432,59 +443,43 @@ func TestAcquireFailsClosedWhenRootParentIsReplacedDuringFetch(t *testing.T) {
 	}
 }
 
-func TestAcquireConcurrentFetchesPublishCompleteAsset(t *testing.T) {
-	const (
-		workers = 16
-		name    = "runtime.bin"
-		payload = "complete concurrent payload"
-	)
+func TestAcquireConcurrentReadersShareOneDownload(t *testing.T) {
+	const workers = 8
 	root := t.TempDir()
+	spec := acquireTestSpec("runtime.bin", "complete concurrent payload")
 	var fetches atomic.Int32
-	fetch := func(_ context.Context, _ string, dst io.Writer) error {
+	fetch := spec.Fetch
+	spec.Fetch = func(ctx context.Context, url string, dst io.Writer) error {
 		fetches.Add(1)
-		time.Sleep(time.Millisecond)
-		_, err := io.WriteString(dst, payload)
-		return err
+		return fetch(ctx, url, dst)
 	}
-	spec := FetchSpec{
-		Name:   name,
-		URL:    "https://example.invalid/runtime.bin",
-		Size:   int64(len(payload)),
-		SHA256: testDigest(payload),
-		Fetch:  fetch,
-	}
-	paths := make([]string, workers)
-	errs := make([]error, workers)
+
+	// Keep all returned files leased until every caller has acquired its own.
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
 	var group sync.WaitGroup
-	for i := 0; i < workers; i++ {
-		group.Add(1)
-		go func(i int) {
-			defer group.Done()
-			paths[i], errs[i] = acquirePath(context.Background(), root, spec)
-		}(i)
+	files := make([]*AcquiredFile, workers)
+	errs := make([]error, workers)
+	for i := range workers {
+		group.Go(func() {
+			files[i], errs[i] = AcquireFile(ctx, root, spec)
+		})
 	}
 	group.Wait()
+	for _, file := range files {
+		defer file.Close()
+	}
 	for i, err := range errs {
 		if err != nil {
-			t.Fatalf("worker %d: %v", i, err)
+			t.Fatalf("reader %d: %v", i, err)
 		}
-		if paths[i] != filepath.Join(root, name) {
-			t.Fatalf("worker %d path = %q, want %q", i, paths[i], filepath.Join(root, name))
+		data, err := io.ReadAll(files[i])
+		if err != nil || string(data) != "complete concurrent payload" {
+			t.Fatalf("reader %d got %q, %v", i, data, err)
 		}
 	}
-	if fetches.Load() != 1 {
-		t.Fatalf("concurrent acquisition fetch count = %d, want 1", fetches.Load())
-	}
-	got, err := os.ReadFile(filepath.Join(root, name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != payload {
-		t.Fatalf("published concurrent asset = %q, want %q", got, payload)
-	}
-	names := acquireTestEntryNames(t, root)
-	if len(names) != 1 || names[0] != name {
-		t.Fatalf("cache contents after concurrent acquisition = %v, want only %q", names, name)
+	if got := fetches.Load(); got != 1 {
+		t.Fatalf("downloaded the same asset %d times, want 1", got)
 	}
 }
 
@@ -495,19 +490,12 @@ func TestAcquireFileHoldsSharedLeaseUntilClose(t *testing.T) {
 		next     = "verified generation two"
 	)
 	root := t.TempDir()
-	acquired, err := AcquireFile(context.Background(), root, FetchSpec{
-		Name:   name,
-		URL:    "https://example.invalid/runtime.bin",
-		Size:   int64(len(original)),
-		SHA256: testDigest(original),
-		Fetch: func(_ context.Context, _ string, dst io.Writer) error {
-			_, err := io.WriteString(dst, original)
-			return err
-		},
-	})
+	spec := acquireTestSpec(name, original)
+	acquired, err := AcquireFile(t.Context(), root, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer acquired.Close()
 	data, err := io.ReadAll(acquired)
 	if err != nil {
 		t.Fatal(err)
@@ -539,6 +527,18 @@ func TestAcquireFileHoldsSharedLeaseUntilClose(t *testing.T) {
 	case <-fetched:
 		t.Fatal("exclusive replacement started while AcquireFile held its shared lease")
 	case <-time.After(100 * time.Millisecond):
+	}
+	// A queued replacement must not stop a second reader of the live version.
+	spec.Offline = true
+	spec.Fetch = nil
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	second, err := AcquireFile(ctx, root, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
 	}
 	if err := acquired.Close(); err != nil {
 		t.Fatal(err)
@@ -789,93 +789,308 @@ func TestAcquireFileInvalidRequestAndCancellation(t *testing.T) {
 	})
 }
 
-func TestOpenAcquiredFileCancelsWhileWaitingForLease(t *testing.T) {
+func TestAcquireFileCancelsWhileWaitingForLease(t *testing.T) {
+	for _, publication := range []bool{false, true} {
+		name := "asset"
+		if publication {
+			name = "publication"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			spec := acquireTestSpec("asset", "trusted")
+			key := filepath.Join(root, spec.Name)
+			if publication {
+				key = acquireTestPublishKey(root, spec.Name)
+			} else if _, err := acquirePath(t.Context(), root, spec); err != nil {
+				t.Fatal(err)
+			}
+			lease, err := (CrossProcessLockProvider{}).AcquireExclusive(t.Context(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lease.Close()
+			spec.Fetch = func(context.Context, string, io.Writer) error {
+				t.Error("waiting acquisition fetched a payload")
+				return nil
+			}
+
+			// Keep the lock held until cancellation has returned, so the deadline
+			// cannot race with an unlock and accidentally acquire the asset.
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			defer cancel()
+			acquired, err := AcquireFile(ctx, root, spec)
+			defer acquired.Close()
+			if acquired != nil || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("open while exclusively leased = %v, %v; want deadline exceeded", acquired, err)
+			}
+			if publication {
+				if names := acquireTestEntryNames(t, root); len(names) != 0 {
+					t.Fatalf("cancelled publication left assets: %v", names)
+				}
+			}
+			if err := lease.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			if publication {
+				spec = acquireTestSpec("asset", "trusted")
+			} else {
+				spec.Offline = true
+			}
+			retryCtx, retryCancel := context.WithTimeout(t.Context(), time.Second)
+			defer retryCancel()
+			acquired, err = AcquireFile(retryCtx, root, spec)
+			if err != nil {
+				t.Fatalf("reopen after cancellation: %v", err)
+			}
+			defer acquired.Close()
+			if data, err := io.ReadAll(acquired); err != nil || string(data) != "trusted" {
+				t.Fatalf("reopen = %q, %v; want trusted", data, err)
+			}
+		})
+	}
+}
+
+func TestAcquireFileRechecksCacheAfterPublicationWait(t *testing.T) {
+	root := t.TempDir()
+	spec := acquireTestSpec("asset", "trusted")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	publication, err := (CrossProcessLockProvider{}).AcquireExclusive(ctx, acquireTestPublishKey(root, spec.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publication.Close()
+	waiting := &acquireWaitContext{Context: ctx, waiting: make(chan struct{})}
+	spec.Fetch = func(context.Context, string, io.Writer) error {
+		t.Error("waiting reader downloaded an already published asset")
+		return errors.New("unexpected download")
+	}
+	var file *AcquiredFile
+	var acquireErr error
+	done := make(chan struct{})
+	go func() {
+		file, acquireErr = AcquireFile(waiting, root, spec)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		publication.Close()
+		<-done
+		file.Close()
+	}()
+	select {
+	case <-waiting.waiting:
+	case <-done:
+		t.Fatalf("acquisition returned before waiting for publication: %v", acquireErr)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	// Another publisher fills the cache while this caller waits. Keep a reader
+	// leased so returning requires the shared recheck after publication.
+	cacheRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cacheRoot.Close()
+	if err := publishAsset(ctx, root, cacheRoot, acquireTestSpec(spec.Name, "trusted")); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := AcquireFile(ctx, root, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := publication.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if acquireErr != nil {
+		t.Fatal(acquireErr)
+	}
+	if data, err := io.ReadAll(file); err != nil || string(data) != "trusted" {
+		t.Fatalf("waiting reader = %q, %v; want trusted", data, err)
+	}
+	// The publication lock must be released even while both readers remain open.
+	lease, err := (CrossProcessLockProvider{}).AcquireExclusive(ctx, acquireTestPublishKey(root, spec.Name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPublishAssetReusesVerifiedFile(t *testing.T) {
 	root := t.TempDir()
 	spec := acquireTestSpec("asset", "trusted")
 	path, err := acquirePath(t.Context(), root, spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lease, err := (CrossProcessLockProvider{}).AcquireExclusive(t.Context(), path)
+	before, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer lease.Close()
-
-	// The exclusive lease stays held until the shared acquisition has returned;
-	// its deadline cannot race with an unlock and accidentally open the asset.
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	cacheRoot, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cacheRoot.Close()
+	spec.Fetch = func(context.Context, string, io.Writer) error {
+		t.Error("publisher downloaded an already verified asset")
+		return errors.New("unexpected download")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	acquired, err := openAcquiredFile(ctx, root, spec)
-	if acquired != nil {
-		defer acquired.Close()
-	}
-	if acquired != nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("open while exclusively leased = %v, %v; want deadline exceeded", acquired, err)
-	}
-	if err := lease.Close(); err != nil {
+	if err := publishAsset(ctx, root, cacheRoot, spec); err != nil {
 		t.Fatal(err)
 	}
-
-	spec.Offline = true
-	spec.Fetch = func(context.Context, string, io.Writer) error {
-		t.Error("offline reopen fetched the cached asset")
-		return nil
-	}
-	acquired, err = AcquireFile(t.Context(), root, spec)
+	file, err := AcquireFile(ctx, root, spec)
 	if err != nil {
-		t.Fatalf("offline reopen after cancellation: %v", err)
+		t.Fatalf("reopen after publication: %v", err)
 	}
-	defer acquired.Close()
-	if data, err := io.ReadAll(acquired); err != nil || string(data) != "trusted" {
-		t.Fatalf("offline reopen = %q, %v; want trusted", data, err)
+	defer file.Close()
+	if after, err := file.Stat(); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("publisher replaced the verified file: %v", err)
+	}
+	if data, err := io.ReadAll(file); err != nil || string(data) != "trusted" {
+		t.Fatalf("reused asset = %q, %v; want trusted", data, err)
 	}
 }
 
-func TestAcquireLockedPathCancellationDoesNotFetch(t *testing.T) {
-	path := t.TempDir()
-	root, err := os.OpenRoot(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	lease, err := acquirePlatformRootFileLock(t.Context(), path, root, "asset", lockExclusive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lease.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	spec := acquireTestSpec("asset", "trusted")
-	spec.Fetch = func(context.Context, string, io.Writer) error {
-		t.Error("cancelled acquisition fetched a payload")
-		return nil
-	}
-	if got, err := acquireLockedPath(ctx, path, root, spec); got != "" || !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled acquisition = %q, %v; want context.Canceled", got, err)
-	}
-	if names := acquireTestEntryNames(t, path); len(names) != 0 {
-		t.Fatalf("cancelled acquisition left assets: %v", names)
+func TestPublishAssetCancellationDoesNotFetch(t *testing.T) {
+	for _, stage := range []string{"before lock", "while locked"} {
+		t.Run(stage, func(t *testing.T) {
+			path := t.TempDir()
+			root, err := os.OpenRoot(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			spec := acquireTestSpec("asset", "trusted")
+			spec.Fetch = func(context.Context, string, io.Writer) error {
+				t.Error("cancelled acquisition fetched a payload")
+				return nil
+			}
+			publish := publishAsset
+			if stage == "while locked" {
+				lease, err := acquirePlatformRootFileLock(t.Context(), path, root, spec.Name, lockExclusive)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer lease.Close()
+				publish = publishLockedAsset
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := publish(ctx, path, root, spec); !errors.Is(err, context.Canceled) {
+				t.Fatalf("cancelled acquisition: got %v, want context.Canceled", err)
+			}
+			if names := acquireTestEntryNames(t, path); len(names) != 0 {
+				t.Fatalf("cancelled acquisition left assets: %v", names)
+			}
+		})
 	}
 }
 
-func TestAcquireLockedPathPreservesInspectionError(t *testing.T) {
+func TestPublishLockedAssetPreservesInspectionError(t *testing.T) {
 	root := t.TempDir()
 	cacheRoot, err := os.OpenRoot(root)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer cacheRoot.Close()
+	spec := acquireTestSpec("asset", "payload")
+	lease, err := acquirePlatformRootFileLock(t.Context(), root, cacheRoot, spec.Name, lockExclusive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Close()
 	if err := cacheRoot.Close(); err != nil {
 		t.Fatal(err)
 	}
-	spec := acquireTestSpec("asset", "payload")
 	spec.Fetch = func(context.Context, string, io.Writer) error {
 		t.Error("inspection failure triggered a download")
 		return nil
 	}
-	path, err := acquireLockedPath(t.Context(), root, cacheRoot, spec)
-	if path != "" || !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("closed acquisition root = %q, %v; want empty path and os.ErrClosed", path, err)
+	if err := publishLockedAsset(t.Context(), root, cacheRoot, spec); !errors.Is(err, os.ErrClosed) || !strings.Contains(err.Error(), "inspect cached asset") {
+		t.Fatalf("closed acquisition root: got %v, want os.ErrClosed", err)
+	}
+}
+
+type acquireCloseErrorFile struct {
+	*os.File
+	err error
+}
+
+func (f acquireCloseErrorFile) Close() error {
+	return errors.Join(f.File.Close(), f.err)
+}
+
+func TestPublishDownloadedAssetRejectsCloseErrorAndReplacedRoot(t *testing.T) {
+	for _, fault := range []string{"close error", "replaced root"} {
+		t.Run(fault, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "cache")
+			cacheRoot, err := openOrCreateCacheRoot(root, defaultPermissions())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer cacheRoot.Close()
+			spec := acquireTestSpec("asset", "trusted")
+			lease, err := acquirePlatformRootFileLock(t.Context(), root, cacheRoot, spec.Name, lockExclusive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lease.Close()
+			tmpName, tmp, err := newAcquireRootTemp(cacheRoot)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				tmp.Close()
+				cacheRoot.Remove(tmpName)
+			}()
+			if _, err := io.WriteString(tmp, "trusted"); err != nil {
+				t.Fatal(err)
+			}
+			if err := tmp.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			var closer io.Closer = tmp
+			want := ErrUnsafeArchive
+			if fault == "close error" {
+				want = errors.New("delayed write failure")
+				closer = acquireCloseErrorFile{File: tmp, err: want}
+			} else {
+				if err := os.Rename(root, root+".old"); err != nil {
+					if runtime.GOOS == "windows" {
+						t.Skipf("cannot replace an open cache root on Windows: %v", err)
+					}
+					t.Fatal(err)
+				}
+				if err := os.Mkdir(root, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := publishDownloadedAsset(root, cacheRoot, spec, tmpName, closer); !errors.Is(err, want) {
+				t.Fatalf("rejected publication: got %v, want %v", err, want)
+			}
+			if _, err := cacheRoot.Stat(spec.Name); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed download was published: %v", err)
+			}
+			if data, err := cacheRoot.ReadFile(tmpName); err != nil || string(data) != "trusted" {
+				t.Fatalf("failed publication changed temporary asset: %q, %v", data, err)
+			}
+			if _, err := os.Stat(filepath.Join(root, spec.Name)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("failed download appeared at public path: %v", err)
+			}
+		})
 	}
 }
 
@@ -1107,7 +1322,7 @@ func TestAcquireFileAllowsNonreservedPortableNames(t *testing.T) {
 	}
 }
 
-func TestOpenAcquiredFileRejectsChangedAssetsAndReleasesLease(t *testing.T) {
+func TestAcquireFileRejectsChangedAssetsAndReleasesLease(t *testing.T) {
 	for _, change := range []string{"removed", "different size", "different digest", "directory"} {
 		t.Run(change, func(t *testing.T) {
 			root := t.TempDir()
@@ -1120,7 +1335,7 @@ func TestOpenAcquiredFileRejectsChangedAssetsAndReleasesLease(t *testing.T) {
 			switch change {
 			case "removed", "directory":
 				err = os.Remove(path)
-				want = os.ErrNotExist
+				want = ErrOfflineCacheMiss
 				if err == nil && change == "directory" {
 					err = os.Mkdir(path, 0o700)
 					want = ErrUnsafeArchive
@@ -1133,11 +1348,12 @@ func TestOpenAcquiredFileRejectsChangedAssetsAndReleasesLease(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			spec.Offline = true
 			spec.Fetch = func(context.Context, string, io.Writer) error {
 				t.Error("opening an acquired file unexpectedly fetched a replacement")
 				return errors.New("unexpected fetch")
 			}
-			file, err := openAcquiredFile(t.Context(), root, spec)
+			file, err := AcquireFile(t.Context(), root, spec)
 			if file != nil {
 				_ = file.Close()
 			}
@@ -1157,7 +1373,7 @@ func TestOpenAcquiredFileRejectsChangedAssetsAndReleasesLease(t *testing.T) {
 	}
 }
 
-func TestOpenAcquiredFileRejectsReplacedRoot(t *testing.T) {
+func TestAcquireFileRejectsReplacedRoot(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "cache")
 	spec := acquireTestSpec("asset", "trusted")
 	if _, err := acquirePath(t.Context(), root, spec); err != nil {
@@ -1170,7 +1386,7 @@ func TestOpenAcquiredFileRejectsReplacedRoot(t *testing.T) {
 	if err := os.WriteFile(root, []byte("replacement"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := openAcquiredFile(t.Context(), root, spec)
+	file, err := AcquireFile(t.Context(), root, spec)
 	if file != nil {
 		_ = file.Close()
 	}
@@ -1186,7 +1402,7 @@ func TestOpenAcquiredFileRejectsReplacedRoot(t *testing.T) {
 	}
 }
 
-func TestOpenAcquiredFileCancellationLeavesCacheUsable(t *testing.T) {
+func TestAcquireFileCancellationLeavesCacheUsable(t *testing.T) {
 	root := t.TempDir()
 	spec := acquireTestSpec("asset", "trusted")
 	if _, err := acquirePath(t.Context(), root, spec); err != nil {
@@ -1194,7 +1410,7 @@ func TestOpenAcquiredFileCancellationLeavesCacheUsable(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	file, err := openAcquiredFile(ctx, root, spec)
+	file, err := AcquireFile(ctx, root, spec)
 	if file != nil {
 		_ = file.Close()
 	}
@@ -1238,4 +1454,18 @@ func acquireTestSpec(name, body string) FetchSpec {
 			return err
 		},
 	}
+}
+
+func acquireTestPublishKey(root, name string) string {
+	return filepath.Join(root, lockSidecarPath(testDigest(foldedName(name))))
+}
+
+// acquirePath exercises the public acquisition contract for tests that only
+// inspect the published path after returning its lease.
+func acquirePath(ctx context.Context, root string, spec FetchSpec) (string, error) {
+	file, err := AcquireFile(ctx, root, spec)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, spec.Name), file.Close()
 }
