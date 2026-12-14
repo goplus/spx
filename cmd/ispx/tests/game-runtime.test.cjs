@@ -139,6 +139,19 @@ function newRunner(mode) {
     return { runner, context, calls, downloads, progress }
 }
 
+test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', () => {
+    const { runner, context } = newRunner('normal')
+    let inputs
+    context.ispx_build = files => { inputs = files }
+    const source = { content: Buffer.from('func answer() int { return 42 }') }
+    runner.buildGame({
+        'helper.xgo': source, 'main.spx': { content: [] },
+        'assets/index.json': { content: [] }, 'assets/hero.png': { content: [] },
+    })
+    assert.deepEqual(Object.keys(inputs).sort(), ['assets/index.json', 'helper.xgo', 'main.spx'])
+    assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
+})
+
 for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
     test(`preserves runtime bootstrap and project startup in ${mode} mode`, async () => {
         const { runner, context, calls, downloads, progress } = newRunner(mode)
