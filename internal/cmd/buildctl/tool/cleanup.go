@@ -40,8 +40,6 @@ func cleanInstalledAssets() error {
 	patterns := []string{
 		"spx",
 		"spx.exe",
-		"spxgodebug",
-		"spxgodebug.goroot",
 		"ispx",
 		"ispx.wasm",
 		"ispx.wasm.br",

@@ -2,7 +2,6 @@
 .vscode/
 .idea/
 *.code-workspace
-!/tools/vscode-spx-debug/spx-debug.code-workspace
 
 # OS
 #index_pack.json
@@ -25,7 +24,6 @@ xgo_autogen*.go
 *.wasm
 *.test
 *.out
-/tools/vscode-spx-debug/dist/
 
 # Root outputs
 /.temp/

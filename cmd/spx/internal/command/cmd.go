@@ -24,7 +24,6 @@ import (
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
-	"github.com/goplus/spx/v4/internal/base/fileutil"
 )
 
 const PcExportName = "gdexport"
@@ -98,9 +97,6 @@ func (cmd *CmdTool) RunCmd(projectName, fileSuffix, version string, fs embed.FS,
 
 // handleInterpretedRunCommand runs the interpreted-mode command with minimal setup.
 func (cmd *CmdTool) handleInterpretedRunCommand() error {
-	if cmd.Args.ScriptDebug {
-		return cmd.runDebugAdapter()
-	}
 	args := cmd.checkMovieArgs(cmd.runtimeTempDir())
 	return cmd.RunInterpreted(args...)
 }
@@ -127,7 +123,11 @@ func (cmd *CmdTool) executeRunNative() error {
 // resolveProjectPaths resolves the real source root and generated project path
 // without changing the process working directory.
 func (cmd *CmdTool) resolveProjectPaths(sourceDir, dstRelDir string) error {
-	targetDir, err := resolveDirectory(sourceDir)
+	targetDir, err := filepath.Abs(sourceDir)
+	if err != nil {
+		return fmt.Errorf("failed to resolve target directory: %w", err)
+	}
+	targetDir, err = filepath.EvalSymlinks(targetDir)
 	if err != nil {
 		return fmt.Errorf("failed to resolve target directory: %w", err)
 	}
@@ -135,14 +135,6 @@ func (cmd *CmdTool) resolveProjectPaths(sourceDir, dstRelDir string) error {
 	cmd.Args.Path = cmd.TargetDir
 	cmd.ProjectDir = filepath.Join(cmd.TargetDir, dstRelDir)
 	return nil
-}
-
-func resolveDirectory(dir string) (string, error) {
-	absolute, err := fileutil.AbsFrom("", dir)
-	if err != nil {
-		return "", err
-	}
-	return filepath.EvalSymlinks(absolute)
 }
 
 func (cmd *CmdTool) checkMovieArgs(rootDir string) []string {
