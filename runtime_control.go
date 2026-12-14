@@ -144,6 +144,12 @@ func (p *scriptEventBindings) Stop(kind StopKind) {
 			game.stopAllResources()
 		}
 	} else {
+		if game := p.scriptEventRegistry.game; game != nil {
+			// Waiting sounds are target-scoped and may outlive a replaced handler.
+			game.soundMgr.StopWaitingIf(func(waitOwner any) bool {
+				return filter(waitOwner, false)
+			})
+		}
 		scheduler.StopIf(shouldStop)
 	}
 	if stopCaller {
