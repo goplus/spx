@@ -85,6 +85,10 @@ type Scheduler struct {
 	redrawFrame    atomic.Int64
 	scriptRound    atomic.Uint64
 
+	workBudget       atomic.Int64 // adaptive non-redraw budget in nanoseconds (0 => loopWorkBudget)
+	clippedWorkCarry atomic.Int64 // elapsed work from a single preceding clipped non-redraw frame
+	clippedStreak    atomic.Int32 // consecutive frames clipped by workDeadline without redraw
+
 	nextThreadID atomic.Int64
 
 	// admissionEpoch is even while admission is open and odd while closed.

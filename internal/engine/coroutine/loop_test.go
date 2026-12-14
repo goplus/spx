@@ -19,6 +19,7 @@ package coroutine
 import (
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/goplus/spx/v4/internal/core/clock"
@@ -148,4 +149,130 @@ func TestRunBetweenScriptsSkipsCanceledMainThreadCall(t *testing.T) {
 	if called.Load() {
 		t.Fatal("canceled coroutine's main-thread callback ran")
 	}
+}
+
+func TestAdaptiveLoopBudgetCompletesSplitRedrawInSingleFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scheduler := New(nil)
+		clock.Start()
+		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+
+		var completedFrames []int64
+		th := scheduler.Create("sim", func(me Thread) {
+			// Yield once so the script starts cleanly inside Update.
+			scheduler.YieldLoopFor(me)
+			for range 3 {
+				// 35ms of non-redraw loop work across 7 iterations, then redraw.
+				for range 7 {
+					time.Sleep(5 * time.Millisecond)
+					scheduler.YieldLoopFor(me)
+				}
+				scheduler.RequestRedraw()
+				completedFrames = append(completedFrames, clock.Frame())
+				scheduler.YieldLoopFor(me)
+			}
+		})
+		scheduler.JoinFirstSlice(th)
+
+		// Frame 1: hits the 25ms base budget without redrawing.
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if len(completedFrames) != 0 {
+			t.Fatalf("first cycle completed in frame 1: %v", completedFrames)
+		}
+
+		// Frame 2: finishes remaining 10ms + redraws; budget adapts to cover ~35ms.
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if len(completedFrames) != 1 || completedFrames[0] != 2 {
+			t.Fatalf("first cycle redraw frames = %v, want [2]", completedFrames)
+		}
+		if got := scheduler.currentLoopBudget(); got <= loopWorkBudget || got > maxAdaptiveLoopBudget {
+			t.Fatalf("adapted budget = %v, want (%v, %v]", got, loopWorkBudget, maxAdaptiveLoopBudget)
+		}
+
+		// Frame 3 & 4: subsequent 35ms cycles each complete in a single engine frame.
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if len(completedFrames) != 3 || completedFrames[1] != 3 || completedFrames[2] != 4 {
+			t.Fatalf("completed redraw frames = %v, want [2 3 4]", completedFrames)
+		}
+
+		// Idle frame resets adaptive budget back to base 25ms.
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
+			t.Fatalf("idle budget = %v, want %v", got, loopWorkBudget)
+		}
+	})
+}
+
+func TestAdaptiveLoopBudgetStaysBaseForNonDrawingLoops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scheduler := New(nil)
+		clock.Start()
+		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+
+		th := scheduler.Create("spin", func(me Thread) {
+			scheduler.YieldLoopFor(me)
+			for {
+				time.Sleep(5 * time.Millisecond)
+				scheduler.YieldLoopFor(me)
+			}
+		})
+		scheduler.JoinFirstSlice(th)
+
+		for range 4 {
+			clock.Update(1.0/30, 30)
+			scheduler.Update()
+			if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
+				t.Fatalf("non-drawing loop expanded budget to %v, want %v", got, loopWorkBudget)
+			}
+		}
+	})
+}
+
+func TestAdaptiveLoopBudgetRevertsAfterConsecutiveClippedFrames(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		scheduler := New(nil)
+		clock.Start()
+		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+
+		draw := true
+		th := scheduler.Create("switch", func(me Thread) {
+			scheduler.YieldLoopFor(me)
+			for {
+				for range 7 {
+					time.Sleep(5 * time.Millisecond)
+					scheduler.YieldLoopFor(me)
+				}
+				if draw {
+					scheduler.RequestRedraw()
+					scheduler.YieldLoopFor(me)
+				}
+			}
+		})
+		scheduler.JoinFirstSlice(th)
+
+		// Frame 1 (clipped) + Frame 2 (redraw) -> expands budget.
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if got := scheduler.currentLoopBudget(); got <= loopWorkBudget {
+			t.Fatalf("expected expanded budget after split redraw, got %v", got)
+		}
+
+		// Switch to non-drawing loop: two consecutive clipped frames revert to base 25ms.
+		draw = false
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		clock.Update(1.0/30, 30)
+		scheduler.Update()
+		if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
+			t.Fatalf("budget after consecutive clipped non-redraw frames = %v, want %v", got, loopWorkBudget)
+		}
+	})
 }

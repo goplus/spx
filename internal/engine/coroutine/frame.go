@@ -25,6 +25,11 @@ import (
 // Scratch budgets 75% of the default stepping interval for script rounds.
 const loopWorkBudget = time.Second * 3 / (4 * clock.DefaultFPS)
 
+// Allow compute-then-redraw loops to expand up to two base budgets so a single
+// simulation+render cycle finishes in one engine frame instead of alternating
+// a clipped non-drawing frame with a short drawing frame.
+const maxAdaptiveLoopBudget = 2 * loopWorkBudget
+
 // ScriptRound counts additional script rounds within engine frames.
 // Pair it with the frame number to identify a scheduling round.
 func (p *Scheduler) ScriptRound() uint64 {

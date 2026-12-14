@@ -77,6 +77,9 @@ func (p *Scheduler) RunAfterStop(call func()) {
 	p.cancelAllLocked()
 	p.admissionMu.Unlock()
 	p.drain()
+	p.workBudget.Store(0)
+	p.clippedWorkCarry.Store(0)
+	p.clippedStreak.Store(0)
 	// Do not reopen admission if a pumped engine call interrupted the drain.
 	defer func() {
 		p.admissionMu.Lock()
