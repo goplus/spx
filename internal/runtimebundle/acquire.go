@@ -208,7 +208,11 @@ func publishAsset(ctx context.Context, root string, cacheRoot *os.Root, spec Fet
 		return err
 	}
 	defer func() { err = errors.Join(err, lease.Close()) }()
+	return publishLockedAsset(ctx, root, cacheRoot, spec)
+}
 
+// publishLockedAsset requires the caller to hold the asset's exclusive use lease.
+func publishLockedAsset(ctx context.Context, root string, cacheRoot *os.Root, spec FetchSpec) error {
 	path := filepath.Join(root, spec.Name)
 	if info, err := cacheRoot.Lstat(spec.Name); err == nil {
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
@@ -250,6 +254,12 @@ func publishAsset(ctx context.Context, root string, cacheRoot *os.Root, spec Fet
 	if err := tmp.Sync(); err != nil {
 		return fmt.Errorf("runtimebundle: sync downloaded asset %q: %w", spec.Name, err)
 	}
+	return publishDownloadedAsset(root, cacheRoot, spec, tmpName, tmp)
+}
+
+// publishDownloadedAsset closes and verifies a synced download before publishing
+// it. The caller holds the exclusive use lease and cleans up the temporary file.
+func publishDownloadedAsset(root string, cacheRoot *os.Root, spec FetchSpec, tmpName string, tmp io.Closer) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("runtimebundle: close downloaded asset %q: %w", spec.Name, err)
 	}

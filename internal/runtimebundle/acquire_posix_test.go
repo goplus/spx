@@ -27,7 +27,9 @@ import (
 	"runtime"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -113,6 +115,69 @@ func TestPublishAssetTemporaryFilePermissionFailure(t *testing.T) {
 	}
 	if names := acquireTestEntryNames(t, path); len(names) != 0 {
 		t.Fatalf("temporary-file failure left assets: %v", names)
+	}
+}
+
+func TestAcquireFileSyncFailuresReleaseLeases(t *testing.T) {
+	for _, stage := range []string{"downloaded asset", "acquired asset directory"} {
+		t.Run(stage, func(t *testing.T) {
+			directory := stage == "acquired asset directory"
+			if directory && os.Geteuid() == 0 {
+				t.Skip("permission failure requires an unprivileged process")
+			}
+			root := t.TempDir()
+			t.Cleanup(func() {
+				if err := os.Chmod(root, 0o700); err != nil {
+					t.Error(err)
+				}
+			})
+			spec := acquireTestSpec("asset", "trusted")
+			fetch := spec.Fetch
+			spec.Fetch = func(ctx context.Context, url string, dst io.Writer) error {
+				if err := fetch(ctx, url, dst); err != nil {
+					return err
+				}
+				if directory {
+					// Publication only needs write and search permissions. Opening
+					// the directory for its final sync must fail without read access.
+					return os.Chmod(root, 0o300)
+				}
+				return dst.(*acquireLimitWriter).destination.(*os.File).Close()
+			}
+			file, err := AcquireFile(t.Context(), root, spec)
+			defer file.Close()
+			if restoreErr := os.Chmod(root, 0o700); restoreErr != nil {
+				t.Fatal(restoreErr)
+			}
+			want := os.ErrClosed
+			if directory {
+				want = os.ErrPermission
+			}
+			if file != nil || !errors.Is(err, want) || !strings.Contains(err.Error(), "sync "+stage) {
+				t.Fatalf("failed sync = %v, %v; want nil file and sync %s: %v", file, err, stage, want)
+			}
+			names := acquireTestEntryNames(t, root)
+			if directory {
+				if len(names) != 1 || names[0] != spec.Name {
+					t.Fatalf("directory sync failure left assets %v, want only %q", names, spec.Name)
+				}
+			} else if len(names) != 0 {
+				t.Fatalf("asset sync failure left assets: %v", names)
+			}
+
+			// A new generation needs both publication and exclusive use locks,
+			// including when the previous generation was already renamed.
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			file, err = AcquireFile(ctx, root, acquireTestSpec(spec.Name, "replacement"))
+			if err != nil {
+				t.Fatalf("acquire after failed sync: %v", err)
+			}
+			defer file.Close()
+			if data, err := io.ReadAll(file); err != nil || string(data) != "replacement" {
+				t.Fatalf("recovered asset = %q, %v; want replacement", data, err)
+			}
+		})
 	}
 }
 
