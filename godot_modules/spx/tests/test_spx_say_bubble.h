@@ -33,6 +33,7 @@
 
 #include "../spx_say_bubble.h"
 #include "../spx_say_bubble_overlap_manager.h"
+#include "core/io/file_access.h"
 #include "scene/gui/box_container.h"
 #include "scene/gui/label.h"
 #include "scene/gui/margin_container.h"
@@ -40,6 +41,8 @@
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/style_box_flat.h"
+#include "scene/resources/text_paragraph.h"
+#include "spx_test_data.h"
 #include "tests/test_macros.h"
 
 namespace TestSpxSayBubble {
@@ -120,6 +123,15 @@ struct SayBubbleFixture {
 		};
 		return Object::cast_to<Label>(
 				p_bubble->get_node(NodePath(paths[static_cast<int>(p_type)])));
+	}
+
+	// Bundled subset containing only A and V, with deterministic fallback behavior.
+	static Ref<FontFile> load_av_subset() {
+		Ref<FontFile> font;
+		font.instantiate();
+		font->set_data(FileAccess::get_file_as_bytes(TestSpxData::get_path("fonts/lunasvg_kerning.ttf")));
+		font->set_allow_system_fallback(false);
+		return font;
 	}
 
 	static real_t wrapped_width(Label *p_label, real_t p_width) {
@@ -205,6 +217,173 @@ TEST_CASE("[SceneTree][SPX] Say and Think tighten complete lines before committi
 		check_layout(wrapped + "\nHi", 3, width);
 		check_layout("i", 1, 30);
 	}
+}
+
+TEST_CASE("[SceneTree][SPX] Say and Think keep compact fallback widths across the top boundary") {
+	SayBubbleFixture fixture;
+	for (auto type : { SpxSayBubbleType::LeftSay, SpxSayBubbleType::LeftThink }) {
+		SpxSayBubble *bubble = fixture.add_uninitialized_bubble(Vector2(100, 240), 1);
+		Label *label = fixture.label(bubble, type);
+		Control *variant = fixture.variant(bubble, type);
+		variant->set_position(Vector2(0, -variant->get_size().y));
+		bubble->set_label_text(type, "Hello", fixture.next_speech_sequence());
+		fixture.flush_layout();
+		const Size2 compact = label->get_custom_minimum_size();
+		REQUIRE(compact.x == fixture.wrapped_width(label, 160));
+		const real_t decoration = variant->get_combined_minimum_size().y - label->get_combined_minimum_size().y;
+		const real_t boundary = compact.y + decoration + 4;
+		for (int i = 0; i < 6; ++i) {
+			const bool fallback = i % 2 == 0;
+			bubble->set_position(Vector2(100, boundary - (fallback ? 1 : 0)));
+			fixture.flush_layout();
+			CHECK(label->get_autowrap_mode() == (fallback ? TextServer::AUTOWRAP_ARBITRARY : TextServer::AUTOWRAP_WORD_SMART));
+			CHECK(label->get_custom_minimum_size() == compact);
+			CHECK(label->get_max_lines_visible() == -1);
+			CHECK(label->get_visible_line_count() == 1);
+			CHECK(bubble->get_target_global_rect().get_end().y == bubble->get_position().y);
+		}
+
+		bubble->set_label_text(type, "Hello\nHi", fixture.next_speech_sequence());
+		fixture.flush_layout();
+		const Ref<Font> font = label->get_theme_font("font");
+		const int font_size = label->get_theme_font_size("font_size");
+		const real_t ellipsis = Math::ceil(font->get_char_size(0x2026, font_size).x);
+		const real_t with_ellipsis = compact.x + ellipsis;
+		CHECK(label->get_custom_minimum_size() == Size2(with_ellipsis, compact.y));
+		CHECK(label->get_max_lines_visible() == 1);
+		CHECK(label->get_visible_line_count() == 1);
+		CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_TRIM_ELLIPSIS);
+		CHECK(label->get_text() == "Hello\nHi");
+
+		// No room for the whole visible line plus its ellipsis. Keep the fitting width.
+		bubble->set_ideal_text_width(with_ellipsis - 1);
+		fixture.flush_layout();
+		CHECK(label->get_custom_minimum_size().x == with_ellipsis - 1);
+		CHECK(label->get_max_lines_visible() == 1);
+		bubble->set_ideal_text_width(160);
+		// The font adds spacing to the ellipsis beyond its raw glyph advance.
+		// Reject the trial if it trims a glyph, even with the same visible line count.
+		Ref<FontVariation> spaced;
+		spaced.instantiate();
+		spaced->set_base_font(font);
+		spaced->set_spacing(TextServer::SPACING_GLYPH, 4);
+		label->add_theme_font_override("font", spaced);
+		bubble->set_label_text(type, "Hello\nHi", fixture.next_speech_sequence());
+		fixture.flush_layout();
+		CHECK(label->get_custom_minimum_size().x == 160);
+		CHECK(label->get_max_lines_visible() == 1);
+		label->remove_theme_font_override("font");
+		bubble->set_position(Vector2(100, 240));
+		fixture.flush_layout();
+		CHECK(label->get_custom_minimum_size().x == compact.x);
+		CHECK(label->get_visible_line_count() == 2);
+		CHECK(label->get_max_lines_visible() == -1);
+		CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+	}
+}
+
+TEST_CASE("[SceneTree][SPX] Say bubble rejects a two-line trial that grows taller or overflows") {
+	SayBubbleFixture fixture;
+	const auto type = SpxSayBubbleType::LeftSay;
+	SpxSayBubble *bubble = fixture.add_uninitialized_bubble(Vector2(100, 240), 1);
+	Label *label = fixture.label(bubble, type);
+	const int font_size = label->get_theme_font_size("font_size");
+	String text;
+
+	SUBCASE("A tab moves to the second line and pushes the score past the candidate width") {
+		bubble->set_ideal_text_width(120);
+		PackedFloat32Array stops;
+		stops.push_back(40);
+		label->set_tab_stops(stops);
+		text = "Player Score\t123";
+	}
+	SUBCASE("Reflow splits two tall initials across both lines") {
+		Ref<FontFile> initials = fixture.load_av_subset();
+		TypedArray<Font> fallbacks;
+		fallbacks.push_back(label->get_theme_font("font"));
+		initials->set_fallbacks(fallbacks);
+		initials->set_cache_ascent(0, font_size, 30);
+		label->add_theme_font_override("font", initials);
+		text = "Alice met Andy today";
+	}
+
+	// Verify that the same line count alone would accept the unsafe width.
+	Ref<TextParagraph> paragraph;
+	paragraph.instantiate();
+	paragraph->set_alignment(HORIZONTAL_ALIGNMENT_LEFT);
+	paragraph->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND |
+			TextServer::BREAK_ADAPTIVE | TextServer::BREAK_TRIM_EDGE_SPACES);
+	paragraph->add_string(text, label->get_theme_font("font"), font_size);
+	paragraph->tab_align(label->get_tab_stops());
+	paragraph->set_width(bubble->get_ideal_text_width());
+	REQUIRE(paragraph->get_line_count() == 2);
+	const real_t candidate = MAX(paragraph->get_line_size(0).x, paragraph->get_line_size(1).x);
+	const real_t height = paragraph->get_line_size(0).y + paragraph->get_line_size(1).y;
+	REQUIRE(candidate < bubble->get_ideal_text_width());
+	paragraph->set_width(candidate);
+	REQUIRE(paragraph->get_line_count() == 2);
+	if (label->get_tab_stops().is_empty()) {
+		REQUIRE(paragraph->get_line_size(0).y + paragraph->get_line_size(1).y > height);
+	} else {
+		REQUIRE(paragraph->get_line_size(1).x > candidate);
+	}
+
+	bubble->set_label_text(type, text, fixture.next_speech_sequence());
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == bubble->get_ideal_text_width());
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
+	CHECK(label->get_visible_line_count() == 2);
+	CHECK(label->get_max_lines_visible() == -1);
+}
+
+TEST_CASE("[SceneTree][SPX] Truncated bubbles only tighten when the visible line can carry an ellipsis") {
+	SayBubbleFixture fixture;
+	const auto type = SpxSayBubbleType::LeftSay;
+	SpxSayBubble *bubble = fixture.add_uninitialized_bubble(Vector2(100, 10), 1);
+	Control *variant = fixture.variant(bubble, type);
+	variant->set_position(Vector2(0, -variant->get_size().y));
+	Label *label = fixture.label(bubble, type);
+	String text = "Hello\nHi";
+	real_t expected_width = bubble->get_ideal_text_width();
+
+	SUBCASE("The last visible paragraph is empty") {
+		text = "\nHi";
+	}
+	SUBCASE("Justification can change the final glyph positions") {
+		label->set_horizontal_alignment(HORIZONTAL_ALIGNMENT_FILL);
+	}
+	SUBCASE("An empty ellipsis setting uses the default Unicode ellipsis") {
+		label->set_ellipsis_char(String());
+		const Ref<Font> font = label->get_theme_font("font");
+		const int size = label->get_theme_font_size("font_size");
+		expected_width = Math::ceil(font->get_string_size("Hello", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x +
+				font->get_char_size(0x2026, size).x);
+		REQUIRE(expected_width < bubble->get_ideal_text_width());
+	}
+	SUBCASE("A subset font has neither an ellipsis nor a period for the three-dot fallback") {
+		Ref<FontFile> subset = fixture.load_av_subset();
+		REQUIRE(subset->has_char('A'));
+		REQUIRE_FALSE(subset->has_char(0x2026));
+		REQUIRE_FALSE(subset->has_char('.'));
+		label->add_theme_font_override("font", subset);
+		text = "AVA\nAV";
+	}
+
+	bubble->set_label_text(type, text, fixture.next_speech_sequence());
+	fixture.flush_layout();
+	CHECK(label->get_text() == text);
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	CHECK(label->get_line_count() == 2);
+	CHECK(label->get_max_lines_visible() == 1);
+	CHECK(label->get_visible_line_count() == 1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_TRIM_ELLIPSIS);
+	CHECK(label->get_custom_minimum_size().x == expected_width);
+
+	bubble->set_position(Vector2(100, 240));
+	fixture.flush_layout();
+	CHECK(label->get_visible_line_count() == 2);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
 }
 
 TEST_CASE("[SceneTree][SPX] Bubble minimum respects narrow viewports and offscreen initialization") {
@@ -616,7 +795,11 @@ TEST_CASE("[SceneTree][SPX] Multiline expansion probe converges when height is i
 	REQUIRE(label->get_max_lines_visible() >= 1);
 	REQUIRE(label->get_max_lines_visible() < label->get_line_count());
 	const Size2 settled_size = label->get_custom_minimum_size();
-	CHECK(settled_size.x == doctest::Approx(160));
+	REQUIRE(label->get_max_lines_visible() == 4);
+	const Ref<Font> font = label->get_theme_font("font");
+	const int font_size = label->get_theme_font_size("font_size");
+	const real_t fourth_line = font->get_string_size("four", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x;
+	CHECK(settled_size.x == Math::ceil(fourth_line + font->get_char_size(0x2026, font_size).x));
 
 	for (int frame = 0; frame < 200; ++frame) {
 		SceneTree::get_singleton()->process(0);
