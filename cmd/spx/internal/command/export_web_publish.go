@@ -18,14 +18,16 @@ package command
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
-	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
 // A value receiver keeps staging paths private to this export.
@@ -40,7 +42,7 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 	logInfof("Exporting web assets to %s", final)
 	stage, err := os.MkdirTemp(parent, ".web-export-*")
 	if err != nil {
-		return err
+		return fmt.Errorf("create web export stage: %w", err)
 	}
 	// Leave a previous publication available if the filesystem rejects rollback.
 	defer os.Remove(stage)
@@ -55,10 +57,11 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 	if err := cmd.buildWebBundle(mode); err != nil {
 		return err
 	}
-	// Serialize only publication so concurrent exports can prepare independently.
-	// A private lock directory also works in projects with shared Windows ACLs.
-	lease, err := (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(context.Background(),
-		filepath.Join(parent, ".spx-web-locks", "publish"))
+
+	// Keep private ACLs off the project volume. Fold the resolved output
+	// path so case aliases share a lock during publication.
+	key := sha256.Sum256([]byte(strings.ToLower(final)))
+	lease, err := acquireProjectLock(context.Background(), fmt.Sprintf("web-%x", key))
 	if err != nil {
 		return fmt.Errorf("lock web export: %w", err)
 	}
@@ -67,7 +70,7 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 	if err := installWebProjectTemplate(template, cmd.ProjectDir); err != nil {
 		return fmt.Errorf("install web project template: %w", err)
 	}
-	return publishWebDirectory(cmd.WebDir, final, filepath.Join(stage, "previous"))
+	return publishWebDirectory(cmd.WebDir, final, filepath.Join(stage, "previous"), exchangeWebDirectories)
 }
 
 // Fill missing scaffold files without overwriting another target's project settings.
@@ -114,16 +117,13 @@ func ensureWebDirectory(dir string) error {
 		return err
 	}
 	info, err := os.Lstat(dir)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
+	if err == nil && !info.IsDir() {
 		return fmt.Errorf("expected a directory at %q", dir)
 	}
-	return nil
+	return err
 }
 
-func publishWebDirectory(staged, final, previous string) error {
+func publishWebDirectory(staged, final, previous string, exchange func(string, string) error) error {
 	info, err := os.Lstat(final)
 	if errors.Is(err, os.ErrNotExist) {
 		return os.Rename(staged, final)
@@ -134,25 +134,28 @@ func publishWebDirectory(staged, final, previous string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("web output %q is not a directory", final)
 	}
-	if err := exchangeWebDirectories(staged, final); !errors.Is(err, errors.ErrUnsupported) {
+	// Some filesystems reject the exchange flag. Sandboxes can also block
+	// renameat2 with EPERM while permitting ordinary renames.
+	err = exchange(staged, final)
+	if !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.EPERM) {
 		return err
 	}
-	return replaceWebDirectoryWithBackup(staged, final, previous)
-}
 
-// Directory exchange is optional on some filesystems and unavailable on Windows.
-func replaceWebDirectoryWithBackup(staged, final, previous string) error {
 	if err := os.Rename(final, previous); err != nil {
 		return fmt.Errorf("back up web export: %w", err)
 	}
 	if err := os.Rename(staged, final); err != nil {
-		if restoreErr := os.Rename(previous, final); restoreErr != nil {
-			return errors.Join(err, fmt.Errorf("previous web export is at %s: %w", previous, restoreErr))
-		}
-		return err
+		return restoreWebDirectory(previous, final, err)
 	}
 	if err := os.RemoveAll(previous); err != nil {
 		logWarnf("Could not clean up previous web export at %s: %v", previous, err)
 	}
 	return nil
+}
+
+func restoreWebDirectory(previous, final string, publishErr error) error {
+	if err := os.Rename(previous, final); err != nil {
+		return errors.Join(publishErr, fmt.Errorf("previous web export is at %s: %w", previous, err))
+	}
+	return publishErr
 }

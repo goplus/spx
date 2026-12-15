@@ -26,6 +26,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -56,6 +57,8 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 		".temp/keep":                  "session",
 		"xgo_autogen.go":              "generated source",
 		"project/.builds/pc/game.pck": "desktop package",
+		// Export must not require a private lock directory on the project volume.
+		"project/.builds/.spx-web-locks": "unrelated project file",
 	}
 	for name, data := range preserved {
 		writeCommandTestFile(t, name, data)
@@ -92,7 +95,8 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 		"runner.js":  "interpreter runtime",
 	} {
 		got, err := os.ReadFile(filepath.Join(webDir, name))
-		if err != nil || string(got) != want {
+		// Embedded text fixtures can have CRLF line endings on Windows.
+		if err != nil || strings.ReplaceAll(string(got), "\r\n", "\n") != want {
 			t.Fatalf("exported %s = %q, %v; want %q", name, got, err, want)
 		}
 	}
@@ -880,18 +884,144 @@ func TestConcurrentWebExportsPublishOneCompleteBundle(t *testing.T) {
 	}
 }
 
-func TestPublishWebRestoresPreviousDirectory(t *testing.T) {
+func TestWebExportPublicationFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		cause      error
+	}{
+		{"staging", "create web export stage", fs.ErrPermission},
+		{"lock", "lock web export", fs.ErrNotExist},
+		{"template conflict", "template path conflicts", nil},
+		{"inspect server", "install web project template", fs.ErrPermission},
+		{"refresh server", "install web project template", fs.ErrPermission},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newWebExportFixture(t, webNormalMode)
+			index := filepath.Join(cmd.WebDir, "index.html")
+			writeCommandTestFile(t, index, "working")
+			godot := filepath.Join(cmd.ProjectDir, ".godot")
+			switch tc.name {
+			case "staging":
+				restrictCommandTestPath(t, filepath.Dir(cmd.WebDir), 0o500)
+			case "lock":
+				if err := os.Remove(setInitTestTemp(t)); err != nil {
+					t.Fatal(err)
+				}
+			case "template conflict":
+				writeCommandTestFile(t, godot, "keep")
+			case "inspect server", "refresh server":
+				writeCommandTestFile(t, filepath.Join(godot, "gdspx_web_server.py"), "old")
+				mode := os.FileMode(0o500)
+				if tc.name == "inspect server" {
+					mode = 0
+				}
+				restrictCommandTestPath(t, godot, mode)
+			}
+			err := cmd.ExportWeb()
+			if err == nil || !strings.Contains(err.Error(), tc.want) || (tc.cause != nil && !errors.Is(err, tc.cause)) {
+				t.Fatalf("export error = %v, want %q (%v)", err, tc.want, tc.cause)
+			}
+			if got := readTestFile(t, index); got != "working" {
+				t.Fatalf("previous export = %q", got)
+			}
+			if entries, err := os.ReadDir(filepath.Dir(cmd.WebDir)); err != nil || len(entries) != 1 {
+				t.Fatalf("left staging files: %v, %v", entries, err)
+			}
+		})
+	}
+}
+
+func TestWebExportRejectsInvalidDestinations(t *testing.T) {
+	cmd := newWebExportFixture(t, webNormalMode)
 	root := t.TempDir()
-	final, previous := filepath.Join(root, "web"), filepath.Join(root, "previous")
-	writeCommandTestFile(t, filepath.Join(final, "index.html"), "working")
-	if err := replaceWebDirectoryWithBackup(filepath.Join(root, "missing"), final, previous); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("publish missing stage = %v", err)
+	file := filepath.Join(root, "file")
+	writeCommandTestFile(t, file, "keep")
+	if err := ensureWebDirectory(file); err == nil {
+		t.Fatal("accepted a regular file as a build directory")
 	}
-	if got := readTestFile(t, filepath.Join(final, "index.html")); got != "working" {
-		t.Fatalf("previous export after rollback = %q", got)
+	cmd.WebDir = file
+	if err := cmd.buildWebBundle(webNormalMode); err == nil || !strings.Contains(err.Error(), "failed to create web export directory") {
+		t.Fatalf("staging over a file: %v", err)
 	}
-	if _, err := os.Stat(previous); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("left backup after rollback: %v", err)
+	if err := installWebProjectTemplate(root, filepath.Join(root, "missing")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing project: %v", err)
+	}
+	if err := installWebProjectTemplate("template", root); err == nil {
+		t.Fatal("accepted an unresolved template path")
+	}
+	for _, final := range []string{file, filepath.Join(file, "web")} {
+		if err := publishWebDirectory(t.TempDir(), final, filepath.Join(root, "previous"), exchangeWebDirectories); err == nil {
+			t.Fatalf("accepted invalid web output %s", final)
+		}
+	}
+	if got := readTestFile(t, file); got != "keep" {
+		t.Fatalf("overwrote conflicting file: %q", got)
+	}
+}
+
+func TestPublishWebDirectoryFallback(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		exchangeErr, wantErr error
+	}{
+		{"policy blocked", syscall.EPERM, nil},
+		{"unknown flag", syscall.EINVAL, nil},
+		{"unsupported", errors.ErrUnsupported, nil},
+		{"exchange failure", syscall.EIO, syscall.EIO},
+		{"backup failure", syscall.EPERM, fs.ErrNotExist},
+		{"rollback", syscall.EPERM, fs.ErrNotExist},
+		{"cleanup failure", syscall.EPERM, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			final, previous := filepath.Join(root, "web"), filepath.Join(root, "previous")
+			staged := filepath.Join(root, "new")
+			writeCommandTestFile(t, filepath.Join(final, "index.html"), "old")
+			if tc.name != "rollback" {
+				writeCommandTestFile(t, filepath.Join(staged, "index.html"), "new")
+			}
+			switch tc.name {
+			case "backup failure":
+				previous = filepath.Join(root, "missing", "previous")
+			case "cleanup failure":
+				restrictCommandTestPath(t, final, 0o500)
+				t.Cleanup(func() { os.Chmod(previous, 0o755) })
+			}
+			err := publishWebDirectory(staged, final, previous, func(string, string) error { return tc.exchangeErr })
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("publish error = %v, want %v", err, tc.wantErr)
+			}
+			want := "new"
+			if tc.wantErr != nil {
+				want = "old"
+			}
+			if got := readTestFile(t, filepath.Join(final, "index.html")); got != want {
+				t.Fatalf("published %q, want %q", got, want)
+			}
+			if tc.name == "cleanup failure" {
+				if got := readTestFile(t, filepath.Join(previous, "index.html")); got != "old" {
+					t.Fatalf("retained backup = %q", got)
+				}
+			} else if _, err := os.Stat(previous); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("left backup: %v", err)
+			}
+		})
+	}
+}
+
+func TestRestoreWebDirectoryPreservesBlockedBackup(t *testing.T) {
+	root := t.TempDir()
+	previous, final := filepath.Join(root, "previous"), filepath.Join(root, "web")
+	writeCommandTestFile(t, filepath.Join(previous, "index.html"), "working")
+	writeCommandTestFile(t, filepath.Join(final, "index.html"), "another export")
+	cause := errors.New("installation failed")
+	err := restoreWebDirectory(previous, final, cause)
+	if !errors.Is(err, cause) || !strings.Contains(err.Error(), previous) {
+		t.Fatalf("rollback lost the installation error or backup location: %v", err)
+	}
+	if readTestFile(t, filepath.Join(previous, "index.html")) != "working" ||
+		readTestFile(t, filepath.Join(final, "index.html")) != "another export" {
+		t.Fatal("blocked rollback modified an existing export")
 	}
 }
 

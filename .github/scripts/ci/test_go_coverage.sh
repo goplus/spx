@@ -41,7 +41,7 @@ case "${1:-}" in
       -run '^(TestCommandRunnerRepairsMacOSGoToolchainForChild|TestCommandRunnerRunCommandReturnsEnvironmentError|TestConfigureCurrentMacOSGoToolchainEnv|TestCurrentBuildEnvReturnsIndependentCopy|TestSetupJDKWithHomebrewFixture|TestCompressWasmArtifactsInstallsBrotli|TestBrotliLinuxInstallRejectsMissingReleaseAndTools)$' \
       ./internal/cmd/buildctl/shared ./internal/cmd/buildctl/tool ./internal/cmd/buildctl/runtimecmd
     covered_test coverage-command-macos.out -v \
-      -run '^TestResolveAppPathReportsPermissionRepairFailure$' ./cmd/spx/internal/command
+      -run '^Test(ResolveAppPathReportsPermissionRepairFailure|ExportWebUsesInstalledRuntimeWithoutProjectBuild)$' ./cmd/spx/internal/command
     covered_test coverage-launchpack-macos.out -v \
       -run '^Test(BuildLauncherEndToEnd|CompileLauncherReportsDarwinSigningFailure)$' ./internal/launchpack
     ;;
@@ -56,7 +56,7 @@ case "${1:-}" in
     covered_test coverage-fileutil-windows.out -v \
       -run '^Test(ReplaceRegularFile|ReplaceFile|WindowsPath|WriteFileAtomic)' ./internal/base/fileutil
     covered_test coverage-command-windows.out -v \
-      -run '^Test(ResolveLauncherOutput(LongPath|RejectsSymlinkParentAndTarget|RejectsJunction)|Init(WithUnavailableRuntimeCache|Lock.*|SourceLinkMatchesNativeOpen|PreservesScaffoldLinks|RollbackKeeps(BackupUntilRestored|ReplacementDirectory)))$' \
+      -run '^Test(ResolveLauncherOutput(LongPath|RejectsSymlinkParentAndTarget|RejectsJunction)|Init(WithUnavailableRuntimeCache|Lock.*|SourceLinkMatchesNativeOpen|PreservesScaffoldLinks|RollbackKeeps(BackupUntilRestored|ReplacementDirectory))|ExportWebUsesInstalledRuntimeWithoutProjectBuild)$' \
       ./cmd/spx/internal/command
     covered_test coverage-interpsession-windows.out -v \
       -run '^Test(PrepareSession|ReplaceRootFile.*)$' ./internal/interpsession

@@ -16,16 +16,8 @@
 
 package command
 
-import (
-	"errors"
-
-	"golang.org/x/sys/unix"
-)
+import "golang.org/x/sys/unix"
 
 func exchangeWebDirectories(staged, final string) error {
-	err := unix.RenamexNp(staged, final, unix.RENAME_SWAP)
-	if errors.Is(err, unix.ENOTSUP) || errors.Is(err, unix.EINVAL) {
-		return errors.ErrUnsupported
-	}
-	return err
+	return unix.RenamexNp(staged, final, unix.RENAME_SWAP)
 }

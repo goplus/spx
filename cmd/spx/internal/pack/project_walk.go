@@ -34,14 +34,15 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
+	// Ignore transient root entries even if they disappear during the walk.
+	transient := map[string]bool{
+		filepath.Join(projectDir, ".temp"):          true,
+		filepath.Join(projectDir, "go.sum"):         true,
+		filepath.Join(projectDir, "xgo_autogen.go"): true,
+	}
 	entries := make([]archiveEntry, 0)
 	err = filepath.Walk(projectDir, func(name string, info os.FileInfo, err error) error {
-		rel, relErr := filepath.Rel(projectDir, name)
-		if relErr != nil {
-			return relErr
-		}
-		switch rel {
-		case ".temp", "go.sum", "xgo_autogen.go":
+		if transient[name] {
 			if info != nil && info.IsDir() {
 				return filepath.SkipDir
 			}
@@ -63,10 +64,11 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 		if absolute == destination || (destinationInfo != nil && os.SameFile(info, destinationInfo)) {
 			return nil
 		}
-		if rel == "." {
-			return nil
+		rel, err := filepath.Rel(projectDir, name)
+		if err != nil {
+			return err
 		}
-		if strings.HasSuffix(name, ".import") {
+		if rel == "." || strings.HasSuffix(name, ".import") {
 			return nil
 		}
 		if info.Name() == ".git" || info.Name() == "project" {
