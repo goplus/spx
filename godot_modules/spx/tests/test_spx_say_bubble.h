@@ -122,6 +122,14 @@ struct SayBubbleFixture {
 				p_bubble->get_node(NodePath(paths[static_cast<int>(p_type)])));
 	}
 
+	static real_t wrapped_width(Label *p_label, real_t p_width) {
+		return Math::ceil(p_label->get_theme_font("font")->get_multiline_string_size(
+				p_label->get_text(), HORIZONTAL_ALIGNMENT_LEFT, p_width,
+				p_label->get_theme_font_size("font_size"), -1,
+				TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND |
+						TextServer::BREAK_ADAPTIVE | TextServer::BREAK_TRIM_EDGE_SPACES).x);
+	}
+
 	static Control *variant(SpxSayBubble *p_bubble, SpxSayBubbleType p_type) {
 		const char *paths[] = { "VL", "VR", "VLThink", "VRThink" };
 		return Object::cast_to<Control>(
@@ -134,6 +142,88 @@ struct SayBubbleFixture {
 		}
 	}
 };
+
+TEST_CASE("[SceneTree][SPX] Say and Think tighten complete lines before committing the background") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_uninitialized_bubble(Vector2(200, 280), 1);
+	for (auto type : { SpxSayBubbleType::LeftSay, SpxSayBubbleType::RightSay,
+				SpxSayBubbleType::LeftThink, SpxSayBubbleType::RightThink }) {
+		Label *label = fixture.label(bubble, type);
+		Control *variant = fixture.variant(bubble, type);
+		Control *background = Object::cast_to<Control>(variant->get_node(NodePath("BG")));
+		// Match UiSay's speech panel insets and thought cloud margins.
+		const bool think = type == SpxSayBubbleType::LeftThink || type == SpxSayBubbleType::RightThink;
+		const int inset = think ? 32 : 15;
+		Ref<StyleBoxFlat> panel;
+		panel.instantiate();
+		panel->set_content_margin(SIDE_LEFT, inset);
+		panel->set_content_margin(SIDE_RIGHT, inset);
+		panel->set_content_margin(SIDE_TOP, type == SpxSayBubbleType::RightSay ? 13 : inset);
+		panel->set_content_margin(SIDE_BOTTOM, think ? 32 : 27);
+		background->add_theme_style_override("panel", panel);
+		const bool right = variant->get_h_grow_direction() == Control::GROW_DIRECTION_BEGIN;
+		const Vector2 anchor = variant->get_global_position() + Vector2(right ? variant->get_size().x : 0, variant->get_size().y);
+		Ref<StyleBoxFlat> style;
+		style.instantiate();
+		style->set_content_margin(SIDE_LEFT, 4);
+		style->set_content_margin(SIDE_RIGHT, 6);
+		label->add_theme_style_override("normal", style);
+		const String word = "WelcomeTo";
+		const real_t width = Math::ceil(label->get_theme_font("font")->get_string_size(
+				word, HORIZONTAL_ALIGNMENT_LEFT, -1, label->get_theme_font_size("font_size")).x + 10);
+		REQUIRE(width > 80);
+		REQUIRE(width < 160);
+		const String wrapped = "Welcome " + word;
+		auto check_layout = [&](const String &p_text, int p_lines, real_t p_width) {
+			bubble->set_label_text(type, p_text, fixture.next_speech_sequence());
+			const Rect2 target = bubble->get_target_global_rect();
+			fixture.flush_layout();
+			CHECK(bubble->get_target_global_rect() == target);
+			CHECK(label->get_custom_minimum_size().x == doctest::Approx(p_width));
+			CHECK(label->get_text() == p_text);
+			CHECK(label->get_line_count() == p_lines);
+			CHECK(label->get_visible_line_count() == p_lines);
+			CHECK(label->get_text_overrun_behavior() == TextServer::OVERRUN_NO_TRIMMING);
+			const Rect2 rect = bubble->get_target_global_rect();
+			CHECK(background->get_global_rect() == rect);
+			CHECK(rect.size.x == p_width + 2 * inset);
+			CHECK(rect.get_end().y == anchor.y);
+			CHECK((right ? rect.get_end().x : rect.position.x) == anchor.x);
+			bubble->set_label_text(type, p_text, fixture.next_speech_sequence());
+			fixture.flush_layout();
+			CHECK(bubble->get_target_global_rect() == rect);
+		};
+		check_layout("i", 1, 30);
+		check_layout(word, 1, width);
+		check_layout("Hi\n" + word, 2, width);
+		const real_t two_line_height = label->get_custom_minimum_size().y;
+		check_layout(wrapped, 2, width);
+		CHECK(label->get_custom_minimum_size().y == two_line_height);
+		// At exactly one word's width the separating space forces a third line.
+		check_layout(word + " " + word, 2, 160);
+		CHECK(label->get_custom_minimum_size().y == two_line_height);
+		check_layout(wrapped + "\nHi", 3, width);
+		check_layout("i", 1, 30);
+	}
+}
+
+TEST_CASE("[SceneTree][SPX] Bubble minimum respects narrow viewports and offscreen initialization") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *bubble = fixture.add_uninitialized_bubble(Vector2(-200, 200), 1);
+	Label *label = fixture.label(bubble, SpxSayBubbleType::LeftSay);
+	bubble->set_label_text(SpxSayBubbleType::LeftSay, "i", fixture.next_speech_sequence());
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == 30);
+	bubble->set_position(Vector2(100, 200));
+	bubble->set_ideal_text_width(22);
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == 22);
+	bubble->set_ideal_text_width(160);
+	bubble->set_position(Vector2(450, 200));
+	fixture.flush_layout();
+	CHECK(label->get_custom_minimum_size().x < 30);
+	CHECK(label->get_custom_minimum_size().x >= 1);
+}
 
 TEST_CASE("[SceneTree][SPX] Say bubble uses a boolean text fitting policy") {
 	SpxSayBubble bubble;
@@ -270,12 +360,13 @@ TEST_CASE("[SceneTree][SPX] Text fitting leaves an offscreen anchor unchanged") 
 
 	fixture.flush_layout();
 
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	const real_t expected_width = fixture.wrapped_width(label, 160);
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 
 	SayBubbleFixture::variant(bubble, SpxSayBubbleType::LeftSay)
 			->emit_signal(SNAME("resized"));
 	fixture.flush_layout();
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 }
 
 TEST_CASE("[SceneTree][SPX] Moving an expanded bubble offscreen preserves its layout") {
@@ -789,7 +880,7 @@ TEST_CASE("[SceneTree][SPX] Changing expanded text does not restore the ideal wi
 	bubble->set_label_text(SpxSayBubbleType::LeftSay, "short",
 			fixture.next_speech_sequence());
 	SceneTree::get_singleton()->process(0);
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(60));
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(fixture.wrapped_width(label, 60)));
 
 	bubble->set_label_text(SpxSayBubbleType::LeftSay, prefix + "1",
 			fixture.next_speech_sequence());
@@ -984,10 +1075,11 @@ TEST_CASE("[SceneTree][SPX] Say bubble skips fitting in a viewport smaller than 
 
 	fixture.flush_layout();
 
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	const real_t expected_width = fixture.wrapped_width(label, 160);
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 	fixture.viewport->set_size(Size2i(10, 4));
 	fixture.flush_layout();
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 }
 
 TEST_CASE("[SceneTree][SPX] Say bubble skips fitting with a zero label scale") {
@@ -999,12 +1091,13 @@ TEST_CASE("[SceneTree][SPX] Say bubble skips fitting with a zero label scale") {
 	label->set_scale(Vector2(0, 1));
 	variant->emit_signal(SNAME("resized"));
 	fixture.flush_layout();
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	const real_t expected_width = fixture.wrapped_width(label, 160);
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 
 	label->set_scale(Vector2(1, 0));
 	variant->emit_signal(SNAME("resized"));
 	fixture.flush_layout();
-	CHECK(label->get_custom_minimum_size().x == doctest::Approx(160));
+	CHECK(label->get_custom_minimum_size().x == doctest::Approx(expected_width));
 }
 
 TEST_CASE("[SceneTree][SPX] Truncated text follows a narrower horizontal boundary") {
@@ -1369,6 +1462,21 @@ TEST_CASE("[SceneTree][SPX] Deferred promotion preserves later speech order") {
 
 	CHECK(first->get_index() == 0);
 	CHECK(blocking->get_index() == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Overlap promotion uses the tightened speech width") {
+	SayBubbleFixture fixture;
+	SpxSayBubble *source = fixture.add_uninitialized_bubble(Vector2(100, 180), 1);
+	SpxSayBubble *front = fixture.add_uninitialized_bubble(Vector2(180, 180), 1);
+	front->set_label_text(SpxSayBubbleType::LeftSay, "i", fixture.next_speech_sequence());
+	source->set_label_text(SpxSayBubbleType::LeftSay, "i", fixture.next_speech_sequence());
+	CHECK_FALSE(source->get_target_global_rect().intersects(front->get_target_global_rect()));
+	CHECK(source->get_index() < front->get_index());
+	source->set_label_text(SpxSayBubbleType::LeftSay, "WelcomeHome", fixture.next_speech_sequence());
+	CHECK(source->get_target_global_rect().intersects(front->get_target_global_rect()));
+	CHECK(source->get_index() > front->get_index());
+	fixture.flush_layout();
+	CHECK(source->get_index() > front->get_index());
 }
 
 TEST_CASE("[SceneTree][SPX] Overlap promotion uses synchronous target layout") {

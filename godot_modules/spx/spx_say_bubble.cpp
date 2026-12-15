@@ -41,6 +41,7 @@ namespace spx_say_bubble_detail
 	{
 		constexpr real_t VIEWPORT_INSET = 4.0;
 		constexpr real_t MINIMUM_TEXT_WIDTH = 1.0;
+		constexpr real_t NORMAL_MINIMUM_TEXT_WIDTH = 30.0;
 		constexpr real_t DEFAULT_IDEAL_TEXT_WIDTH = 160.0;
 		constexpr real_t FULL_DISPLAY_RECOVERY_MARGIN = 4.0;
 		constexpr real_t PARTIAL_LAYOUT_GROW_HYSTERESIS = 8.0;
@@ -72,6 +73,7 @@ namespace spx_say_bubble_detail
 		{
 			int total_line_count = 0;
 			int fitting_line_count = 0;
+			real_t max_line_width = 0.0;
 			real_t full_text_height = 0.0;
 			real_t fitting_text_height = 0.0;
 		};
@@ -202,10 +204,11 @@ namespace spx_say_bubble_detail
 							}
 						}
 
-						const real_t line_height = empty_paragraphs[index]
-								? font->get_height(font_size)
-								: paragraph->get_line_size(line).y;
-						height += MAX((real_t)1.0, line_height) +
+						const Size2 line_size = empty_paragraphs[index]
+								? Size2(0, font->get_height(font_size))
+								: paragraph->get_line_size(line);
+						result.max_line_width = MAX(result.max_line_width, line_size.x + style_size.x);
+						height += MAX((real_t)1.0, line_size.y) +
 								  config::LINE_HEIGHT_ROUNDING_GUARD;
 						++result.total_line_count;
 
@@ -337,15 +340,16 @@ namespace spx_say_bubble_detail
 					p_label->set_custom_minimum_size(minimum_size);
 					changed = true;
 				}
-				if (changed)
-				{
-					p_label->update_minimum_size();
-				}
-
 				if (!p_label->get_size().is_equal_approx(size))
 				{
 					p_label->set_size(size);
 					changed = true;
+				}
+				if (changed)
+				{
+					// set_size() can cache the text height at the old width.
+					// Invalidate it before the parent reads its combined minimum.
+					p_label->update_minimum_size();
 				}
 				return changed;
 			}
@@ -442,7 +446,6 @@ namespace spx_say_bubble_detail
 			Label *label = nullptr;
 			String text;
 			bool fit_to_viewport = true;
-			bool prefer_natural_width = false;
 			bool has_viewport_space = false;
 			bool preserve_layout_without_viewport = false;
 			real_t available_text_width = 0.0;
@@ -868,8 +871,6 @@ void SpxSayBubble::Internal::perform_layout()
 	request.label = label;
 	request.text = has_content ? current_text : label->get_text();
 	request.fit_to_viewport = fit_text_to_viewport;
-	request.prefer_natural_width =
-		type_index >= static_cast<int>(SpxSayBubbleType::LeftThink);
 	request.preserve_layout_without_viewport =
 		!content_pending && !offscreen_layout_initialization_pending;
 	request.authored_minimum_height =
@@ -1042,20 +1043,30 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 	result.label.overrun_behavior = TextServer::OVERRUN_NO_TRIMMING;
 	text_layout::TextMeasurer word_measurer(
 		p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
-	const real_t preferred_width = p_request.prefer_natural_width
-			? MIN(ideal_text_width,
-				MAX(config::MINIMUM_TEXT_WIDTH,
-					word_measurer.get_non_wrapped_width()))
-			: ideal_text_width;
+	const real_t preferred_width = ideal_text_width;
+	const auto complete_size = [&](real_t p_width, const text_layout::LineMeasurement &p_layout) -> Size2 {
+		const real_t candidate = MAX(MIN(config::NORMAL_MINIMUM_TEXT_WIDTH, preferred_width),
+			Math::ceil(p_layout.max_line_width));
+		if (p_layout.total_line_count > 0 && candidate < p_width)
+		{
+			// Measure all paragraphs without trimming or a line limit. A narrower
+			// width can introduce another break even when every glyph fits.
+			const text_layout::LineMeasurement trial = word_measurer.measure(candidate);
+			if (trial.total_line_count == p_layout.total_line_count &&
+				trial.full_text_height <= p_layout.full_text_height &&
+				trial.max_line_width <= candidate)
+			{
+				return Size2(candidate, MAX(p_request.authored_minimum_height, trial.full_text_height));
+			}
+		}
+		return Size2(p_width, MAX(p_request.authored_minimum_height, p_layout.full_text_height));
+	};
 
 	if (!p_request.has_viewport_space)
 	{
+		result.label.size = complete_size(preferred_width, word_measurer.measure(preferred_width));
 		result.label.minimum_size =
-			Size2(preferred_width, p_request.authored_minimum_height);
-		result.label.size = Size2(
-			preferred_width,
-			MAX(p_request.authored_minimum_height,
-				word_measurer.measure_text_height(preferred_width)));
+			Size2(result.label.size.x, p_request.authored_minimum_height);
 		previous_layout_valid = false;
 		return result;
 	}
@@ -1133,10 +1144,7 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 
 	if (word_measurement.full_text_height <= available_height + CMP_EPSILON)
 	{
-		result.label.minimum_size = Size2(
-			target_width,
-			MAX(p_request.authored_minimum_height,
-				word_measurement.full_text_height));
+		result.label.minimum_size = complete_size(target_width, word_measurement);
 		result.truncated = false;
 	}
 	else
@@ -1168,6 +1176,7 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 	result.label.size = result.label.minimum_size;
 	previous_layout_valid = true;
 	previous_text = p_request.text;
+	// Recovery margins track the fitting width, independent of the final label size.
 	previous_width = target_width;
 	previous_truncated = result.truncated;
 	return result;
