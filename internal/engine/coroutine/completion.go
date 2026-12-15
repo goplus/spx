@@ -1,18 +1,14 @@
 package coroutine
 
-import (
-	"sync"
-	"sync/atomic"
-)
+import "sync"
 
 // completion owns a one-shot signal and its managed waiters.
 // It must be initialized with newCompletion and not copied after first use.
 type completion struct {
-	done      chan struct{}
-	completed atomic.Bool
-	mu        sync.Mutex
-	closed    bool
-	threads   map[Thread]struct{}
+	done    chan struct{}
+	mu      sync.Mutex
+	closed  bool
+	threads map[Thread]struct{}
 }
 
 func newCompletion() completion {
@@ -50,7 +46,6 @@ func (p *completion) complete() map[Thread]struct{} {
 		return nil
 	}
 	p.closed = true
-	p.completed.Store(true)
 	close(p.done)
 	waiters := p.threads
 	p.threads = nil

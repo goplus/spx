@@ -77,7 +77,8 @@ type Scheduler struct {
 	schedulerCond  *sync.Cond
 	*runnableState                   // Published scripts and cancellation cleanup.
 	waitBatch      waitBatch         // Unpublished batch; guarded by schedulerMu.
-	inlineLoop     inlineLoop        // guarded by schedulerMu
+	inlineLoop     inlineLoop        // Guarded by schedulerMu.
+	loopBudget     loopBudget        // Guarded by schedulerMu.
 	selectedThread Thread            // Scheduler permit owner; may still be waiting for runMu.
 	mainCalls      []*mainThreadCall // Engine calls, served in reverse arrival order.
 	currentJobs    waitQueue
@@ -85,10 +86,6 @@ type Scheduler struct {
 	roundJobs      waitQueue
 	redrawFrame    atomic.Int64
 	scriptRound    atomic.Uint64
-
-	workBudget       atomic.Int64 // adaptive non-redraw budget in nanoseconds (0 => loopWorkBudget)
-	clippedWorkCarry atomic.Int64 // elapsed work from a single preceding clipped non-redraw frame
-	clippedStreak    atomic.Int32 // consecutive frames clipped by workDeadline without redraw
 
 	nextThreadID atomic.Int64
 
@@ -195,9 +192,7 @@ func (p *Scheduler) yield(me Thread) {
 		runtime.Gosched()
 	}
 	p.acquire(me)
-	if me.stopped.Load() {
-		panic(ErrAbortThread)
-	}
+	me.checkStopped()
 }
 
 // acquire consumes the scheduler's permit, then takes exclusive script access.

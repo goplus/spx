@@ -17,6 +17,7 @@
 package coroutine
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -25,10 +26,22 @@ import (
 	"github.com/goplus/spx/v4/internal/core/clock"
 )
 
-func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
+func newLoopScheduler(t *testing.T) *Scheduler {
+	t.Helper()
 	scheduler := New(nil)
 	clock.Start()
 	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	return scheduler
+}
+
+func stepLoopFrame(s *Scheduler) time.Duration {
+	clock.Update(1.0/clock.DefaultFPS, clock.DefaultFPS)
+	s.Update()
+	return s.currentLoopBudget()
+}
+
+func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
+	scheduler := newLoopScheduler(t)
 	iterations := 0
 	th := scheduler.Create(nil, func(me Thread) {
 		for {
@@ -42,17 +55,14 @@ func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
 		t.Fatalf("iterations = %d, stopped = %v", iterations, th.Stopped())
 	}
 	previous := iterations
-	clock.Update(1.0/30, 30)
-	scheduler.Update()
+	stepLoopFrame(scheduler)
 	if iterations <= previous || th.Stopped() {
 		t.Fatalf("script did not continue after budget: %d -> %d", previous, iterations)
 	}
 }
 
 func TestScriptRoundAdvancesForSameFrameLoopRounds(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	var rounds []uint64
 	th := scheduler.Create(nil, func(me Thread) {
@@ -70,9 +80,7 @@ func TestScriptRoundAdvancesForSameFrameLoopRounds(t *testing.T) {
 }
 
 func TestNextRoundWaitDoesNotAdmitRound(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	resumed := false
 	th := scheduler.Create(nil, func(me Thread) {
@@ -93,9 +101,7 @@ func TestNextRoundWaitDoesNotAdmitRound(t *testing.T) {
 }
 
 func TestLoopContinuationAdmitsPassiveRoundWait(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	passiveResumed := false
 	passive := scheduler.Create(nil, func(me Thread) {
@@ -153,126 +159,77 @@ func TestRunBetweenScriptsSkipsCanceledMainThreadCall(t *testing.T) {
 
 func TestAdaptiveLoopBudgetCompletesSplitRedrawInSingleFrame(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		scheduler := New(nil)
-		clock.Start()
-		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
-
-		var completedFrames []int64
-		th := scheduler.Create("sim", func(me Thread) {
-			// Yield once so the script starts cleanly inside Update.
-			scheduler.YieldLoopFor(me)
-			for range 3 {
-				// 35ms of non-redraw loop work across 7 iterations, then redraw.
-				for range 7 {
+		s := newLoopScheduler(t)
+		var frames []int64
+		th := s.Create(nil, func(me Thread) {
+			s.WaitNextFrameFor(me)
+			// Three 35 ms cycles followed by one light redraw.
+			for _, steps := range []int{7, 7, 7, 1} {
+				for range steps {
 					time.Sleep(5 * time.Millisecond)
-					scheduler.YieldLoopFor(me)
+					s.YieldLoopFor(me)
 				}
-				scheduler.RequestRedraw()
-				completedFrames = append(completedFrames, clock.Frame())
-				scheduler.YieldLoopFor(me)
+				s.RequestRedraw()
+				frames = append(frames, clock.Frame())
+				s.YieldLoopFor(me)
 			}
 		})
-		scheduler.JoinFirstSlice(th)
+		s.JoinFirstSlice(th)
 
-		// Frame 1: hits the 25ms base budget without redrawing.
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if len(completedFrames) != 0 {
-			t.Fatalf("first cycle completed in frame 1: %v", completedFrames)
+		if got := stepLoopFrame(s); got != loopWorkBudget {
+			t.Fatalf("first clipped frame changed budget to %v", got)
 		}
-
-		// Frame 2: finishes remaining 10ms + redraws; budget adapts to cover ~35ms.
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if len(completedFrames) != 1 || completedFrames[0] != 2 {
-			t.Fatalf("first cycle redraw frames = %v, want [2]", completedFrames)
+		expanded := stepLoopFrame(s)
+		if expanded <= loopWorkBudget || expanded > maxAdaptiveLoopBudget {
+			t.Fatalf("budget after split redraw = %v", expanded)
 		}
-		if got := scheduler.currentLoopBudget(); got <= loopWorkBudget || got > maxAdaptiveLoopBudget {
-			t.Fatalf("adapted budget = %v, want (%v, %v]", got, loopWorkBudget, maxAdaptiveLoopBudget)
+		stepLoopFrame(s)
+		stepLoopFrame(s)
+		if got := stepLoopFrame(s); got <= loopWorkBudget || got >= expanded {
+			t.Fatalf("light redraw should gradually reduce %v, got %v", expanded, got)
 		}
-
-		// Frame 3 & 4: subsequent 35ms cycles each complete in a single engine frame.
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if len(completedFrames) != 3 || completedFrames[1] != 3 || completedFrames[2] != 4 {
-			t.Fatalf("completed redraw frames = %v, want [2 3 4]", completedFrames)
+		if !slices.Equal(frames, []int64{2, 3, 4, 5}) {
+			t.Fatalf("redraw frames = %v, want [2 3 4 5]", frames)
 		}
-
-		// Idle frame resets adaptive budget back to base 25ms.
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
+		if got := stepLoopFrame(s); got != loopWorkBudget {
 			t.Fatalf("idle budget = %v, want %v", got, loopWorkBudget)
 		}
 	})
 }
 
-func TestAdaptiveLoopBudgetStaysBaseForNonDrawingLoops(t *testing.T) {
+func TestAdaptiveLoopBudgetRequiresSingleClipThenRedraw(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		scheduler := New(nil)
-		clock.Start()
-		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
-
-		th := scheduler.Create("spin", func(me Thread) {
-			scheduler.YieldLoopFor(me)
-			for {
-				time.Sleep(5 * time.Millisecond)
-				scheduler.YieldLoopFor(me)
+		s := newLoopScheduler(t)
+		th := s.Create(nil, func(me Thread) {
+			clip := func() {
+				time.Sleep(maxAdaptiveLoopBudget)
+				s.YieldLoopFor(me)
 			}
+			redraw := func() {
+				s.RequestRedraw()
+				s.YieldLoopFor(me)
+			}
+			s.WaitNextFrameFor(me)
+			clip()
+			s.WaitNextFrameFor(me) // A gap discards the clipped frame.
+			redraw()
+			clip()
+			redraw() // The combined work exceeds the ceiling.
+			for range 4 {
+				clip()
+			}
+			redraw() // A redraw after multiple clips must not expand the budget.
 		})
-		scheduler.JoinFirstSlice(th)
+		s.JoinFirstSlice(th)
 
-		for range 4 {
-			clock.Update(1.0/30, 30)
-			scheduler.Update()
-			if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
-				t.Fatalf("non-drawing loop expanded budget to %v, want %v", got, loopWorkBudget)
+		for frame := 1; frame <= 10; frame++ {
+			want := loopWorkBudget
+			if frame == 5 || frame == 6 {
+				want = maxAdaptiveLoopBudget
 			}
-		}
-	})
-}
-
-func TestAdaptiveLoopBudgetRevertsAfterConsecutiveClippedFrames(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		scheduler := New(nil)
-		clock.Start()
-		t.Cleanup(func() { scheduler.RunAfterStop(nil) })
-
-		draw := true
-		th := scheduler.Create("switch", func(me Thread) {
-			scheduler.YieldLoopFor(me)
-			for {
-				for range 7 {
-					time.Sleep(5 * time.Millisecond)
-					scheduler.YieldLoopFor(me)
-				}
-				if draw {
-					scheduler.RequestRedraw()
-					scheduler.YieldLoopFor(me)
-				}
+			if got := stepLoopFrame(s); got != want {
+				t.Fatalf("budget after frame %d = %v, want %v", frame, got, want)
 			}
-		})
-		scheduler.JoinFirstSlice(th)
-
-		// Frame 1 (clipped) + Frame 2 (redraw) -> expands budget.
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if got := scheduler.currentLoopBudget(); got <= loopWorkBudget {
-			t.Fatalf("expected expanded budget after split redraw, got %v", got)
-		}
-
-		// Switch to non-drawing loop: two consecutive clipped frames revert to base 25ms.
-		draw = false
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		clock.Update(1.0/30, 30)
-		scheduler.Update()
-		if got := scheduler.currentLoopBudget(); got != loopWorkBudget {
-			t.Fatalf("budget after consecutive clipped non-redraw frames = %v, want %v", got, loopWorkBudget)
 		}
 	})
 }

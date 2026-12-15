@@ -70,22 +70,14 @@ func (p *Scheduler) Update() {
 	p.finishStats(&stats, start, gcStatsBefore)
 }
 
-func (p *Scheduler) currentLoopBudget() time.Duration {
-	if budget := time.Duration(p.workBudget.Load()); budget > loopWorkBudget {
-		return budget
-	}
-	return loopWorkBudget
-}
-
 func (p *Scheduler) beginUpdate() (UpdateStats, updateState) {
 	start := time.Now()
-	budget := p.currentLoopBudget()
 	state := updateState{
 		frame:            clock.Frame(),
 		levelTime:        clock.TimeSinceLevelLoad(),
 		watchdogDeadline: p.updateWatchdogNow().Add(updateWatchdogTimeout),
 		workStart:        start,
-		workDeadline:     start.Add(budget),
+		workDeadline:     start.Add(p.currentLoopBudget()),
 	}
 	return UpdateStats{InitTime: elapsedMillis(start)}, state
 }
@@ -125,62 +117,7 @@ updateLoop:
 
 	stats.LoopTime = elapsedMillis(start)
 	stats.LoopIterations = iterations
-	p.adjustLoopBudget(state)
-	p.promoteDeferredJobs(stats)
-}
-
-func (p *Scheduler) adjustLoopBudget(state *updateState) {
-	const adaptiveBudgetMargin = 4 * time.Millisecond
-	now := time.Now()
-	elapsed := now.Sub(state.workStart)
-	redrew := p.redrawFrame.Load() == state.frame
-	clipped := !redrew && !now.Before(state.workDeadline) && p.hasLoopContinuation()
-	streak := p.clippedStreak.Load()
-	carry := time.Duration(p.clippedWorkCarry.Load())
-
-	switch {
-	case redrew:
-		if streak == 1 && carry > 0 {
-			needed := min(max(carry+elapsed+adaptiveBudgetMargin, loopWorkBudget), maxAdaptiveLoopBudget)
-			p.workBudget.Store(int64(needed))
-		} else if streak == 0 {
-			if cur := p.currentLoopBudget(); cur > loopWorkBudget {
-				target := max(elapsed+adaptiveBudgetMargin, loopWorkBudget)
-				if target < cur {
-					next := max(loopWorkBudget, cur-(cur-target)/4)
-					p.workBudget.Store(int64(next))
-				}
-			}
-		}
-		if streak != 0 {
-			p.clippedStreak.Store(0)
-		}
-		if carry != 0 {
-			p.clippedWorkCarry.Store(0)
-		}
-	case clipped:
-		nextStreak := streak + 1
-		p.clippedStreak.Store(nextStreak)
-		if nextStreak == 1 {
-			p.clippedWorkCarry.Store(int64(min(elapsed, maxAdaptiveLoopBudget)))
-			return
-		}
-		// Two or more consecutive clipped frames without redraw (for example, an
-		// infinite non-drawing loop or work exceeding maxAdaptiveLoopBudget):
-		// revert immediately to the base 25ms budget to preserve responsiveness.
-		p.workBudget.Store(int64(loopWorkBudget))
-		p.clippedWorkCarry.Store(0)
-	default:
-		if streak != 0 {
-			p.clippedStreak.Store(0)
-		}
-		if carry != 0 {
-			p.clippedWorkCarry.Store(0)
-		}
-		if p.currentLoopBudget() > loopWorkBudget {
-			p.workBudget.Store(int64(loopWorkBudget))
-		}
-	}
+	p.finishUpdateLoop(stats, state)
 }
 
 func (p *Scheduler) nextUpdateAction(state *updateState, stats *UpdateStats) (updateAction, *mainThreadCall) {
@@ -272,11 +209,14 @@ func (p *Scheduler) stageWaitJobLocked(stats *UpdateStats, job *waitJob) {
 	batch.runnable.markPendingLocked(job.thread)
 }
 
-func (p *Scheduler) promoteDeferredJobs(stats *UpdateStats) {
+func (p *Scheduler) finishUpdateLoop(stats *UpdateStats, state *updateState) {
 	start := time.Now()
+	redrew := p.redrawFrame.Load() == state.frame
+	clipped := !redrew && !start.Before(state.workDeadline) && p.hasLoopContinuation()
 	p.deferredJobs.appendFrom(&p.roundJobs)
 	// The ready queue orders scripts after the whole wait batch is scanned.
 	p.schedulerMu.Lock()
+	p.loopBudget.adjust(start.Sub(state.workStart), redrew, clipped)
 	p.revokeLoopLocked()
 	stats.DeferredCount = p.deferredJobs.len() + p.waitBatch.deferredJobs.len() + p.waitBatch.roundJobs.len()
 	p.currentJobs.appendFrom(&p.deferredJobs)

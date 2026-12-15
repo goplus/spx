@@ -113,6 +113,12 @@ func (th Thread) Stopped() bool {
 	return th.stopped.Load()
 }
 
+func (th Thread) checkStopped() {
+	if th.Stopped() {
+		panic(ErrAbortThread)
+	}
+}
+
 // Cancel requests a stop and wakes the thread if it is suspended.
 func (th Thread) Cancel() {
 	th.suspendMu.Lock()

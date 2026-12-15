@@ -1,15 +1,13 @@
 package coroutine
 
 import (
+	"slices"
 	"testing"
-
-	"github.com/goplus/spx/v4/internal/core/clock"
+	"time"
 )
 
 func TestSoloLoopRespectsRedrawAndStop(t *testing.T) {
-	s := New(nil)
-	clock.Start()
-	t.Cleanup(func() { s.RunAfterStop(nil) })
+	s := newLoopScheduler(t)
 	var resumed, redrawn, afterStop bool
 	th := s.Create(nil, func(me Thread) {
 		s.YieldLoopFor(me)
@@ -26,17 +24,14 @@ func TestSoloLoopRespectsRedrawAndStop(t *testing.T) {
 	if !resumed || redrawn || afterStop {
 		t.Fatalf("resume=%v redraw=%v canceled=%v", resumed, redrawn, afterStop)
 	}
-	clock.Update(1.0/30, 30)
-	s.Update()
+	stepLoopFrame(s)
 	if !redrawn || afterStop {
 		t.Fatalf("redraw=%v canceled=%v", redrawn, afterStop)
 	}
 }
 
 func TestSoloLoopDoesNotSkipReadyPeer(t *testing.T) {
-	s := New(nil)
-	clock.Start()
-	t.Cleanup(func() { s.RunAfterStop(nil) })
+	s := newLoopScheduler(t)
 	var order []int
 	for _, id := range []int{1, 2} {
 		th := s.Create(nil, func(me Thread) {
@@ -48,12 +43,40 @@ func TestSoloLoopDoesNotSkipReadyPeer(t *testing.T) {
 		s.JoinFirstSlice(th)
 	}
 	s.Update()
-	if len(order) != 8 {
-		t.Fatalf("missing iterations: %v", order)
+	if !slices.Equal(order, []int{1, 2, 1, 2, 1, 2, 1, 2}) {
+		t.Fatalf("round order %v", order)
 	}
-	for i, id := range order {
-		if id != i%2+1 {
-			t.Fatalf("round order %v", order)
-		}
+}
+
+func TestSoloLoopPreservesFirstSliceDuringInterruptedScan(t *testing.T) {
+	s := newLoopScheduler(t)
+	var order []string
+	older := s.Create(nil, func(me Thread) {
+		s.WaitYield(me)
+		order = append(order, "older")
+	})
+	s.JoinFirstSlice(older)
+	s.RunBetweenScripts(func() {})
+	expireUpdateAtFirstCheckpoint(s)
+	s.Update()
+	s.updateWatchdogNow = time.Now
+	if !s.waitBatch.active {
+		t.Fatal("expected an unpublished wait batch")
+	}
+
+	// A newly created script may run before the suspended batch is published.
+	// Its first loop edge still has to wake first-slice waiters and yield.
+	fresh := s.Create(nil, func(me Thread) {
+		order = append(order, "first")
+		s.YieldLoopFor(me)
+		order = append(order, "next")
+	})
+	s.JoinFirstSlice(fresh)
+	if !slices.Equal(order, []string{"first"}) {
+		t.Fatalf("first slice order = %v", order)
+	}
+	s.Update()
+	if !slices.Equal(order, []string{"first", "older", "next"}) {
+		t.Fatalf("resumed order = %v", order)
 	}
 }

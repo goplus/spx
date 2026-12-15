@@ -8,8 +8,9 @@ import (
 )
 
 // A loop iteration can be resumed in place if publishing its next round
-// would immediately select the same script. Only Update can issue a permit,
-// after draining the wait batch. Blocking the script revokes that permit.
+// would immediately select the same script. Only Update grants a permit, to
+// a script from the published wait batch. Enqueuing that wait already
+// completed its first slice under schedulerMu.
 type inlineLoop struct {
 	owner    Thread
 	frame    int64
@@ -30,31 +31,23 @@ func (p *Scheduler) revokeLoopLocked() { p.inlineLoop.owner = nil }
 func (p *Scheduler) resumeLoop(me Thread) bool {
 	p.requireCurrent(me)
 	p.requireCanWait()
-	// First admission has completion waiters. Publish it normally.
-	if !me.firstSlice.completed.Load() {
+	p.schedulerMu.Lock()
+	permit := &p.inlineLoop
+	if permit.owner != me || len(p.pendingExecution) != 1 || p.currentJobs.len() != 0 || len(p.mainCalls) != 0 ||
+		me.stopAtNextYield.Load() || me.Stopped() || permit.frame != clock.Frame() ||
+		p.redrawFrame.Load() == permit.frame || time.Until(permit.deadline) <= 0 {
+		p.schedulerMu.Unlock()
 		return false
 	}
-	p.schedulerMu.Lock()
-	permit := p.inlineLoop
-	ok := permit.owner == me && p.selectedThread == me && len(p.pendingExecution) == 1 &&
-		!p.waitBatch.active && p.currentJobs.len() == 0 && len(p.mainCalls) == 0 &&
-		!me.stopAtNextYield.Load() && !me.canceled() && permit.frame == clock.Frame() &&
-		p.redrawFrame.Load() != permit.frame && time.Until(permit.deadline) > 0
-	var gosched bool
-	if ok {
-		p.inlineLoop.rounds++
-		gosched = p.inlineLoop.rounds&15 == 0
-		p.scriptRound.Add(1)
-	}
+	permit.rounds++
+	gosched := permit.rounds%16 == 0
+	p.scriptRound.Add(1)
 	p.schedulerMu.Unlock()
-	if ok {
-		if gosched {
-			// Workers and cancellation still get a chance to run on single-threaded WebAssembly.
-			runtime.Gosched()
-		}
-		if me.stopped.Load() {
-			panic(ErrAbortThread)
-		}
+
+	if gosched {
+		// Give workers a chance to run on single-threaded WebAssembly.
+		runtime.Gosched()
 	}
-	return ok
+	me.checkStopped()
+	return true
 }
