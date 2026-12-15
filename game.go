@@ -163,18 +163,6 @@ func (p *Game) Dayssince2000() float64 {
 	return time.Since(base).Hours() / 24
 }
 
-// Dialog.
-func (p *Game) Ask(question any) {
-	p.ask(nil, question)
-}
-
-func (p *Game) Answer() string {
-	if answer := p.dialogState.answer.Load(); answer != nil {
-		return *answer
-	}
-	return ""
-}
-
 func (p *Game) initGame(sprites []Sprite) *Game {
 	costumeSizeCache.Clear()
 	if err := p.attachPreparedInputSession(); err != nil {
@@ -205,6 +193,18 @@ func (p *Game) baseGame() *Game {
 	return p
 }
 
+// Dialog.
+func (p *Game) Ask(question any) {
+	p.ask(nil, question)
+}
+
+func (p *Game) Answer() string {
+	if answer := p.dialogState.answer.Load(); answer != nil {
+		return *answer
+	}
+	return ""
+}
+
 // The asking script owns its turn until it returns or unwinds on cancellation.
 func (p *Game) ask(sprite *SpriteImpl, question any) {
 	message := dialogText(question)
@@ -227,16 +227,11 @@ func (p *Game) ask(sprite *SpriteImpl, question any) {
 		}
 	}
 	defer scheduler.CleanupMainThread(func() {
-		defer dialog.release(turn)
+		defer dialog.releaseTurn(turn)
 		finish(nil)
 	})
-	engine.WaitMainThread(func() {
-		dialog.turns = append(dialog.turns, turn)
-		if len(dialog.turns) == 1 {
-			turn.Open()
-		}
-	})
-	turn.Wait()
+
+	dialog.waitTurn(turn)
 	engine.WaitMainThread(func() {
 		if dialog.AskPanel == nil {
 			dialog.AskPanel = ui.NewUiAsk()
@@ -256,7 +251,18 @@ func (p *Game) ask(sprite *SpriteImpl, question any) {
 	}
 }
 
-func (p *gameDialogState) release(turn *coroutine.Latch) {
+func (p *gameDialogState) waitTurn(turn *coroutine.Latch) {
+	var queued bool
+	engine.WaitMainThread(func() {
+		queued = len(p.turns) != 0
+		p.turns = append(p.turns, turn)
+	})
+	if queued {
+		turn.Wait()
+	}
+}
+
+func (p *gameDialogState) releaseTurn(turn *coroutine.Latch) {
 	index := slices.Index(p.turns, turn)
 	if index < 0 { // Canceled before reaching the engine thread.
 		return

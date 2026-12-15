@@ -3212,22 +3212,32 @@ func setupQueuedAskTest(t *testing.T) (*askTestUiMgr, *coroutine.Scheduler) {
 }
 
 func TestAskWaitsForAnswerAcrossFrames(t *testing.T) {
-	mgr, currentScheduler := setupQueuedAskTest(t)
-	game := &Game{}
-	game.scene.init()
+	mgr, current := setupQueuedAskTest(t)
+	game, sprite, bubble := newBubbleTestSprite()
 	answered := false
-	thread := currentScheduler.Create(game, func(coroutine.Thread) { game.Ask("later?"); answered = true })
-	currentScheduler.JoinFirstSlice(thread)
+	active := current.Create(game, func(coroutine.Thread) { game.Ask("later?"); answered = true })
+	current.JoinFirstSlice(active)
 	if answered || game.dialogState.AskPanel == nil || !mgr.visible[mgr.askRoot] {
 		t.Fatal("Ask did not suspend while displaying its question")
 	}
+
+	// Cancellation before the engine enqueues a turn must leave the owner alone.
+	canceled := current.Create(sprite, func(me coroutine.Thread) {
+		me.Cancel()
+		sprite.Ask("canceled")
+		t.Error("canceled Ask returned")
+	})
+	current.Join(canceled)
+	if !mgr.visible[mgr.askRoot] || bubble.textObj != nil || len(game.dialogState.turns) != 1 {
+		t.Fatal("a canceled question disturbed the active prompt")
+	}
 	game.dialogState.AskPanel.OnCheck("later answer")
 	clock.Update(1.0/30, 30)
-	currentScheduler.Update()
-	if !answered || game.Answer() != "later answer" {
-		t.Fatalf("Ask resumed=%v, answer=%q", answered, game.Answer())
+	current.Update()
+	if !answered || game.Answer() != "later answer" || len(game.dialogState.turns) != 0 {
+		t.Fatalf("Ask resumed=%v, answer=%q, pending=%d", answered, game.Answer(), len(game.dialogState.turns))
 	}
-	currentScheduler.Join(thread)
+	current.Join(active)
 }
 
 func TestAskQueuesStageAndSpriteQuestions(t *testing.T) {
@@ -3248,7 +3258,9 @@ func TestAskQueuesStageAndSpriteQuestions(t *testing.T) {
 	}
 	ask("first", game.Ask)
 	stale := game.dialogState.AskPanel.OnCheck
+	sprite.spriteState.isVisible = false
 	ask("second", sprite.Ask)
+	sprite.spriteState.isVisible = true // Placement is decided when the question reaches the front.
 	canceled := ask("canceled", game.Ask)
 	ask("third", game.Ask)
 	canceled.Cancel()
