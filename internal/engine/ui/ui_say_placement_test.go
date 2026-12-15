@@ -86,6 +86,19 @@ func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 	}
 }
 
+func TestThinkBubbleOutlinesMatchDefaultMonitor(t *testing.T) {
+	monitor := parseMonitorScene(t, readUITemplateScene(t, "UiMonitor"))
+	frame := monitorSceneResource(t, monitor, monitor.nodes["BG"], "theme_override_styles/panel")
+	want := monitorSceneProperty(frame, "border_color")
+
+	say := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
+	for _, path := range []string{"VLThink/BG", "VLThink/HC/Tail", "VRThink/BG", "VRThink/HC/Tail"} {
+		if got := monitorSceneProperty(say.nodes[path], "outline_color"); got != want {
+			t.Errorf("%s outline = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestSayBubblePlacementResolvesAnchorDirectionAndScale(t *testing.T) {
 	say := newSayBubblePlacement(
 		mathf.NewVec2(480, 360),

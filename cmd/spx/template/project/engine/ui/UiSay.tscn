@@ -74,6 +74,7 @@ grow_vertical = 0
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
+outline_color = Color(0.654902, 0.694118, 0.733333, 1)
 theme_override_constants/margin_left = 32
 theme_override_constants/margin_top = 32
 theme_override_constants/margin_right = 32
@@ -100,6 +101,7 @@ mouse_filter = 2
 [node name="Tail" type="SpxThinkTail" parent="VLThink/HC"]
 layout_mode = 2
 mouse_filter = 2
+outline_color = Color(0.654902, 0.694118, 0.733333, 1)
 mirrored = true
 
 [node name="VRThink" type="VBoxContainer" parent="."]
@@ -119,6 +121,7 @@ grow_vertical = 0
 layout_mode = 2
 mouse_filter = 2
 theme = ExtResource("4_ng6xm")
+outline_color = Color(0.654902, 0.694118, 0.733333, 1)
 theme_override_constants/margin_left = 32
 theme_override_constants/margin_top = 32
 theme_override_constants/margin_right = 32
@@ -146,3 +149,4 @@ alignment = 2
 [node name="Tail" type="SpxThinkTail" parent="VRThink/HC"]
 layout_mode = 2
 mouse_filter = 2
+outline_color = Color(0.654902, 0.694118, 0.733333, 1)
