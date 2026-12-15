@@ -48,7 +48,9 @@ func (p *Scheduler) WaitNextFrameFor(me Thread) {
 
 // YieldLoopFor yields until the next eligible script round.
 func (p *Scheduler) YieldLoopFor(me Thread) {
-	p.yieldAtFrame(me, waitLoop)
+	if !p.resumeLoop(me) {
+		p.yieldAtFrame(me, waitLoop)
+	}
 }
 
 // YieldToNextRoundFor waits for the next frame or a round admitted by a loop continuation.

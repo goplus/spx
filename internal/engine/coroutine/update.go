@@ -203,6 +203,7 @@ func (p *Scheduler) nextUpdateAction(state *updateState, stats *UpdateStats) (up
 		p.runnableState, batch.runnable = batch.runnable, p.runnableState
 		batch.active = false
 		p.scheduleLocked()
+		p.permitLoopLocked(state)
 		stats.WaitTime += elapsedMillis(start)
 		return updateRetry, nil
 	}
@@ -276,6 +277,7 @@ func (p *Scheduler) promoteDeferredJobs(stats *UpdateStats) {
 	p.deferredJobs.appendFrom(&p.roundJobs)
 	// The ready queue orders scripts after the whole wait batch is scanned.
 	p.schedulerMu.Lock()
+	p.revokeLoopLocked()
 	stats.DeferredCount = p.deferredJobs.len() + p.waitBatch.deferredJobs.len() + p.waitBatch.roundJobs.len()
 	p.currentJobs.appendFrom(&p.deferredJobs)
 	p.schedulerMu.Unlock()
