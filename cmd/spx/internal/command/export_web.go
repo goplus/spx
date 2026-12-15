@@ -39,7 +39,6 @@ const (
 )
 
 type minigamePaths struct {
-	workDir   string
 	engineDir string
 	jsDir     string
 	rawWebDir string
@@ -58,17 +57,15 @@ func (cmd *CmdTool) ExportTemplateWeb() error {
 
 // ExportWeb exports the project for the standard web runtime.
 func (cmd *CmdTool) ExportWeb() error {
-	if err := cmd.exportWebCommon(webNormalMode); err != nil {
-		return err
-	}
-	return cmd.copyWebOverlay(webNormalMode, cmd.WebDir)
+	return cmd.exportWebMode(webNormalMode)
 }
 
 // ExportWebWorker exports the project for the worker-based web runtime.
 func (cmd *CmdTool) ExportWebWorker() error {
-	if err := cmd.exportWebCommon(webWorkerMode); err != nil {
-		return err
-	}
+	return cmd.exportWebMode(webWorkerMode)
+}
+
+func (cmd *CmdTool) prepareWebWorker() error {
 	extDir := filepath.Join(cmd.WebDir, "__"+webWorkerMode)
 	defer func() {
 		_ = os.RemoveAll(extDir)
@@ -86,10 +83,14 @@ func (cmd *CmdTool) ExportWebWorker() error {
 
 // ExportMinigame exports the project for the minigame runtime.
 func (cmd *CmdTool) ExportMinigame() error {
-	if err := cmd.exportWebCommon(webMinigameMode); err != nil {
+	if err := cmd.exportWebMode(webMinigameMode); err != nil {
 		return err
 	}
+	cmd.openWeChatDevTools(cmd.WebDir)
+	return nil
+}
 
+func (cmd *CmdTool) prepareMinigame() error {
 	buildMode := cmd.Args.Build
 	paths, err := cmd.prepareMinigameWorkspace()
 	if err != nil {
@@ -98,25 +99,12 @@ func (cmd *CmdTool) ExportMinigame() error {
 	if err := cmd.prepareMinigameEngineAssets(paths, buildMode); err != nil {
 		return err
 	}
-	if err := cmd.finalizeMinigameJS(paths, buildMode != "fast"); err != nil {
-		return err
-	}
-	cmd.openWeChatDevTools(paths.workDir)
-	return nil
+	return cmd.finalizeMinigameJS(paths, buildMode != "fast")
 }
 
-// ExportMiniprogram exports the project for the miniprogram runtime.
+// ExportMiniprogram exports the project for the mini program runtime.
 func (cmd *CmdTool) ExportMiniprogram() error {
-	if err := cmd.exportWebCommon(webMiniprogramMode); err != nil {
-		return err
-	}
-	if err := cmd.copyWebOverlay(webMiniprogramMode, cmd.WebDir); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(filepath.Join(cmd.WebDir, "lab")); err != nil {
-		return fmt.Errorf("failed to remove web lab assets: %w", err)
-	}
-	return nil
+	return cmd.exportWebMode(webMiniprogramMode)
 }
 
 func (cmd *CmdTool) copyWebOverlay(mode, destination string) error {
@@ -127,29 +115,20 @@ func (cmd *CmdTool) copyWebOverlay(mode, destination string) error {
 	return nil
 }
 
-func (cmd *CmdTool) exportWebCommon(mode string) error {
-	if err := cmd.Clear(); err != nil {
-		return err
-	}
+func (cmd *CmdTool) buildWebBundle(mode string) error {
 	templateDir := filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode)
 	if !util.IsFileExist(templateDir) {
 		return errors.New("web dir file not found: " + templateDir)
 	}
 
-	dstPath := filepath.Join(cmd.ProjectDir, ".builds", "web")
-	if err := os.MkdirAll(dstPath, 0o755); err != nil {
+	if err := os.MkdirAll(cmd.WebDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create web export directory: %w", err)
 	}
-	if err := fileutil.CopyDir(templateDir, dstPath); err != nil {
+	if err := fileutil.CopyDir(templateDir, cmd.WebDir); err != nil {
 		return fmt.Errorf("failed to copy web runtime from %s: %w", templateDir, err)
 	}
 
-	logInfof("Exporting web assets to %s", dstPath)
-	if err := util.CopyDir(cmd.ProjectFS, "template/project", cmd.ProjectDir, true); err != nil {
-		return fmt.Errorf("failed to copy web project template: %w", err)
-	}
-
-	if err := renameWebEntryPage(dstPath); err != nil {
+	if err := renameWebEntryPage(cmd.WebDir); err != nil {
 		return err
 	}
 
@@ -177,7 +156,22 @@ func (cmd *CmdTool) exportWebCommon(mode string) error {
 	if err := pack.PackProject(cmd.TargetDir, filepath.Join(cmd.WebDir, "game.zip")); err != nil {
 		return err
 	}
-	return cmd.writeWebLogicAssets(mode)
+	if err := cmd.writeWebLogicAssets(mode); err != nil {
+		return err
+	}
+	switch mode {
+	case webWorkerMode:
+		return cmd.prepareWebWorker()
+	case webMinigameMode:
+		return cmd.prepareMinigame()
+	}
+	if err := cmd.copyWebOverlay(mode, cmd.WebDir); err != nil {
+		return err
+	}
+	if mode == webMiniprogramMode {
+		return os.RemoveAll(filepath.Join(cmd.WebDir, "lab"))
+	}
+	return nil
 }
 
 func renameWebEntryPage(dir string) error {
@@ -268,7 +262,6 @@ func (cmd *CmdTool) patchWebWorkerEngine(insertCode string) error {
 
 func (cmd *CmdTool) prepareMinigameWorkspace() (minigamePaths, error) {
 	paths := minigamePaths{
-		workDir:   cmd.WebDir,
 		engineDir: filepath.Join(cmd.WebDir, "engine"),
 		jsDir:     filepath.Join(cmd.WebDir, "js"),
 		rawWebDir: cmd.WebDir + "_bck",

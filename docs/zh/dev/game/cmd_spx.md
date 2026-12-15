@@ -225,7 +225,7 @@ spx runwebworker
 
 #### `exportweb`
 
-导出项目的 Web 包，可以部署到服务器。
+四种 Web 导出模式都会在临时目录中完成打包，成功后发布到 `project/.builds/web`。打包失败时可以继续使用上一次导出的版本。源码目录中的模块文件和其他平台的构建产物会保留。
 
 ```bash
 spx exportweb

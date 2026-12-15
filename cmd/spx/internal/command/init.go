@@ -109,6 +109,10 @@ func initDirectoryInfo(path string) (os.FileInfo, error) {
 // Share one gate across project aliases and scaffold links for each user.
 // Init already uses the temp directory for backups and needs no runtime cache.
 func acquireInitLock(ctx context.Context) (runtimebundle.LockLease, error) {
+	return acquireProjectLock(ctx, "scaffold")
+}
+
+func acquireProjectLock(ctx context.Context, name string) (runtimebundle.LockLease, error) {
 	temp, err := filepath.EvalSymlinks(os.TempDir())
 	if err != nil {
 		return nil, err
@@ -117,5 +121,5 @@ func acquireInitLock(ctx context.Context) (runtimebundle.LockLease, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(ctx, filepath.Join(dir, "scaffold"))
+	return (runtimebundle.CrossProcessLockProvider{}).AcquireExclusive(ctx, filepath.Join(dir, name))
 }
