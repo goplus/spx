@@ -43,9 +43,7 @@ func (p *UiAsk) OnStart() {
 	p.input = engine.BindUIForType[UiNode](p.GetId(), "M/Input")
 	p.checkBtn = engine.BindUIForType[UiNode](p.GetId(), "M/Input/Check")
 
-	p.checkBtn.OnUiClickEvent.Subscribe(func() {
-		p.handleCheck()
-	})
+	p.checkBtn.OnUiClickEvent.Subscribe(p.handleCheck)
 }
 
 // Update handles Enter key presses.
@@ -68,13 +66,20 @@ func (p *UiAsk) Show(showQuestionInPanel bool, question string, onCheck func(str
 	}
 	engine.Managers().UiMgr.SetText(p.input.GetId(), "")
 	engine.Managers().UiMgr.SetVisible(p.GetId(), true)
-	p.lastEnterState = false
 }
 
 // handleCheck hides the dialog before invoking the callback, if present.
 func (p *UiAsk) handleCheck() {
+	if submit := p.OnCheck; submit != nil {
+		p.Dismiss()
+		submit(p.input.GetText())
+	}
+}
+
+// Dismiss releases the active submission handler before hiding its panel.
+func (p *UiAsk) Dismiss() {
 	if p.OnCheck != nil {
+		p.OnCheck = nil
 		p.SetVisible(false)
-		p.OnCheck(p.input.GetText())
 	}
 }
