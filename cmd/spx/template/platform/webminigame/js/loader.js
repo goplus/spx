@@ -31,29 +31,17 @@ class Loader {
     this.loadingContext.scale(dpr, dpr);
 
     this.backgroundImage = wx.createImage();
-    this.backgroundImage.src = this.config.background;
 
     this.logoImage = wx.createImage();
-    this.logoImage.src = this.config.logo;
     this.logoImage.width = this.config.iconWidth;
     this.logoImage.height = this.config.iconHeight;
 
-    const [screenTexture, cleanWebgl] = this.initWebgl();
-    this.screenTexture = screenTexture;
-    this.cleanWebgl = cleanWebgl;
+    [this.screenTexture, this.cleanWebgl] = this.initWebgl();
   }
 
   loadSubpackages() {
     return new Promise((resolve, reject) => {
-      wx.loadSubpackage({
-        fail: (reason) => {
-          reject(reason);
-        },
-        name: "engine",
-        success: () => {
-          resolve();
-        },
-      });
+      wx.loadSubpackage({ name: "engine", success: resolve, fail: reject });
     });
   }
 
@@ -129,26 +117,20 @@ class Loader {
       this.config.iconHeight
     );
   }
-  
+
   onProgress(value) {
-    this.progress = value;
-    if (this.progress > 1) this.progress = 1;
+    // A cached runner can restart after the loading screen is gone.
+    if (this.progress === 1) return;
+    this.progress = Math.min(value, 1);
     this.drawBackground();
     this.drawIcon();
     this.drawLoadingBar();
     this.drawScreen();
-
-    // load complete
-    if (this.progress === 1) {
-      this.clean();
-      this.cleanWebgl();
-    }
+    if (this.progress === 1) this.clean();
   }
-
 
   initWebgl() {
     const gl = this.screenContext;
-    gl.bindTexture(gl.TEXTURE_2D, texture);
     // Create shaders
     const vertexShaderSource = `
       attribute vec4 a_position;
@@ -225,7 +207,7 @@ class Loader {
         gl.disableVertexAttribArray(i);
       }
       if (texture) gl.deleteTexture(texture);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      if (vertexBuffer) gl.deleteBuffer(vertexBuffer);
       if (vertexShader) gl.deleteShader(vertexShader);
       if (fragmentShader) gl.deleteShader(fragmentShader);
       if (shaderProgram) gl.deleteProgram(shaderProgram);
@@ -263,47 +245,39 @@ class Loader {
   }
 
   clean() {
+    this.cleanWebgl();
+    this.cleanWebgl = null;
+    this.screenTexture = null;
+    this.backgroundImage = null;
     this.logoImage = null;
-    this.loadingContext.clearRect(
-      0,
-      0,
-      this.loadingCanvas.width,
-      this.loadingCanvas.height
-    );
-    const gl = this.screenContext;
+    this.loadingContext = null;
+    this.loadingCanvas = null;
   }
 
-  async load() {
+  load() {
+    if (!this.loading) {
+      this.loading = this.start().finally(() => { this.loading = null; });
+    }
+    return this.loading;
+  }
 
-    const loadLogo = () => {
-      return new Promise((resolve, reject) => {
-        this.logoImage.onload = () => {
-          resolve();
-        };
-        this.logoImage.onerror = (error) => {
-          reject(error);
-        };
+  async start() {
+    if (!this.runner) {
+      const loadImage = (image, src) => new Promise((resolve, reject) => {
+        image.onload = resolve;
+        image.onerror = reject;
+        image.src = src;
       });
-    };
-    const loadBackground = () => {
-      return new Promise((resolve, reject) => {
-        this.backgroundImage.onload = () => {
-          resolve();
-        };
-        this.backgroundImage.error = (error) => {
-          reject(error);
-        };
-      });
-    };
-    Promise.all([loadBackground(), loadLogo()])
-      .then(() => {
-        this.onProgress(0.1);
-        return this.loadSubpackages();
-      })
-      .then(async () => {
-        this.onProgress(0.2);
-        await new MiniGameRunner().startGame(this.onProgress.bind(this));
-      });
+      await Promise.all([
+        loadImage(this.backgroundImage, this.config.background),
+        loadImage(this.logoImage, this.config.logo),
+      ]);
+      this.onProgress(0.1);
+      await this.loadSubpackages();
+      this.onProgress(0.2);
+      this.runner = new MiniGameRunner();
+    }
+    await this.runner.startGame(this.onProgress.bind(this));
   }
 }
 

@@ -160,8 +160,8 @@
 			isShowEditor = false
 			
 			if (gameRunner != null) {
-				await gameRunner.ResetGame();
-				return;
+				if (gameRunner.engine == null) return gameRunner.InitEngine();
+				return gameRunner.ResetGame();
 			}
 
 			if(EnginePackMode == "worker"){
