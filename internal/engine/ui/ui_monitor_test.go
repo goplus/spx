@@ -389,15 +389,32 @@ func TestUiMonitorSceneContract(t *testing.T) {
 		"theme_override_font_sizes/font_size": "36",
 	})
 
-	for _, path := range []string{"BG", "ValueOnly"} {
-		style := monitorSceneResource(t, parsed, parsed.nodes[path], "theme_override_styles/panel")
-		texture := monitorSceneReference(t, monitorSceneProperty(style, "texture"), "ExtResource")
-		if external := parsed.externals[texture]; !strings.Contains(external, `path="res://engine/textures/monitor/frame_name.png"`) {
-			t.Errorf("%s texture = %q, want frame_name.png", path, external)
-		}
+	style := monitorSceneResource(t, parsed, parsed.nodes["ValueOnly"], "theme_override_styles/panel")
+	texture := monitorSceneReference(t, monitorSceneProperty(style, "texture"), "ExtResource")
+	if external := parsed.externals[texture]; !strings.Contains(external, `path="res://engine/textures/monitor/frame_name.png"`) {
+		t.Errorf("ValueOnly texture = %q, want frame_name.png", external)
 	}
 
+	assertMonitorSceneProperties(t, parsed.nodes["BG/H/LabelName"], map[string]string{
+		"theme_override_font_sizes/font_size": "31",
+		"theme_override_colors/font_color":    "Color(0.141176, 0.160784, 0.184314, 1)",
+	})
+	assertMonitorSceneProperties(t, parsed.nodes["BG/H/C/H/LabelValue"], map[string]string{
+		"theme_override_font_sizes/font_size": "31",
+		"theme_override_colors/font_color":    "Color(1, 1, 1, 1)",
+		"horizontal_alignment":                "1",
+	})
 	appearanceStyles := map[string]map[string]string{
+		"BG": {
+			"bg_color":               "Color(1, 1, 1, 1)",
+			"border_color":           "Color(0.654902, 0.694118, 0.733333, 1)",
+			"border_width_left":      "3",
+			"corner_radius_top_left": "22",
+		},
+		"BG/H/C": {
+			"bg_color":               "Color(0, 0.462745, 0.807843, 1)",
+			"corner_radius_top_left": "14",
+		},
 		"ScratchBG": {
 			"bg_color":               "Color(0.898039, 0.941176, 1, 1)",
 			"border_color":           "Color(0.764706, 0.8, 0.85098, 1)",
