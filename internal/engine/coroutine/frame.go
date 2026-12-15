@@ -25,6 +25,42 @@ import (
 // Scratch budgets 75% of the default stepping interval for script rounds.
 const loopWorkBudget = time.Second * 3 / (4 * clock.DefaultFPS)
 
+const maxAdaptiveLoopBudget = 2 * loopWorkBudget
+
+// A single clipped frame can be part of a split redraw. Consecutive clips
+// keep clipped set but clear carry until the streak ends.
+type loopBudget struct {
+	limit   time.Duration
+	carry   time.Duration
+	clipped bool
+}
+
+func (b *loopBudget) adjust(elapsed time.Duration, redrew, clipped bool) {
+	const margin = 4 * time.Millisecond
+	switch {
+	case redrew:
+		if b.carry > 0 {
+			b.limit = min(b.carry+elapsed+margin, maxAdaptiveLoopBudget)
+		} else if target := max(elapsed+margin, loopWorkBudget); target < b.limit {
+			// Reduce the surplus gradually to absorb variation between redraws.
+			b.limit -= (b.limit - target) / 4
+		}
+		b.carry, b.clipped = 0, false
+	case !clipped:
+		*b = loopBudget{}
+	case b.clipped:
+		*b = loopBudget{clipped: true}
+	default:
+		b.carry, b.clipped = elapsed, true
+	}
+}
+
+func (p *Scheduler) currentLoopBudget() time.Duration {
+	p.schedulerMu.Lock()
+	defer p.schedulerMu.Unlock()
+	return max(p.loopBudget.limit, loopWorkBudget)
+}
+
 // ScriptRound counts additional script rounds within engine frames.
 // Pair it with the frame number to identify a scheduling round.
 func (p *Scheduler) ScriptRound() uint64 {
@@ -43,7 +79,9 @@ func (p *Scheduler) WaitNextFrameFor(me Thread) {
 
 // YieldLoopFor yields until the next eligible script round.
 func (p *Scheduler) YieldLoopFor(me Thread) {
-	p.yieldAtFrame(me, waitLoop)
+	if !p.resumeLoop(me) {
+		p.yieldAtFrame(me, waitLoop)
+	}
 }
 
 // YieldToNextRoundFor waits for the next frame or a round admitted by a loop continuation.

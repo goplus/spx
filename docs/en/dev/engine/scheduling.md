@@ -236,18 +236,25 @@ JSON loader ignores the old field. Frame batches no longer offer `DropNewest`,
 1. **Distinguish frames from execution rounds.** In normal mode, `Forever`,
    `Repeat`, `RepeatUntil`, and `WaitUntil` yield to other scripts. Another round
    may run in the same frame if no redraw is pending and budget remains. Actual
-   work determines the iteration count.
+   work determines the iteration count. When only one script is runnable, it
+   can continue in place. Each iteration still starts a new script round.
 2. **Handle redraws at round boundaries.** A redraw allows the other scripts in
    the current round to proceed, then defers the next round to the next frame.
    Visible sprite transforms, costumes, effects, visibility changes, backdrops,
    visible bubbles, and pen drawing notify the scheduler through a shared
    entry point. Hidden sprite transforms do not request redraws.
 3. **Keep explicit waits distinct.** Time waits and `WaitNextFrame` have their
-   own resume conditions. Ordinary loop rounds use a wall-clock budget of 75%
-   of the default 30 Hz interval, or 25 ms. This budget controls admission of
-   another round; it does not interrupt the current round. `Warp` uses a
-   separate 500 ms cooperative yield budget.
-4. **Preserve script order across frames.** When resuming a batch of waits and loop
+   own resume conditions. `Warp` uses a separate 500 ms cooperative yield budget.
+4. **Budget ordinary loops at round boundaries.** The base budget is 25 ms of
+   wall-clock time, 75% of the default 30 Hz interval. It controls when another
+   round may start. The current round always runs to its next yield or completion.
+   If exactly one frame exhausts its budget with a loop still waiting and no
+   redraw, and the next frame requests a redraw, the scheduler uses the combined
+   work time plus 4 ms for subsequent frames, capped at 50 ms. Lighter redraws
+   gradually reduce the budget. Two consecutive frames that exhaust the budget
+   without redrawing reset it to 25 ms. A frame with neither a redraw nor a
+   budget-limited loop also resets it, as does scheduler shutdown.
+5. **Preserve script order across frames.** When resuming a batch of waits and loop
    continuations, check each one's resume conditions and admit all eligible scripts
    to the runnable queue before execution in script registration order. New handlers
    created by their asynchronous broadcasts follow older scripts admitted to that
@@ -291,7 +298,7 @@ and Reset. The first `SnapshotStartOnce` still closes start registration until R
 | Thread admission and lifecycle, stop and drain barriers | `internal/engine/coroutine/lifecycle.go`, `shutdown.go` |
 | Callback reentry guards, engine-thread calls, frame-boundary callbacks | `internal/engine/coroutine/callback.go`, `mainthread.go` |
 | Timed and channel waits, worker lifecycle | `internal/engine/coroutine/wait.go` |
-| Frame waits, loop rounds, redraw budget | `internal/engine/coroutine/frame.go` |
+| Frame waits, loop rounds, redraw budget | `internal/engine/coroutine/frame.go`, `inline_loop.go`, `update.go` |
 | Synchronous script entry and shared completion / Join / Latch waits | `internal/engine/coroutine/execute.go`, `completion.go`, `join.go`, `latch.go` |
 | Wait-job processing and scheduler statistics | `internal/engine/coroutine/update.go`, `stats.go` |
 | Control-flow integration | `internal/engine/coroutine.go` |

@@ -17,17 +17,31 @@
 package coroutine
 
 import (
+	"slices"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/goplus/spx/v4/internal/core/clock"
 )
 
-func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
+func newLoopScheduler(t *testing.T) *Scheduler {
+	t.Helper()
 	scheduler := New(nil)
 	clock.Start()
 	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	return scheduler
+}
+
+func stepLoopFrame(s *Scheduler) time.Duration {
+	clock.Update(1.0/clock.DefaultFPS, clock.DefaultFPS)
+	s.Update()
+	return s.currentLoopBudget()
+}
+
+func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
+	scheduler := newLoopScheduler(t)
 	iterations := 0
 	th := scheduler.Create(nil, func(me Thread) {
 		for {
@@ -41,17 +55,14 @@ func TestLoopBudgetYieldsWithoutStoppingScript(t *testing.T) {
 		t.Fatalf("iterations = %d, stopped = %v", iterations, th.Stopped())
 	}
 	previous := iterations
-	clock.Update(1.0/30, 30)
-	scheduler.Update()
+	stepLoopFrame(scheduler)
 	if iterations <= previous || th.Stopped() {
 		t.Fatalf("script did not continue after budget: %d -> %d", previous, iterations)
 	}
 }
 
 func TestScriptRoundAdvancesForSameFrameLoopRounds(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	var rounds []uint64
 	th := scheduler.Create(nil, func(me Thread) {
@@ -69,9 +80,7 @@ func TestScriptRoundAdvancesForSameFrameLoopRounds(t *testing.T) {
 }
 
 func TestNextRoundWaitDoesNotAdmitRound(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	resumed := false
 	th := scheduler.Create(nil, func(me Thread) {
@@ -92,9 +101,7 @@ func TestNextRoundWaitDoesNotAdmitRound(t *testing.T) {
 }
 
 func TestLoopContinuationAdmitsPassiveRoundWait(t *testing.T) {
-	scheduler := New(nil)
-	clock.Start()
-	t.Cleanup(func() { scheduler.RunAfterStop(nil) })
+	scheduler := newLoopScheduler(t)
 
 	passiveResumed := false
 	passive := scheduler.Create(nil, func(me Thread) {
@@ -148,4 +155,81 @@ func TestRunBetweenScriptsSkipsCanceledMainThreadCall(t *testing.T) {
 	if called.Load() {
 		t.Fatal("canceled coroutine's main-thread callback ran")
 	}
+}
+
+func TestAdaptiveLoopBudgetCompletesSplitRedrawInSingleFrame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newLoopScheduler(t)
+		var frames []int64
+		th := s.Create(nil, func(me Thread) {
+			s.WaitNextFrameFor(me)
+			// Three 35 ms cycles followed by one light redraw.
+			for _, steps := range []int{7, 7, 7, 1} {
+				for range steps {
+					time.Sleep(5 * time.Millisecond)
+					s.YieldLoopFor(me)
+				}
+				s.RequestRedraw()
+				frames = append(frames, clock.Frame())
+				s.YieldLoopFor(me)
+			}
+		})
+		s.JoinFirstSlice(th)
+
+		if got := stepLoopFrame(s); got != loopWorkBudget {
+			t.Fatalf("first clipped frame changed budget to %v", got)
+		}
+		expanded := stepLoopFrame(s)
+		if expanded <= loopWorkBudget || expanded > maxAdaptiveLoopBudget {
+			t.Fatalf("budget after split redraw = %v", expanded)
+		}
+		stepLoopFrame(s)
+		stepLoopFrame(s)
+		if got := stepLoopFrame(s); got <= loopWorkBudget || got >= expanded {
+			t.Fatalf("light redraw should gradually reduce %v, got %v", expanded, got)
+		}
+		if !slices.Equal(frames, []int64{2, 3, 4, 5}) {
+			t.Fatalf("redraw frames = %v, want [2 3 4 5]", frames)
+		}
+		if got := stepLoopFrame(s); got != loopWorkBudget {
+			t.Fatalf("idle budget = %v, want %v", got, loopWorkBudget)
+		}
+	})
+}
+
+func TestAdaptiveLoopBudgetRequiresSingleClipThenRedraw(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newLoopScheduler(t)
+		th := s.Create(nil, func(me Thread) {
+			clip := func() {
+				time.Sleep(maxAdaptiveLoopBudget)
+				s.YieldLoopFor(me)
+			}
+			redraw := func() {
+				s.RequestRedraw()
+				s.YieldLoopFor(me)
+			}
+			s.WaitNextFrameFor(me)
+			clip()
+			s.WaitNextFrameFor(me) // A gap discards the clipped frame.
+			redraw()
+			clip()
+			redraw() // The combined work exceeds the ceiling.
+			for range 4 {
+				clip()
+			}
+			redraw() // A redraw after multiple clips must not expand the budget.
+		})
+		s.JoinFirstSlice(th)
+
+		for frame := 1; frame <= 10; frame++ {
+			want := loopWorkBudget
+			if frame == 5 || frame == 6 {
+				want = maxAdaptiveLoopBudget
+			}
+			if got := stepLoopFrame(s); got != want {
+				t.Fatalf("budget after frame %d = %v, want %v", frame, got, want)
+			}
+		}
+	})
 }

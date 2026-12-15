@@ -40,6 +40,7 @@ type updateState struct {
 	frame            int64
 	levelTime        float64
 	watchdogDeadline time.Time
+	workStart        time.Time
 	workDeadline     time.Time
 }
 
@@ -75,7 +76,8 @@ func (p *Scheduler) beginUpdate() (UpdateStats, updateState) {
 		frame:            clock.Frame(),
 		levelTime:        clock.TimeSinceLevelLoad(),
 		watchdogDeadline: p.updateWatchdogNow().Add(updateWatchdogTimeout),
-		workDeadline:     start.Add(loopWorkBudget),
+		workStart:        start,
+		workDeadline:     start.Add(p.currentLoopBudget()),
 	}
 	return UpdateStats{InitTime: elapsedMillis(start)}, state
 }
@@ -115,7 +117,7 @@ updateLoop:
 
 	stats.LoopTime = elapsedMillis(start)
 	stats.LoopIterations = iterations
-	p.promoteDeferredJobs(stats)
+	p.finishUpdateLoop(stats, state)
 }
 
 func (p *Scheduler) nextUpdateAction(state *updateState, stats *UpdateStats) (updateAction, *mainThreadCall) {
@@ -138,6 +140,7 @@ func (p *Scheduler) nextUpdateAction(state *updateState, stats *UpdateStats) (up
 		p.runnableState, batch.runnable = batch.runnable, p.runnableState
 		batch.active = false
 		p.scheduleLocked()
+		p.permitLoopLocked(state)
 		stats.WaitTime += elapsedMillis(start)
 		return updateRetry, nil
 	}
@@ -206,11 +209,15 @@ func (p *Scheduler) stageWaitJobLocked(stats *UpdateStats, job *waitJob) {
 	batch.runnable.markPendingLocked(job.thread)
 }
 
-func (p *Scheduler) promoteDeferredJobs(stats *UpdateStats) {
+func (p *Scheduler) finishUpdateLoop(stats *UpdateStats, state *updateState) {
 	start := time.Now()
+	redrew := p.redrawFrame.Load() == state.frame
+	clipped := !redrew && !start.Before(state.workDeadline) && p.hasLoopContinuation()
 	p.deferredJobs.appendFrom(&p.roundJobs)
 	// The ready queue orders scripts after the whole wait batch is scanned.
 	p.schedulerMu.Lock()
+	p.loopBudget.adjust(start.Sub(state.workStart), redrew, clipped)
+	p.revokeLoopLocked()
 	stats.DeferredCount = p.deferredJobs.len() + p.waitBatch.deferredJobs.len() + p.waitBatch.roundJobs.len()
 	p.currentJobs.appendFrom(&p.deferredJobs)
 	p.schedulerMu.Unlock()

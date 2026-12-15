@@ -77,6 +77,8 @@ type Scheduler struct {
 	schedulerCond  *sync.Cond
 	*runnableState                   // Published scripts and cancellation cleanup.
 	waitBatch      waitBatch         // Unpublished batch; guarded by schedulerMu.
+	inlineLoop     inlineLoop        // Guarded by schedulerMu.
+	loopBudget     loopBudget        // Guarded by schedulerMu.
 	selectedThread Thread            // Scheduler permit owner; may still be waiting for runMu.
 	mainCalls      []*mainThreadCall // Engine calls, served in reverse arrival order.
 	currentJobs    waitQueue
@@ -190,9 +192,7 @@ func (p *Scheduler) yield(me Thread) {
 		runtime.Gosched()
 	}
 	p.acquire(me)
-	if me.stopped.Load() {
-		panic(ErrAbortThread)
-	}
+	me.checkStopped()
 }
 
 // acquire consumes the scheduler's permit, then takes exclusive script access.
@@ -247,6 +247,7 @@ func (p *Scheduler) blockThread(th Thread) {
 
 // Publish first-slice continuations together with the blocked script.
 func (p *Scheduler) blockThreadLocked(th Thread) {
+	p.revokeLoopLocked()
 	if th.stopAtNextYield.Swap(false) {
 		th.Cancel()
 	}
@@ -261,6 +262,7 @@ func (p *Scheduler) blockThreadLocked(th Thread) {
 // Canceled threads can unwind under runMu without owning a scheduler permit.
 func (p *Scheduler) releaseLocked(th Thread) {
 	if p.selectedThread == th {
+		p.revokeLoopLocked()
 		p.selectedThread = nil
 	}
 	p.scheduleLocked()

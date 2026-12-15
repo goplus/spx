@@ -132,9 +132,7 @@ func (p *Scheduler) runThread(th Thread, fn func(Thread), cleanup func()) {
 		}()
 	}
 
-	if th.stopped.Load() {
-		panic(ErrAbortThread)
-	}
+	th.checkStopped()
 	fn(th)
 }
 
