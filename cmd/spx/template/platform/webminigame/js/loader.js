@@ -36,22 +36,12 @@ class Loader {
     this.logoImage.width = this.config.iconWidth;
     this.logoImage.height = this.config.iconHeight;
 
-    const [screenTexture, cleanWebgl] = this.initWebgl();
-    this.screenTexture = screenTexture;
-    this.cleanWebgl = cleanWebgl;
+    [this.screenTexture, this.cleanWebgl] = this.initWebgl();
   }
 
   loadSubpackages() {
     return new Promise((resolve, reject) => {
-      wx.loadSubpackage({
-        fail: (reason) => {
-          reject(reason);
-        },
-        name: "engine",
-        success: () => {
-          resolve();
-        },
-      });
+      wx.loadSubpackage({ name: "engine", success: resolve, fail: reject });
     });
   }
 
@@ -127,22 +117,17 @@ class Loader {
       this.config.iconHeight
     );
   }
-  
+
   onProgress(value) {
-    this.progress = value;
-    if (this.progress > 1) this.progress = 1;
+    // A cached runner can restart after the loading screen is gone.
+    if (this.progress === 1) return;
+    this.progress = Math.min(value, 1);
     this.drawBackground();
     this.drawIcon();
     this.drawLoadingBar();
     this.drawScreen();
-
-    // load complete
-    if (this.progress === 1) {
-      this.clean();
-      this.cleanWebgl();
-    }
+    if (this.progress === 1) this.clean();
   }
-
 
   initWebgl() {
     const gl = this.screenContext;
@@ -222,7 +207,7 @@ class Loader {
         gl.disableVertexAttribArray(i);
       }
       if (texture) gl.deleteTexture(texture);
-      gl.bindTexture(gl.TEXTURE_2D, null);
+      if (vertexBuffer) gl.deleteBuffer(vertexBuffer);
       if (vertexShader) gl.deleteShader(vertexShader);
       if (fragmentShader) gl.deleteShader(fragmentShader);
       if (shaderProgram) gl.deleteProgram(shaderProgram);
@@ -260,14 +245,13 @@ class Loader {
   }
 
   clean() {
+    this.cleanWebgl();
+    this.cleanWebgl = null;
+    this.screenTexture = null;
+    this.backgroundImage = null;
     this.logoImage = null;
-    this.loadingContext.clearRect(
-      0,
-      0,
-      this.loadingCanvas.width,
-      this.loadingCanvas.height
-    );
-    const gl = this.screenContext;
+    this.loadingContext = null;
+    this.loadingCanvas = null;
   }
 
   load() {

@@ -164,22 +164,29 @@ const Engine = (function () {
 						if (this.config.unloadAfterInit) Engine.unload();
 					}
 				};
+				let pendingModule;
 				this.initPromise = new Promise((resolve, reject) => {
-					const config = this.config.getModuleConfig(base, this.config.wasmEngine, reject);
+					pendingModule = this.config.getModuleConfig(base, this.config.wasmEngine, reject);
 					// Older Emscripten modules can be thenable. Only resolve with FS completion.
-					Godot(config).then(module => resolve(initializeFS(module)), reject);
+					Godot(pendingModule).then(module => resolve(initializeFS(module)), reject);
 				}).catch((error) => {
-					this.discardStartup();
+					this.discardStartup(pendingModule);
 					throw error;
 				});
 				return this.initPromise;
 			},
 
-			// Release the unstarted module, including its persistent FS mounts.
-			discardStartup: function () {
-				const module = this.rtenv;
-				clearModule(this, module);
-				if (module && module['onExit']) module['onExit'](1);
+			discardStartup: function (pendingModule) {
+				// Emscripten can create workers on the module argument before Godot resolves.
+				const runtime = this.rtenv;
+				const module = runtime || pendingModule;
+				try {
+					const threads = module?.['getPThread']?.();
+					threads?.['terminateAllThreads']?.();
+				} finally {
+					clearModule(this, runtime);
+					module?.['onExit']?.(1);
+				}
 			},
 
 			/**

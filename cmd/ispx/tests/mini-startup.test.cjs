@@ -57,38 +57,58 @@ for (const mode of ['minigame', 'miniprogram']) {
     })
 }
 
-test('minigame loader can initialize its GL texture and retry project startup', async () => {
+test('minigame retries render progress only until the loading screen is released', async () => {
     let attempts = 0
     let instances = 0
-    let textureBound = false
-    const texture = {}
+    const released = []
+    const texture = Symbol('texture')
+    const buffer = Symbol('buffer')
     const gl = new Proxy({
         createTexture: () => texture,
-        bindTexture: (_, value) => { assert.equal(value, texture); textureBound = true },
+        createBuffer: () => buffer,
+        bindTexture(_, value) {
+            if (value !== null) assert.equal(value, texture)
+        },
+        deleteTexture: value => released.push(value),
+        deleteBuffer: value => released.push(value),
         getShaderParameter: () => true,
         getProgramParameter: () => true,
     }, { get: (target, key) => target[key] ?? (() => {}) })
+    const ctx = {
+        scale() {}, fillRect() {}, fillText() {},
+        drawImage(image) { assert.ok(image) },
+    }
     const context = {
         wx: {
             getWindowInfo: () => ({ pixelRatio: 1 }),
-            createImage: () => ({ set src(_) { queueMicrotask(() => this.onload()) } }),
+            createImage: () => ({
+                naturalWidth: 128, naturalHeight: 128,
+                set src(_) { queueMicrotask(() => this.onload()) },
+            }),
             loadSubpackage: ({ success }) => success(),
         },
-        window: {}, document: { createElement: () => ({ getContext: () => ({ scale() {} }) }) },
+        window: { innerWidth: 640, innerHeight: 480 },
+        document: { createElement: () => ({ getContext: () => ctx }) },
         canvas: { getContext: () => gl },
         MiniGameRunner: class {
             constructor() { instances++ }
-            async startGame() { if (++attempts === 1) throw new Error('pack unavailable') }
+            async startGame(onProgress) {
+                onProgress(0.5)
+                if (++attempts === 1) throw new Error('pack unavailable')
+                onProgress(1)
+            }
         },
     }
     vm.runInNewContext(asScript(source('webminigame/js/loader.js')), context)
     const loader = new context.Loader()
-    loader.onProgress = () => {}
-    assert.ok(textureBound)
     const first = loader.load()
     assert.equal(loader.load(), first)
     await assert.rejects(first, /pack unavailable/)
+    assert.deepEqual(released, [])
     await loader.load()
-    assert.equal(attempts, 2)
+    assert.deepEqual(released, [texture, buffer])
+    await loader.load()
+    assert.deepEqual(released, [texture, buffer])
+    assert.equal(attempts, 3)
     assert.equal(instances, 1)
 })
