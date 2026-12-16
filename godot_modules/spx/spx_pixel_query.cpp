@@ -36,9 +36,6 @@
 #include "servers/rendering_server.h"
 #include "spx_image_texture.h"
 
-#include <map>
-#include <string>
-
 namespace SpxPixelQuery {
 
 bool Layer::in_front_of(const Layer &p_other) const {
@@ -50,14 +47,6 @@ bool Layer::in_front_of(const Layer &p_other) const {
 	}
 	return tree_index > p_other.tree_index;
 }
-
-// Map effect types to existing shader parameter names.
-static const std::map<ShapeEffectType, std::string> shape_effect_parameters = {
-	{ ShapeEffectType::MOSAIC, "uv_amount" },
-	{ ShapeEffectType::PIXELATE, "pixleate_amount" },
-	{ ShapeEffectType::WHIRL, "whirl_amount" },
-	{ ShapeEffectType::FISHEYE, "fisheye_amount" },
-};
 
 using ShaderDefaultValues = HashMap<StringName, Variant>;
 static HashMap<ObjectID, ShaderDefaultValues> shader_default_cache;
@@ -117,37 +106,44 @@ Rect2 world_bounds(const Transform2D &p_transform, const Rect2 &p_local_rect) {
 	return p_transform.xform(p_local_rect);
 }
 
-static Variant get_shader_parameter_or_default(AnimatedSprite2D *p_anim2d, const StringName &p_parameter) {
-	Ref<Material> base_material = p_anim2d->get_material();
-	Ref<ShaderMaterial> shader_material = base_material;
-	if (shader_material.is_null() || shader_material->get_shader().is_null()) {
-		return Variant();
+static bool capture_material(AnimatedSprite2D *p_anim2d, bool p_apply_collision_alpha, Snapshot &r_query) {
+	const Ref<ShaderMaterial> material = p_anim2d->get_material();
+	if (material.is_null()) {
+		return true;
+	}
+	const Ref<Shader> shader = material->get_shader();
+	if (shader.is_null()) {
+		return true;
 	}
 
-	const Variant value = shader_material->get_shader_parameter(p_parameter);
-	if (value.get_type() != Variant::NIL) {
-		return value;
+	auto parameter = [&](const StringName &name) {
+		const Variant value = material->get_shader_parameter(name);
+		return value.get_type() == Variant::NIL ? get_cached_shader_default(shader, name) : value;
+	};
+	auto amount = [&](const StringName &name) -> real_t {
+		const Variant value = parameter(name);
+		return value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT ? (real_t)(double)value : 0.0f;
+	};
+	auto read_vector = [&](const StringName &name, Vector4 &r_value) {
+		const Variant value = parameter(name);
+		if (value.get_type() == Variant::VECTOR4) {
+			r_value = value;
+		}
+	};
+
+	if (p_apply_collision_alpha) {
+		r_query.collision_alpha_scale = CLAMP(1.0f - amount(SNAME("alpha_amount")), 0.0f, 1.0f);
+		if (r_query.collision_alpha_scale <= 0.0f) {
+			return false;
+		}
 	}
-	const Ref<Shader> shader = shader_material->get_shader();
-	return get_cached_shader_default(shader, p_parameter);
-}
-
-static _FORCE_INLINE_ real_t get_shader_real(AnimatedSprite2D *p_anim2d, const StringName &p_parameter, real_t p_default) {
-	const Variant value = get_shader_parameter_or_default(p_anim2d, p_parameter);
-	if (value.get_type() == Variant::FLOAT || value.get_type() == Variant::INT) {
-		return (real_t)(double)value;
-	}
-
-	return p_default;
-}
-
-static _FORCE_INLINE_ Vector4 get_shader_vector4(AnimatedSprite2D *p_anim2d, const StringName &p_parameter, const Vector4 &p_default) {
-	const Variant value = get_shader_parameter_or_default(p_anim2d, p_parameter);
-	if (value.get_type() == Variant::VECTOR4) {
-		return value;
-	}
-
-	return p_default;
+	read_vector(SNAME("atlas_uv_rect2"), r_query.atlas_uv_rect);
+	read_vector(SNAME("repeat_scale"), r_query.repeat_scale);
+	r_query.set_shape_effect(ShapeEffectType::MOSAIC, amount(SNAME("uv_amount")));
+	r_query.set_shape_effect(ShapeEffectType::PIXELATE, amount(SNAME("pixleate_amount")));
+	r_query.set_shape_effect(ShapeEffectType::WHIRL, amount(SNAME("whirl_amount")));
+	r_query.set_shape_effect(ShapeEffectType::FISHEYE, amount(SNAME("fisheye_amount")));
+	return true;
 }
 
 static _FORCE_INLINE_ CanvasItem::TextureRepeat resolved_texture_repeat(AnimatedSprite2D *p_anim2d) {
@@ -168,12 +164,6 @@ static _FORCE_INLINE_ CanvasItem::TextureRepeat resolved_texture_repeat(Animated
 		default:
 			return CanvasItem::TEXTURE_REPEAT_DISABLED;
 	}
-}
-
-static _FORCE_INLINE_ real_t get_collision_alpha_scale(AnimatedSprite2D *p_anim2d) {
-	static const StringName alpha_amount_param("alpha_amount"); // GCOVR_EXCL_BR_LINE
-	const real_t alpha_amount = get_shader_real(p_anim2d, alpha_amount_param, 0.0f);
-	return CLAMP(1.0f - alpha_amount, 0.0f, 1.0f);
 }
 
 static _FORCE_INLINE_ ImageFilterMode resolved_image_filter(AnimatedSprite2D *p_anim2d) {
@@ -202,11 +192,7 @@ static _FORCE_INLINE_ ImageFilterMode resolved_image_filter(AnimatedSprite2D *p_
 
 bool capture(AnimatedSprite2D *p_anim2d, bool p_apply_collision_alpha, Snapshot &r_query) {
 	r_query = Snapshot();
-	if (!p_anim2d) {
-		return false;
-	}
-	r_query.collision_alpha_scale = p_apply_collision_alpha ? get_collision_alpha_scale(p_anim2d) : 1.0f;
-	if (p_apply_collision_alpha && r_query.collision_alpha_scale <= 0.0f) {
+	if (!p_anim2d || !capture_material(p_anim2d, p_apply_collision_alpha, r_query)) {
 		return false;
 	}
 
@@ -216,15 +202,14 @@ bool capture(AnimatedSprite2D *p_anim2d, bool p_apply_collision_alpha, Snapshot 
 	}
 
 	const Vector2 texture_size = r_query.texture->get_size();
-	r_query.atlas_uv_rect = get_shader_vector4(p_anim2d, "atlas_uv_rect2", Vector4(0, 0, 1, 1));
-	r_query.repeat_scale = get_shader_vector4(p_anim2d, "repeat_scale", Vector4(1, 1, 0, 0));
 	AtlasTexture *atlas_texture = Object::cast_to<AtlasTexture>(r_query.texture.ptr());
 	r_query.atlas_texture = atlas_texture != nullptr;
 	r_query.shape_effect_texture_size = atlas_texture != nullptr && atlas_texture->get_atlas().is_valid() ?
 			atlas_texture->get_atlas()->get_size() : texture_size;
 	r_query.local_rect = local_rect(p_anim2d, texture_size);
-	r_query.bounds = world_bounds(p_anim2d->get_global_transform(), r_query.local_rect);
-	r_query.inverse_transform = p_anim2d->get_global_transform().affine_inverse();
+	const Transform2D transform = p_anim2d->get_global_transform();
+	r_query.bounds = world_bounds(transform, r_query.local_rect);
+	r_query.inverse_transform = transform.affine_inverse();
 	r_query.image_size = Vector2i((int)texture_size.x, (int)texture_size.y);
 	// Follow the resolved render filter instead of guessing from a file name.
 	// Visual loading configures bitmaps as nearest and SVGs as linear.
@@ -232,9 +217,6 @@ bool capture(AnimatedSprite2D *p_anim2d, bool p_apply_collision_alpha, Snapshot 
 	r_query.texture_repeat = resolved_texture_repeat(p_anim2d);
 	r_query.flip_h = p_anim2d->is_flipped_h();
 	r_query.flip_v = p_anim2d->is_flipped_v();
-	for (const auto &[effect_type, parameter_name] : shape_effect_parameters) {
-		r_query.set_shape_effect(effect_type, get_shader_real(p_anim2d, StringName(parameter_name.c_str()), 0.0f));
-	}
 	return true;
 }
 
@@ -394,6 +376,19 @@ Vector2 apply_fisheye(const Snapshot &p_query, Vector2 p_normalized) {
 }
 } // namespace ShapeEffectTransform
 
+static _FORCE_INLINE_ real_t wrap_uv(real_t p_value, CanvasItem::TextureRepeat p_repeat) {
+	switch (p_repeat) {
+		case CanvasItem::TEXTURE_REPEAT_ENABLED:
+			return Math::fposmod(p_value, 1.0f);
+		case CanvasItem::TEXTURE_REPEAT_MIRROR: {
+			const real_t value = Math::fposmod(p_value, 2.0f);
+			return value <= 1.0f ? value : 2.0f - value;
+		}
+		default:
+			return CLAMP(p_value, 0.0f, 1.0f);
+	}
+}
+
 static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, const Vector2 &p_world_pos, Vector2 &r_normalized) {
 	if (MIN(p_query.image_size.x, p_query.image_size.y) <= 0) {
 		return false;
@@ -413,50 +408,21 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 			r_normalized.y < 0.0f || r_normalized.y > 1.0f) {
 		return false;
 	}
-	const Vector2 input_normalized = r_normalized;
-
-	// Apply effects in shader order. Cropped atlas images cannot sample neighboring
-	// atlas regions, so their transformed coordinates stay within the current frame.
-	r_normalized = ShapeEffectTransform::apply_fisheye(p_query,
-				ShapeEffectTransform::apply_whirl(p_query,
-						ShapeEffectTransform::apply_pixelate(p_query,
-								ShapeEffectTransform::apply_mosaic(p_query, r_normalized))));
-	const bool preserve_input_uv = !p_query.has_repeat_transform() && r_normalized == input_normalized;
-	r_normalized = Vector2(
-			r_normalized.x * p_query.repeat_scale.x + p_query.repeat_scale.z,
-			r_normalized.y * p_query.repeat_scale.y + p_query.repeat_scale.w);
-	if (p_query.has_shape_effects() || p_query.has_repeat_transform()) {
-		if (preserve_input_uv) {
-			return true;
-		}
-		if (p_query.atlas_texture) {
-			r_normalized.x = CLAMP(r_normalized.x, 0.0f, 1.0f);
-			r_normalized.y = CLAMP(r_normalized.y, 0.0f, 1.0f);
-		} else {
-			switch (p_query.texture_repeat) {
-				case CanvasItem::TEXTURE_REPEAT_ENABLED:
-					r_normalized.x = Math::fposmod(r_normalized.x, 1.0f);
-					r_normalized.y = Math::fposmod(r_normalized.y, 1.0f);
-					break;
-				case CanvasItem::TEXTURE_REPEAT_MIRROR: {
-					r_normalized.x = Math::fposmod(r_normalized.x, 2.0f);
-					r_normalized.y = Math::fposmod(r_normalized.y, 2.0f);
-					r_normalized.x = r_normalized.x <= 1.0f ? r_normalized.x : 2.0f - r_normalized.x;
-					r_normalized.y = r_normalized.y <= 1.0f ? r_normalized.y : 2.0f - r_normalized.y;
-					break;
-				}
-				case CanvasItem::TEXTURE_REPEAT_DISABLED:
-				case CanvasItem::TEXTURE_REPEAT_PARENT_NODE:
-				default:
-					r_normalized.x = CLAMP(r_normalized.x, 0.0f, 1.0f);
-					r_normalized.y = CLAMP(r_normalized.y, 0.0f, 1.0f);
-					break;
-			}
-		}
-	} else {
-		r_normalized.x = CLAMP(r_normalized.x, 0.0f, 1.0f);
-		r_normalized.y = CLAMP(r_normalized.y, 0.0f, 1.0f);
+	// Keep shader order explicit. An unchanged UV of 1 samples the final texel
+	// even on repeating textures.
+	const Vector2 input = r_normalized;
+	r_normalized = ShapeEffectTransform::apply_mosaic(p_query, r_normalized);
+	r_normalized = ShapeEffectTransform::apply_pixelate(p_query, r_normalized);
+	r_normalized = ShapeEffectTransform::apply_whirl(p_query, r_normalized);
+	r_normalized = ShapeEffectTransform::apply_fisheye(p_query, r_normalized);
+	if (!p_query.has_repeat_transform() && r_normalized == input) {
+		return true;
 	}
+
+	// Cropped atlas frames must never sample a neighboring frame.
+	const auto repeat = p_query.atlas_texture ? CanvasItem::TEXTURE_REPEAT_DISABLED : p_query.texture_repeat;
+	r_normalized.x = wrap_uv(r_normalized.x * p_query.repeat_scale.x + p_query.repeat_scale.z, repeat);
+	r_normalized.y = wrap_uv(r_normalized.y * p_query.repeat_scale.y + p_query.repeat_scale.w, repeat);
 	return true;
 }
 
@@ -532,15 +498,8 @@ static _FORCE_INLINE_ real_t image_alpha(const Snapshot &p_query, int p_x, int p
 }
 
 real_t silhouette_alpha(const Snapshot &p_query, const Vector2 &p_world_pos) {
-	if (p_query.image.is_null()) {
-		return 0.0f;
-	}
-	if (MIN(p_query.image_size.x, p_query.image_size.y) <= 0) {
-		return 0.0f;
-	}
-
 	Vector2 normalized;
-	if (!to_normalized_image_coord(p_query, p_world_pos, normalized)) {
+	if (p_query.image.is_null() || !to_normalized_image_coord(p_query, p_world_pos, normalized)) {
 		return 0.0f;
 	}
 	const Vector2i pixel = scratch_sample_pixel(p_query, normalized);

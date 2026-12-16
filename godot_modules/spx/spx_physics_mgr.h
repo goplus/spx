@@ -84,21 +84,26 @@ private:
 
 	Ref<WorldBoundaryShape2D> boundary_plane;
 
-	GdInt _check_touched_boundaries(GdObj obj, GdBool use_stage_limits);
-	GdInt _first_touched_boundary(GdObj obj, GdBool use_stage_limits);
+	enum class BoundaryArea {
+		STAGE,
+		CAMERA,
+	};
+	enum class BoundaryQuery {
+		TOUCH,
+		BOUNCE,
+	};
+	GdInt _query_boundaries(GdObj obj, BoundaryArea area, BoundaryQuery query);
 
 public:
 	bool is_collision_by_pixel;
 	void on_awake() override;
 
-public:
 	SPX_BIND GdObj raycast(GdVec2 from, GdVec2 to, GdInt collision_mask);
 	SPX_BIND GdBool check_collision(GdVec2 from, GdVec2 to, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies);
 	SPX_BIND GdInt check_touched_camera_boundaries(GdObj obj);
 	SPX_BIND GdBool check_touched_camera_boundary(GdObj obj, GdInt edge_mask);
 	SPX_BIND GdInt check_nearest_touched_camera_boundary(GdObj obj);
 
-	// Stage boundary check functions
 	SPX_BIND GdInt check_touched_stage_boundaries(GdObj obj);
 	SPX_BIND GdBool check_touched_stage_boundary(GdObj obj, GdInt edge_mask);
 	SPX_BIND GdInt check_nearest_touched_stage_boundary(GdObj obj);

@@ -172,7 +172,6 @@ void SpxSprite::_bind_methods() {
 
 SpxSprite::SpxSprite() {
 	_gravity = ProjectSettings::get_singleton()->get_setting("physics/2d/default_gravity", 980.0);
-	physics_mode = NO_PHYSICS;
 }
 
 SpxSprite::~SpxSprite() {
@@ -360,26 +359,21 @@ void SpxSprite::_update_collision_debug_overlays() {
 	}
 }
 
-void SpxSprite::_on_area_entered(Node *p_node) {
-	if (!Spx::is_initialized() || is_backdrop) {
-		return;
+const SpxSprite *SpxSprite::_area_sprite(Node *p_node) const {
+	if (!Spx::is_initialized() || is_backdrop || !p_node) {
+		return nullptr;
 	}
+	return Object::cast_to<SpxSprite>(p_node->get_parent());
+}
 
-	Node *parent_node = p_node != nullptr ? p_node->get_parent() : nullptr;
-	const SpxSprite *other = Object::cast_to<SpxSprite>(parent_node);
-	if (other != nullptr) {
+void SpxSprite::_on_area_entered(Node *p_node) {
+	if (const SpxSprite *other = _area_sprite(p_node)) {
 		spriteMgr->on_trigger_enter(gid, other->gid);
 	}
 }
 
 void SpxSprite::_on_area_exited(Node *p_node) {
-	if (!Spx::is_initialized() || is_backdrop) {
-		return;
-	}
-
-	Node *parent_node = p_node != nullptr ? p_node->get_parent() : nullptr;
-	const SpxSprite *other = Object::cast_to<SpxSprite>(parent_node);
-	if (other != nullptr) {
+	if (const SpxSprite *other = _area_sprite(p_node)) {
 		spriteMgr->on_trigger_exit(gid, other->gid);
 	}
 }

@@ -171,33 +171,10 @@ void SpxSprite::_handle_no_physics(double p_delta) {
 }
 
 void SpxSprite::_update_physics_mode() {
-	switch (physics_mode) {
-		case DYNAMIC:
-		case KINEMATIC:
-			_enable_collision();
-			set_physics_process(true);
-			break;
-		case STATIC:
-			_enable_collision();
-			set_physics_process(true);
-			break;
-		case NO_PHYSICS:
-			_disable_collision();
-			set_physics_process(true);
-			break;
-		default:
-			ERR_PRINT("SpxSprite: unknown physics mode.");
-			_disable_collision();
-			set_physics_process(false);
-			break;
+	if (physics_mode == NO_PHYSICS) {
+		set_velocity(Vector2());
 	}
-}
-
-void SpxSprite::_enable_collision() {
 	_update_collider_disabled_state();
-}
-
-void SpxSprite::_disable_collision() {
-	set_velocity(Vector2());
-	_update_collider_disabled_state();
+	// Even NO_PHYSICS consumes pending motion in _physics_process.
+	set_physics_process(true);
 }

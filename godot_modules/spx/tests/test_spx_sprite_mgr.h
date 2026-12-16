@@ -31,6 +31,7 @@
 #ifndef TEST_SPX_SPRITE_MGR_H
 #define TEST_SPX_SPRITE_MGR_H
 
+#include "../spx_camera_mgr.h"
 #include "../spx_image_texture.h"
 #include "../spx_layer_sorter.h"
 #include "../spx_physics_mgr.h"
@@ -1315,31 +1316,36 @@ TEST_CASE("[SceneTree][SPX] Sortable render and static sprites retain pivots and
 	CHECK(body->get_sort_id() == 8);
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel sensing skips hidden distant and unreadable visuals") {
+struct PixelSensingFixture {
 	TestSpx::EngineScene scene;
-	auto *manager = scene.engine->get_sprite();
-	auto assign = [&](GdObj id, const Ref<Texture2D> &texture) {
+	SpxSpriteMgr *manager = scene.engine->get_sprite();
+
+	void set_texture(GdObj p_id, const Ref<Texture2D> &p_texture) {
 		Ref<SpriteFrames> frames;
 		frames.instantiate();
-		frames->add_frame("default", texture);
-		manager->get_sprite(id)->get_anim2d()->set_sprite_frames(frames);
-	};
-	auto solid = [](Color color) {
-		Ref<Image> image = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
-		image->fill(color);
-		return SpxImageTexture::create_from_image(image);
-	};
+		frames->add_frame("default", p_texture);
+		manager->get_sprite(p_id)->get_anim2d()->set_sprite_frames(frames);
+	}
+
+	void set_solid(GdObj p_id, const Color &p_color, int p_width = 8, int p_height = 8) {
+		Ref<Image> image = Image::create_empty(p_width, p_height, false, Image::FORMAT_RGBA8);
+		image->fill(p_color);
+		set_texture(p_id, SpxImageTexture::create_from_image(image));
+	}
+};
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Pixel sensing skips hidden distant and unreadable visuals") {
 	const GdObj self = manager->create_bare_sprite(Vector2());
 	const GdObj near = manager->create_bare_sprite(Vector2());
 	const GdObj far = manager->create_bare_sprite(Vector2(100, 100));
 	const GdObj unreadable = manager->create_bare_sprite(Vector2());
-	assign(self, solid(Color(1, 0, 0)));
-	assign(near, solid(Color(0, 1, 0)));
-	assign(far, solid(Color(1, 0, 0)));
+	set_solid(self, Color(1, 0, 0));
+	set_solid(near, Color(0, 1, 0));
+	set_solid(far, Color(1, 0, 0));
 	Ref<PlaceholderTexture2D> placeholder;
 	placeholder.instantiate();
 	placeholder->set_size(Vector2(8, 8));
-	assign(unreadable, placeholder);
+	set_texture(unreadable, placeholder);
 	manager->set_visible(near, false);
 	CHECK_FALSE(manager->check_collision_with_sprite(self, near, 0.5, true));
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
@@ -1352,16 +1358,16 @@ TEST_CASE("[SceneTree][SPX] Pixel sensing skips hidden distant and unreadable vi
 	manager->set_visible(near, true);
 	// A visible first operand must not hide a transparent second operand's
 	// alpha test. Restoring the second image must restore both query paths.
-	assign(near, solid(Color(0, 1, 0, 0)));
+	set_solid(near, Color(0, 1, 0, 0));
 	CHECK_FALSE(manager->check_collision_with_sprite(self, near, 0.5, true));
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
-	assign(near, solid(Color(0, 1, 0)));
+	set_solid(near, Color(0, 1, 0));
 	CHECK(manager->check_collision_with_sprite(self, near, 0.5, true));
 	CHECK(manager->check_collision_by_alpha(self, 0.5));
 	ERR_PRINT_OFF;
 	CHECK(manager->check_collision_by_color(self, Color(0, 1, 0), 0.1, 0.5));
 	ERR_PRINT_ON;
-	assign(unreadable, solid(Color(0, 0, 1)));
+	set_solid(unreadable, Color(0, 0, 1));
 	manager->set_z_index(unreadable, 10);
 	ERR_PRINT_OFF;
 	CHECK(manager->check_collision_by_color(self, Color(0, 0, 1), 0.1, 0.5));
@@ -1370,13 +1376,13 @@ TEST_CASE("[SceneTree][SPX] Pixel sensing skips hidden distant and unreadable vi
 	// NaN pixels must not pass either operand's alpha threshold.
 	Ref<Image> invalid_alpha = Image::create_empty(8, 8, false, Image::FORMAT_RGBAF);
 	invalid_alpha->fill(Color(1, 0, 0, NAN));
-	assign(self, SpxImageTexture::create_from_image(invalid_alpha));
+	set_texture(self, SpxImageTexture::create_from_image(invalid_alpha));
 	CHECK_FALSE(manager->check_collision_with_sprite(self, near, 0.5, true));
 	CHECK_FALSE(manager->check_collision_with_sprite(near, self, 0.5, true));
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
-	assign(self, solid(Color(1, 0, 0, 0)));
+	set_solid(self, Color(1, 0, 0, 0));
 	CHECK_FALSE(manager->check_collision_with_sprite(self, near, 0.5, true));
-	assign(self, placeholder);
+	set_texture(self, placeholder);
 	CHECK_FALSE(manager->check_collision_with_sprite(self, near, 0.5, true));
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
 	CHECK_FALSE(manager->check_collision_by_color(self, Color(0, 0, 1), 0.1, 0.5));
@@ -1386,22 +1392,47 @@ TEST_CASE("[SceneTree][SPX] Pixel sensing skips hidden distant and unreadable vi
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
 }
 
-TEST_CASE("[SceneTree][SPX] Color sensing keeps flipped opaque edges covered") {
-	TestSpx::EngineScene scene;
-	auto *manager = scene.engine->get_sprite();
-	auto assign_solid = [&](GdObj p_id, const Color &p_color) {
-		Ref<Image> image = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
-		image->fill(p_color);
-		Ref<SpriteFrames> frames;
-		frames.instantiate();
-		frames->add_frame("default", SpxImageTexture::create_from_image(image));
-		manager->get_sprite(p_id)->get_anim2d()->set_sprite_frames(frames);
-	};
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing ignores the border of a backdrop beyond the stage limits") {
+	auto *camera = scene.engine->get_camera();
+	camera->set_camera_limit(SIDE_LEFT, 14);
+	camera->set_camera_limit(SIDE_RIGHT, 26);
+	camera->set_camera_limit(SIDE_TOP, 24);
+	camera->set_camera_limit(SIDE_BOTTOM, 36);
 
+	const Color red(1, 0, 0);
+	const Color blue(0, 0, 1);
+	const Color black(0, 0, 0);
+	const Vector2 center(20, -30);
+	const GdObj backdrop = manager->create_backdrop("");
+	manager->set_position(backdrop, center);
+	Ref<Image> background = Image::create_empty(24, 24, false, Image::FORMAT_RGBA8);
+	background->fill(black);
+	background->fill_rect(Rect2i(3, 3, 18, 18), blue);
+	set_texture(backdrop, SpxImageTexture::create_from_image(background));
+	const GdObj self = manager->create_bare_sprite(center);
+	set_solid(self, red, 32, 4);
+
+	// The dummy renderer cannot read back the pen viewport used by color sensing.
+	ERR_PRINT_OFF;
+	CHECK_FALSE(manager->check_collision_by_color(self, black, 0.01, 0.99));
+	CHECK_FALSE(manager->check_collision_by_colors(self, red, black, 0.01, 0.99));
+	CHECK(manager->check_collision_by_color(self, blue, 0.01, 0.99));
+	CHECK(manager->check_collision_by_colors(self, red, blue, 0.01, 0.99));
+	// The same border becomes detectable when the map expands to include it.
+	camera->set_camera_limit(SIDE_RIGHT, 32);
+	CHECK(manager->check_collision_by_color(self, black, 0.01, 0.99));
+	CHECK(manager->check_collision_by_colors(self, red, black, 0.01, 0.99));
+	manager->set_position(self, Vector2(20, -40));
+	CHECK_FALSE(manager->check_collision_by_color(self, black, 0.01, 0.99));
+	CHECK_FALSE(manager->check_collision_by_color(self, Color(1, 1, 1), 0.01, 0.99));
+	ERR_PRINT_ON;
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing keeps flipped opaque edges covered") {
 	const GdObj self = manager->create_bare_sprite(Vector2());
 	const GdObj other = manager->create_bare_sprite(Vector2());
-	assign_solid(self, Color(1, 0, 0));
-	assign_solid(other, Color(0, 0, 1));
+	set_solid(self, Color(1, 0, 0));
+	set_solid(other, Color(0, 0, 1));
 	manager->get_sprite(other)->get_anim2d()->set_flip_h(true);
 
 	// The dummy renderer cannot read back the pen viewport used by color sensing.
@@ -1414,22 +1445,11 @@ TEST_CASE("[SceneTree][SPX] Color sensing keeps flipped opaque edges covered") {
 	ERR_PRINT_ON;
 }
 
-TEST_CASE("[SceneTree][SPX] Integer-grid sensing does not stop a five-pixel laser half a pixel early") {
-	TestSpx::EngineScene scene;
-	auto *manager = scene.engine->get_sprite();
-	auto assign_solid = [&](GdObj p_id, int p_width, int p_height) {
-		Ref<Image> image = Image::create_empty(p_width, p_height, false, Image::FORMAT_RGBA8);
-		image->fill(Color(1, 0, 0, 1));
-		Ref<SpriteFrames> frames;
-		frames.instantiate();
-		frames->add_frame("default", SpxImageTexture::create_from_image(image));
-		manager->get_sprite(p_id)->get_anim2d()->set_sprite_frames(frames);
-	};
-
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Integer-grid sensing does not stop a five-pixel laser half a pixel early") {
 	const GdObj laser = manager->create_bare_sprite(Vector2(120, -83));
 	const GdObj receiver = manager->create_bare_sprite(Vector2(120, -107));
-	assign_solid(laser, 20, 20);
-	assign_solid(receiver, 44, 44);
+	set_solid(laser, Color(1, 0, 0), 20, 20);
+	set_solid(receiver, Color(1, 0, 0), 44, 44);
 	manager->get_sprite(laser)->get_anim2d()->set_scale(Vector2(5.00743f / 20.0f, 5.0f / 20.0f));
 	manager->get_sprite(receiver)->get_anim2d()->set_scale(Vector2(43.2f / 44.0f, 43.2f / 44.0f));
 	manager->set_rotation(laser, Math_PI / 2.0f);

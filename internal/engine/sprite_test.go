@@ -245,7 +245,7 @@ func TestSpriteColliderMethodsSelectTriggerAndPreserveCoordinates(t *testing.T) 
 		sprite.SetColliderShapeRect(trigger, center, size)
 		sprite.SetColliderShapeCircle(trigger, center, 2.5)
 		sprite.SetColliderShapeCapsule(trigger, center, size)
-		sprite.SetColliderShapePolygon(trigger, center, []float64{-1.5, 2.25})
+		sprite.SetColliderShapePolygon(trigger, center, []float64{-1.5, 2.25}, 1)
 		sprite.SetColliderEnabled(trigger, true)
 		prefix, enabled := "Collider", "CollisionEnabled"
 		if trigger {

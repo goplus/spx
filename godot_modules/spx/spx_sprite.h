@@ -43,6 +43,7 @@ class SpriteFrames;
 class AnimatedSprite2D;
 class Area2D;
 class CollisionShape2D;
+class Shape2D;
 class ShaderMaterial;
 class Texture2D;
 class VisibleOnScreenNotifier2D;
@@ -240,7 +241,8 @@ public:
 	GdBool is_trigger_enabled();
 
 	// Collision
-	CollisionShape2D *get_collider(bool p_is_trigger = false);
+	CollisionShape2D *get_collider(bool p_is_trigger = false) const { return p_is_trigger ? trigger2d : collider2d; }
+	Ref<Shape2D> get_collision_shape(bool p_is_trigger, Transform2D &r_transform) const;
 	GdBool check_collision(SpxSprite *p_other, GdBool p_is_src_trigger = true, GdBool p_is_dst_trigger = true);
 	GdBool check_collision_with_point(GdVec2 p_point, GdBool p_is_trigger = true);
 	void set_debug_collision_visible(GdBool p_enabled);
@@ -282,6 +284,7 @@ private:
 	void _update_collision_debug_overlays();
 
 	// Signal callbacks
+	const SpxSprite *_area_sprite(Node *p_node) const;
 	void _on_area_entered(Node *p_node);
 	void _on_area_exited(Node *p_node);
 	void _on_sprite_frames_set_changed();
@@ -294,12 +297,9 @@ private:
 	void _on_sprite_screen_entered();
 
 	// Runtime updates
-	bool _can_enable_collider() const;
 	void _update_collider_disabled_state();
 	void _update_trigger_disabled_state();
 	void _update_physics_mode();
-	void _enable_collision();
-	void _disable_collision();
 
 	Ref<ShaderMaterial> _get_shader_material(const char *p_context, bool p_create_if_missing = false);
 	enum class VisualKind { ANIMATION,

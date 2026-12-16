@@ -29,3 +29,11 @@ func (a AABB) Intersects(b AABB) bool {
 		a.MinY <= b.MaxY &&
 		a.MaxY >= b.MinY
 }
+
+// Merge returns the smallest box containing both bounds.
+func (a AABB) Merge(b AABB) AABB {
+	return AABB{
+		MinX: min(a.MinX, b.MinX), MinY: min(a.MinY, b.MinY),
+		MaxX: max(a.MaxX, b.MaxX), MaxY: max(a.MaxY, b.MaxY),
+	}
+}

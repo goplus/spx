@@ -96,50 +96,41 @@ func (p *SpriteImpl) renderBounds() (mathf.Rect2, bool) {
 		return mathf.Rect2{}, false
 	}
 
-	costume := p.currentCostume()
-	width, height := costume.sizeInSPX()
-	width *= p.runtimeState.scale
-	height *= p.runtimeState.scale
+	return p.costumeBounds(p.renderBasis(), 0), true
+}
 
-	centerX, centerY := p.getXY()
-	offsetX, offsetY := getWorldRenderOffset(p)
-	centerX += offsetX
-	centerY += offsetY
-
-	rotation, _, _ := renderRotationAndFlip(p)
-	sin, cos := math.Sincos(toRadian(rotation))
-	aabbWidth := math.Abs(cos)*width + math.Abs(sin)*height
-	aabbHeight := math.Abs(sin)*width + math.Abs(cos)*height
-
+func (p *SpriteImpl) costumeBounds(basis renderBasis, padding float64) mathf.Rect2 {
+	width, height := p.getCostumeSize()
+	scale := p.runtimeState.scale
+	width, height = basis.axisAlignedSize(width*scale+padding, height*scale+padding)
+	x, y := p.getXY()
+	dx, dy := basis.offset(getRenderOffset(p))
 	return mathf.Rect2{
-		Position: mathf.NewVec2(centerX-aabbWidth/2, centerY-aabbHeight/2),
-		Size:     mathf.NewVec2(aabbWidth, aabbHeight),
-	}, true
+		Position: mathf.NewVec2(x+dx-width/2, y+dy-height/2),
+		Size:     mathf.NewVec2(width, height),
+	}
 }
 
 func (p *SpriteImpl) adjustPositionAndGetDimensions(x, y *float64) (width, height float64) {
-	triggerCollider := &p.physics().triggerCollider
-
-	if triggerCollider.Type == collision.ColliderNone {
+	cfg := &p.physics().triggerCollider
+	scale := p.runtimeState.scale
+	switch cfg.Type {
+	case collision.ColliderNone:
 		applyRenderOffset(p, x, y)
-		width, height := p.costumes[p.costumeIndex].sizeInSPX()
-		return width * p.runtimeState.scale, height * p.runtimeState.scale
-	}
-
-	if triggerCollider.Type == collision.ColliderAuto && p.runtimeState.proxy == nil {
-		center, size := getCostumeBoundByAlpha(p)
-		triggerCollider.Pivot = center
-		triggerCollider.Params = []float64{size.X, size.Y}
-	}
-	if triggerCollider.Type == collision.ColliderAuto {
+		width, height = p.getCostumeSize()
+		return width * scale, height * scale
+	case collision.ColliderAuto:
+		if p.runtimeState.proxy == nil {
+			center, size := getCostumeBoundByAlpha(p)
+			cfg.Pivot = center
+			cfg.Params = []float64{size.X, size.Y}
+		}
 		applyRenderOffset(p, x, y)
 	}
-
-	*x += triggerCollider.Pivot.X * p.runtimeState.scale
-	*y += triggerCollider.Pivot.Y * p.runtimeState.scale
-
-	w, h := triggerCollider.getDimensions()
-	return w * p.runtimeState.scale, h * p.runtimeState.scale
+	*x += cfg.Pivot.X * scale
+	*y += cfg.Pivot.Y * scale
+	width, height = cfg.getDimensions()
+	return width * scale, height * scale
 }
 
 func (p *SpriteImpl) touching(obj Target) bool {
@@ -181,14 +172,14 @@ func (p *SpriteImpl) touchPoint(x, y float64) bool {
 	}
 	// Scratch's sensing path ignores visible/ghost when checking whether a sprite
 	// is touching the mouse, so use the sensing branch in the engine query.
-	return engine.Managers().SpriteMgr.CheckCollisionWithPoint(p.runtimeState.proxy.GetId(), mathf.NewVec2(x, y), false)
+	return engine.Managers().SpriteMgr.CheckCollisionWithPoint(p.proxyID(), mathf.NewVec2(x, y), false)
 }
 
 func (p *SpriteImpl) touchingColor(color mathf.Color) bool {
 	if !p.prepareSceneColorQuery() {
 		return false
 	}
-	return engine.Managers().SpriteMgr.CheckCollisionByColor(p.runtimeState.proxy.GetId(), color, colorThreshold, alphaThreshold)
+	return engine.Managers().SpriteMgr.CheckCollisionByColor(p.proxyID(), color, colorThreshold, alphaThreshold)
 }
 
 func (p *SpriteImpl) touchingColors(spriteColor, targetColor mathf.Color) bool {
@@ -196,7 +187,7 @@ func (p *SpriteImpl) touchingColors(spriteColor, targetColor mathf.Color) bool {
 		return false
 	}
 	return engine.Managers().SpriteMgr.CheckCollisionByColors(
-		p.runtimeState.proxy.GetId(),
+		p.proxyID(),
 		spriteColor,
 		targetColor,
 		colorThreshold,
@@ -217,28 +208,36 @@ func (p *SpriteImpl) isTouchable() bool {
 	return p.spriteState.isVisible && !p.spriteState.isDying
 }
 
-// hasTouchShape ignores notification enablement.
-func (p *SpriteImpl) hasTouchShape() bool {
-	return p.physics().triggerCollider.Type != collision.ColliderNone
+// Dragging prevents a sprite from being sensed but does not disable its own queries.
+func (p *SpriteImpl) isTouchTarget() bool {
+	return p.isTouchable() && !p.isDragging()
+}
+
+// Explicit queries and queued touch events both need geometry in shape mode.
+// Enabling notifications is independent of whether a shape exists.
+func (p *Game) hasTouchGeometry(a, b *SpriteImpl) bool {
+	return !p.touchByShape || (a.physics().triggerCollider.Type != collision.ColliderNone &&
+		b.physics().triggerCollider.Type != collision.ColliderNone)
 }
 
 func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 	if !p.prepareSelfCollisionQuery() || !dst.prepareSelfCollisionQuery() {
 		return false
 	}
-	usePixels := !p.g.touchByShape
-	if !usePixels && (!p.hasTouchShape() || !dst.hasTouchShape()) {
+	if !p.g.hasTouchGeometry(p, dst) {
 		return false
 	}
+	usePixels := !p.g.touchByShape
 	if p.proxyPublication.published() && dst.proxyPublication.published() {
 		return engine.Managers().SpriteMgr.CheckCollisionWithSprite(
-			p.runtimeState.proxy.GetId(),
-			dst.runtimeState.proxy.GetId(),
+			p.proxyID(),
+			dst.proxyID(),
 			alphaThreshold,
 			usePixels,
 		)
 	}
-	for _, sprite := range []*SpriteImpl{p, dst} {
+	pair := []*SpriteImpl{p, dst}
+	for _, sprite := range pair {
 		if !sprite.spriteState.isVisible && !sprite.proxyPublication.published() {
 			return false
 		}
@@ -246,9 +245,9 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 
 	var touching bool
 	engine.WaitMainThread(func() {
-		withPendingCloneSensingVisibility([]*SpriteImpl{p, dst}, func() {
+		withPendingCloneSensingVisibility(pair, func() {
 			touching = p.runtimeState.proxy.CheckCollisionWithSprite(
-				dst.runtimeState.proxy.GetId(),
+				dst.proxyID(),
 				alphaThreshold,
 				usePixels,
 			)
@@ -258,44 +257,30 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 }
 
 func (p *SpriteImpl) touchBounds(usePixels bool) (collision.AABB, bool) {
+	if !p.hasCostume() {
+		return collision.AABB{}, false
+	}
+	basis := p.renderBasis()
 	if usePixels {
-		return p.costumeTouchBounds(false)
+		return costumeAABB(p.costumeBounds(basis, 0)), true
 	}
 
 	cfg := &p.physics().triggerCollider
-	box, ok := cfg.worldBounds(p)
+	box, ok := cfg.worldBounds(p, basis)
 	if !ok || cfg.Type != collision.ColliderAuto {
 		return box, ok
 	}
 
-	costumeBox, ok := p.costumeTouchBounds(true)
-	if !ok {
-		return collision.AABB{}, false
-	}
 	// Include explicit auto-shape edits and any costume refresh still pending.
-	box.MinX, box.MinY = math.Min(box.MinX, costumeBox.MinX), math.Min(box.MinY, costumeBox.MinY)
-	box.MaxX, box.MaxY = math.Max(box.MaxX, costumeBox.MaxX), math.Max(box.MaxY, costumeBox.MaxY)
-	return box, true
+	padding := TriggerExtraPixel * math.Abs(p.runtimeState.scale)
+	return box.Merge(costumeAABB(p.costumeBounds(basis, padding))), true
 }
 
-func (p *SpriteImpl) costumeTouchBounds(withTriggerPadding bool) (collision.AABB, bool) {
-	bounds, ok := p.renderBounds()
-	if !ok {
-		return collision.AABB{}, false
-	}
-	padding := 0.0
-	if withTriggerPadding {
-		// Auto triggers extend beyond the costume, including after rotation.
-		rotation, _, _ := renderRotationAndFlip(p)
-		sin, cos := math.Sincos(toRadian(rotation))
-		padding = TriggerExtraPixel * math.Abs(p.runtimeState.scale) * (math.Abs(sin) + math.Abs(cos)) / 2
-	}
+func costumeAABB(bounds mathf.Rect2) collision.AABB {
 	return collision.AABB{
-		MinX: bounds.Position.X - padding,
-		MinY: bounds.Position.Y - padding,
-		MaxX: bounds.Position.X + bounds.Size.X + padding,
-		MaxY: bounds.Position.Y + bounds.Size.Y + padding,
-	}, true
+		MinX: bounds.Position.X, MinY: bounds.Position.Y,
+		MaxX: bounds.Position.X + bounds.Size.X, MaxY: bounds.Position.Y + bounds.Size.Y,
+	}
 }
 
 func (p *SpriteImpl) checkTouchingScreen(where int, area string) (touching int) {
@@ -304,9 +289,9 @@ func (p *SpriteImpl) checkTouchingScreen(where int, area string) (touching int) 
 	}
 	switch normalizeEdgeArea(area) {
 	case edgeAreaCamera:
-		touching = int(engine.Managers().PhysicsMgr.CheckTouchedCameraBoundaries(p.runtimeState.proxy.GetId()))
+		touching = int(engine.Managers().PhysicsMgr.CheckTouchedCameraBoundaries(p.proxyID()))
 	default:
-		touching = int(engine.Managers().PhysicsMgr.CheckTouchedStageBoundaries(p.runtimeState.proxy.GetId()))
+		touching = int(engine.Managers().PhysicsMgr.CheckTouchedStageBoundaries(p.proxyID()))
 	}
 	return touching & where
 }
@@ -317,9 +302,9 @@ func (p *SpriteImpl) checkNearestTouchedBoundary(area string) int {
 	}
 	switch normalizeEdgeArea(area) {
 	case edgeAreaCamera:
-		return int(engine.Managers().PhysicsMgr.CheckNearestTouchedCameraBoundary(p.runtimeState.proxy.GetId()))
+		return int(engine.Managers().PhysicsMgr.CheckNearestTouchedCameraBoundary(p.proxyID()))
 	default:
-		return int(engine.Managers().PhysicsMgr.CheckNearestTouchedStageBoundary(p.runtimeState.proxy.GetId()))
+		return int(engine.Managers().PhysicsMgr.CheckNearestTouchedStageBoundary(p.proxyID()))
 	}
 }
 
@@ -331,11 +316,13 @@ func (p *Game) touchingSpriteBy(dst *SpriteImpl, name string) *SpriteImpl {
 	usePixels := !p.touchByShape
 	dstBox, dstBounded := dst.touchBounds(usePixels)
 	for _, sp := range p.scene.spritesNamed(name) {
-		if sp == dst || !sp.isTouchable() || sp.isDragging() || sp.runtimeState.proxy == nil {
+		if sp == dst || !sp.isTouchTarget() || sp.runtimeState.proxy == nil {
 			continue
 		}
-		if box, bounded := sp.touchBounds(usePixels); dstBounded && bounded && !dstBox.Intersects(box) {
-			continue
+		if dstBounded {
+			if box, bounded := sp.touchBounds(usePixels); bounded && !dstBox.Intersects(box) {
+				continue
+			}
 		}
 		if sp.touchingSprite(dst) {
 			return sp

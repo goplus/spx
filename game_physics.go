@@ -22,6 +22,7 @@ import (
 	"slices"
 
 	"github.com/goplus/spbase/mathf"
+	"github.com/goplus/spx/v4/internal/base"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
@@ -67,34 +68,22 @@ func (p *Game) Raycast__1(fromX, fromY, toX, toY float64, ignoreSprite Sprite) (
 func (p *Game) Raycast__2(fromX, fromY, toX, toY float64, ignoreSprites []Sprite) (hit bool, sprite Sprite, hitX, hitY float64) {
 	from := mathf.NewVec2(fromX, fromY)
 	to := mathf.NewVec2(toX, toY)
-	var ignoreSpritesIds []int64
-	if len(ignoreSprites) > 0 {
-		ignoreSpritesIds = make([]int64, 0, len(ignoreSprites))
-		for _, item := range ignoreSprites {
-			if item == nil {
-				continue
-			}
-			impl := spriteOf(item)
-			if impl != nil {
-				ignoreSpritesIds = append(ignoreSpritesIds, impl.proxyID())
-			}
+	ignoreIDs := slices.Grow([]engine.Object(nil), len(ignoreSprites))
+	for _, item := range ignoreSprites {
+		if impl := spriteOf(item); impl != nil {
+			ignoreIDs = append(ignoreIDs, impl.proxyID())
 		}
 	}
-	result := p.raycast(from, to, ignoreSpritesIds, -1)
-	if result == nil {
+	data := engine.Managers().PhysicsMgr.RaycastWithDetails(from, to, ignoreIDs, -1, true, true)
+	result, err := tryRaycastResult(data)
+	if err != nil {
+		spxlog.Warn("Raycast warn: %v", err)
 		return false, nil, 0, 0
 	}
-	var target Sprite
 	if result.Hit {
-		sprite := engine.GetSprite(result.SpriteID)
-		if sprite != nil {
-			impl := sprite.Target.(*SpriteImpl)
-			if impl != nil {
-				target = impl.sprite
-			}
-		}
+		sprite = collisionSprite(result.SpriteID)
 	}
-	return result.Hit, target, result.PosX, result.PosY
+	return result.Hit, sprite, result.PosX, result.PosY
 }
 
 func (p *Game) DebugDrawRect(posX, posY, width, height float64, color Color) {
@@ -129,10 +118,11 @@ func (p *Game) applyPhysicsSettings(settings coreproject.SystemSettings) {
 
 	engine.Managers().SpriteMgr.SetPixelCollisionSamplingStep(settings.PixelCollisionPrecision)
 
-	engine.Managers().PhysicsMgr.SetGlobalGravity(settings.GlobalGravity)
-	engine.Managers().PhysicsMgr.SetGlobalAirDrag(settings.GlobalAirDrag)
-	engine.Managers().PhysicsMgr.SetGlobalFriction(settings.GlobalFriction)
-	engine.Managers().PhysicsMgr.SetCollisionSystemType(!settings.TouchByShape)
+	physics := engine.Managers().PhysicsMgr
+	physics.SetGlobalGravity(settings.GlobalGravity)
+	physics.SetGlobalAirDrag(settings.GlobalAirDrag)
+	physics.SetGlobalFriction(settings.GlobalFriction)
+	physics.SetCollisionSystemType(!settings.TouchByShape)
 
 	p.touchFilters = nil
 	p.touchEntries = nil
@@ -202,6 +192,36 @@ func (p *Game) refreshTouchFilters() bool {
 	return true
 }
 
+func (p *Game) processTouchEvents() {
+	p.triggerEvents = engine.GetTriggerEvents(p.triggerEvents)
+	p.dispatchTouchEvents()
+}
+
+// dispatchTouchEvents retains the batch on panic.
+func (p *Game) dispatchTouchEvents() {
+	for _, pair := range p.triggerEvents {
+		if pair.Src == nil || pair.Dst == nil {
+			spxlog.Info("Touch event skipped: missing sprite proxy")
+			continue
+		}
+		src, ok1 := pair.Src.Target.(*SpriteImpl)
+		dst, ok2 := pair.Dst.Target.(*SpriteImpl)
+		if !ok1 || !ok2 {
+			spxlog.Info("Touch event skipped: invalid sprite target type")
+			continue
+		}
+		if !src.isTouchable() || !dst.isTouchTarget() {
+			continue
+		}
+		// Geometry may disappear between detection and dispatch.
+		if !p.hasTouchGeometry(src, dst) {
+			continue
+		}
+		src.doWhenTouchStart(dst)
+	}
+	p.triggerEvents = base.Reset(p.triggerEvents, 0)
+}
+
 func (p *Game) buildTouchFilters() map[string]*touchFilter {
 	filters := make(map[string]*touchFilter, len(p.spriteTypes))
 	for name := range p.spriteTypes {
@@ -219,31 +239,30 @@ func (p *Game) getTouchFilter(name string) *touchFilter {
 	return &touchFilter{}
 }
 
-func (p *Game) checkCollision(ary any) []Sprite {
-	spriteIdAry := ary.([]engine.Object)
-	sprites := make([]Sprite, 0, len(spriteIdAry))
-	slices.Sort(spriteIdAry)
-	for _, item := range spriteIdAry {
-		sprite := engine.GetSprite(item)
-		if sprite != nil {
-			impl := sprite.Target.(*SpriteImpl)
-			if impl != nil {
-				sprites = append(sprites, impl.sprite)
-			} else {
-				spxlog.Warn("Collision object is not a Sprite: %v", item)
-			}
+// A hit may refer to a non-sprite body or an object that has since been removed.
+func collisionSprite(id engine.Object) Sprite {
+	proxy := engine.GetSprite(id)
+	if proxy == nil {
+		return nil
+	}
+	impl := proxy.Target.(*SpriteImpl)
+	if impl == nil {
+		spxlog.Warn("Collision object is not a Sprite: %v", id)
+		return nil
+	}
+	return impl.sprite
+}
+
+func (p *Game) checkCollision(ary engine.Array) []Sprite {
+	ids := ary.([]engine.Object)
+	slices.Sort(ids)
+	sprites := make([]Sprite, 0, len(ids))
+	for _, id := range ids {
+		if sprite := collisionSprite(id); sprite != nil {
+			sprites = append(sprites, sprite)
 		}
 	}
 	return sprites
-}
-
-func (p *Game) raycast(from, to mathf.Vec2, ignoreSprites []int64, mask int64) *raycastResult {
-	ary := engine.Managers().PhysicsMgr.RaycastWithDetails(from, to, ignoreSprites, mask, true, true)
-	result, err := tryRaycastResult(ary)
-	if err != nil {
-		spxlog.Warn("Raycast warn: %v", err)
-	}
-	return result
 }
 
 func (f *touchFilter) layerIndex() int {

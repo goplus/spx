@@ -84,8 +84,10 @@ void set_polygon_shape(CollisionShape2D *p_collision_shape, GdVec2 p_center, GdA
 
 	Vector<Vector2> points;
 	const int point_count = p_points->size / 2;
+	points.resize(point_count);
+	Vector2 *vertices = points.ptrw();
 	for (int i = 0; i < point_count; ++i) {
-		points.push_back(spx_to_godot_vec2(Vector2(data[i * 2], data[i * 2 + 1])));
+		vertices[i] = spx_to_godot_vec2(Vector2(data[i * 2], data[i * 2 + 1]));
 	}
 
 	Ref<ConvexPolygonShape2D> shape = memnew(ConvexPolygonShape2D);
@@ -183,31 +185,33 @@ GdBool SpxSprite::is_trigger_enabled() {
 	return _is_trigger_enabled;
 }
 
-CollisionShape2D *SpxSprite::get_collider(bool p_is_trigger) {
-	return p_is_trigger ? trigger2d : collider2d;
+Ref<Shape2D> SpxSprite::get_collision_shape(bool p_is_trigger, Transform2D &r_transform) const {
+	// Explicit queries still use the shape when notifications are disabled.
+	CollisionShape2D *node = get_collider(p_is_trigger);
+	if (!node) {
+		return {};
+	}
+	Ref<Shape2D> shape = node->get_shape();
+	if (shape.is_valid()) {
+		r_transform = node->get_global_transform();
+	}
+	return shape;
 }
 
 GdBool SpxSprite::check_collision(SpxSprite *p_other, GdBool p_is_src_trigger, GdBool p_is_dst_trigger) {
-	if (p_other == nullptr) {
+	Transform2D src_transform, dst_transform;
+	const Ref<Shape2D> src = get_collision_shape(p_is_src_trigger, src_transform);
+	if (!p_other || src.is_null()) {
 		return false;
 	}
-
-	CollisionShape2D *this_shape = p_is_src_trigger ? trigger2d : collider2d;
-	CollisionShape2D *other_shape = p_other->get_collider(p_is_dst_trigger);
-	if (this_shape == nullptr || other_shape == nullptr) {
-		return false;
-	}
-
-	if (!this_shape->get_shape().is_valid() || !other_shape->get_shape().is_valid()) {
-		return false;
-	}
-
-	return this_shape->get_shape()->collide(this_shape->get_global_transform(), other_shape->get_shape(), other_shape->get_global_transform());
+	const Ref<Shape2D> dst = p_other->get_collision_shape(p_is_dst_trigger, dst_transform);
+	return dst.is_valid() && src->collide(src_transform, dst, dst_transform);
 }
 
 GdBool SpxSprite::check_collision_with_point(GdVec2 p_point, GdBool p_is_trigger) {
-	CollisionShape2D *shape = p_is_trigger ? trigger2d : collider2d;
-	if (shape == nullptr || !shape->get_shape().is_valid()) {
+	Transform2D transform;
+	const Ref<Shape2D> shape = get_collision_shape(p_is_trigger, transform);
+	if (shape.is_null()) {
 		return false;
 	}
 
@@ -215,8 +219,7 @@ GdBool SpxSprite::check_collision_with_point(GdVec2 p_point, GdBool p_is_trigger
 	point_shape.instantiate();
 	point_shape->set_radius(3);
 
-	Transform2D point_transform(0, p_point);
-	return shape->get_shape()->collide(shape->get_global_transform(), point_shape, point_transform);
+	return shape->collide(transform, point_shape, Transform2D(0, p_point));
 }
 
 void SpxSprite::set_debug_collision_visible(GdBool p_enabled) {
@@ -228,18 +231,14 @@ GdBool SpxSprite::is_debug_collision_visible() const {
 	return debug_collision_visible;
 }
 
-bool SpxSprite::_can_enable_collider() const {
-	return physics_mode != NO_PHYSICS && _is_collision_enabled && is_visible();
-}
-
 void SpxSprite::_update_collider_disabled_state() {
 	if (collider2d != nullptr) {
-		collider2d->set_disabled(!_can_enable_collider());
+		collider2d->set_disabled(physics_mode == NO_PHYSICS || !_is_collision_enabled || !is_visible());
 	}
 }
 
 void SpxSprite::_update_trigger_disabled_state() {
 	if (trigger2d != nullptr) {
-		trigger2d->set_disabled(!(_is_trigger_enabled && is_visible()));
+		trigger2d->set_disabled(!_is_trigger_enabled || !is_visible());
 	}
 }

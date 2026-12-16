@@ -33,6 +33,7 @@
 
 #include "scene/2d/animated_sprite_2d.h"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
@@ -57,6 +58,7 @@ enum class ShapeEffectType : uint8_t {
 	PIXELATE,
 	WHIRL,
 	FISHEYE,
+	COUNT,
 };
 
 // Per-query values and strong resource references, with no manager or sprite
@@ -75,11 +77,8 @@ struct Snapshot {
 	CanvasItem::TextureRepeat texture_repeat = CanvasItem::TEXTURE_REPEAT_DISABLED;
 	bool atlas_texture = false;
 	real_t collision_alpha_scale = 1.0f;
-	// Capture shader values by name; these fields do not encode execution order.
-	real_t mosaic_amount = 0.0f;
-	real_t pixelate_amount = 0.0f;
-	real_t whirl_amount = 0.0f;
-	real_t fisheye_amount = 0.0f;
+	// Indexed by effect type. Shader execution order is independent of this storage.
+	std::array<real_t, static_cast<size_t>(ShapeEffectType::COUNT)> shape_effects{};
 	// Preserve the resolved render filter so bitmap and SVG silhouettes are sampled consistently.
 	ImageFilterMode image_filter = ImageFilterMode::NEAREST;
 	bool flip_h = false;
@@ -88,56 +87,20 @@ struct Snapshot {
 	bool image_premultiplied = false;
 
 	std::optional<real_t> get_shape_effect(ShapeEffectType p_type) const {
-		real_t amount = 0.0f;
-		switch (p_type) {
-			case ShapeEffectType::MOSAIC:
-				amount = mosaic_amount;
-				break;
-			case ShapeEffectType::PIXELATE:
-				amount = pixelate_amount;
-				break;
-			case ShapeEffectType::WHIRL:
-				amount = whirl_amount;
-				break;
-			case ShapeEffectType::FISHEYE:
-				amount = fisheye_amount;
-				break;
-			case ShapeEffectType::NONE:
-				return std::nullopt;
-			default:
-				return std::nullopt;
-		}
-		if (amount == 0.0f) {
+		const size_t index = static_cast<size_t>(p_type);
+		if (index >= shape_effects.size() || shape_effects[index] == 0.0f) {
 			return std::nullopt;
 		}
-		return amount;
+		return shape_effects[index];
 	}
-	bool has_shape_effects() const {
-		return mosaic_amount != 0.0f || pixelate_amount != 0.0f ||
-				whirl_amount != 0.0f || fisheye_amount != 0.0f;
+	void set_shape_effect(ShapeEffectType p_type, real_t p_amount) {
+		const size_t index = static_cast<size_t>(p_type);
+		if (p_type != ShapeEffectType::NONE && index < shape_effects.size()) {
+			shape_effects[index] = p_amount;
+		}
 	}
 	bool has_repeat_transform() const {
 		return repeat_scale != Vector4(1, 1, 0, 0);
-	}
-	void set_shape_effect(ShapeEffectType p_type, real_t p_amount) {
-		switch (p_type) {
-			case ShapeEffectType::MOSAIC:
-				mosaic_amount = p_amount;
-				break;
-			case ShapeEffectType::PIXELATE:
-				pixelate_amount = p_amount;
-				break;
-			case ShapeEffectType::WHIRL:
-				whirl_amount = p_amount;
-				break;
-			case ShapeEffectType::FISHEYE:
-				fisheye_amount = p_amount;
-				break;
-			case ShapeEffectType::NONE:
-				break;
-			default:
-				break;
-		}
 	}
 };
 

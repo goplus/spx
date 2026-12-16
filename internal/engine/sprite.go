@@ -18,7 +18,6 @@ package engine
 
 import (
 	"github.com/goplus/spbase/mathf"
-	"github.com/goplus/spx/v4/internal/base/numeric"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
 
@@ -140,8 +139,11 @@ func (s *Sprite) SetColliderShapeCapsule(trigger bool, center mathf.Vec2, size m
 	}
 }
 
-func (s *Sprite) SetColliderShapePolygon(trigger bool, center mathf.Vec2, points []float64) {
-	points32 := numeric.ConvertFloatSlice[float32](points)
+func (s *Sprite) SetColliderShapePolygon(trigger bool, center mathf.Vec2, points []float64, scale float64) {
+	points32 := make([]float32, len(points))
+	for i, coordinate := range points {
+		points32[i] = float32(coordinate * scale)
+	}
 	if trigger {
 		s.Sprite.SetTriggerPolygon(center, points32)
 	} else {

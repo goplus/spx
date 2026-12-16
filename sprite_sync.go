@@ -23,7 +23,6 @@ import (
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/base"
-	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 )
@@ -457,36 +456,6 @@ func (p *Game) pullPhysicsPositions() {
 		return
 	}
 	applyPhysicsPositions(pull.sprites, pull.query.GetPositions(pull.ids))
-}
-
-func (p *Game) processTouchEvents() {
-	p.triggerEvents = engine.GetTriggerEvents(p.triggerEvents)
-	p.dispatchTouchEvents()
-}
-
-// dispatchTouchEvents retains the batch on panic.
-func (p *Game) dispatchTouchEvents() {
-	for _, pair := range p.triggerEvents {
-		if pair.Src == nil || pair.Dst == nil {
-			spxlog.Info("Touch event skipped: missing sprite proxy")
-			continue
-		}
-		src, ok1 := pair.Src.Target.(*SpriteImpl)
-		dst, ok2 := pair.Dst.Target.(*SpriteImpl)
-		if !ok1 || !ok2 {
-			spxlog.Info("Touch event skipped: invalid sprite target type")
-			continue
-		}
-		if !src.isTouchable() || !dst.isTouchable() || dst.isDragging() {
-			continue
-		}
-		// Geometry may disappear between detection and dispatch.
-		if p.touchByShape && (!src.hasTouchShape() || !dst.hasTouchShape()) {
-			continue
-		}
-		src.doWhenTouchStart(dst)
-	}
-	p.triggerEvents = base.Reset(p.triggerEvents, 0)
 }
 
 func (p *visualObject) applyLayerUpdate() {
