@@ -254,7 +254,15 @@ func (p *SpriteImpl) touchBounds(usePixels bool) (collision.AABB, bool) {
 	}
 	basis := p.renderBasis()
 	if usePixels {
-		return costumeAABB(p.costumeBounds(basis, 0)), true
+		box := costumeAABB(p.costumeBounds(basis, 0))
+		// RenderRoot may move by half a stage pixel on either axis.
+		if p.PhysicsMode() == NoPhysics {
+			box.MinX -= 0.5
+			box.MinY -= 0.5
+			box.MaxX += 0.5
+			box.MaxY += 0.5
+		}
+		return box, true
 	}
 
 	cfg := &p.physics().triggerCollider

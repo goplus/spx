@@ -102,6 +102,10 @@ func (s *Sprite) DestroySprite() bool {
 	return SpriteMgr.DestroySprite(s.Id)
 }
 
+func (s *Sprite) EnablePixelSnap() {
+	SpriteMgr.EnablePixelSnap(s.Id)
+}
+
 func (s *Sprite) GetAnim() string {
 	return SpriteMgr.GetAnim(s.Id)
 }

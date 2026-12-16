@@ -15,6 +15,27 @@ import (
 //go:embed ffi.gen.go
 var generatedResolver string
 
+func TestWebPixelSnapOnLegacyRuntime(t *testing.T) {
+	installLinkHost(t)
+	const name = "gdspx_sprite_enable_pixel_snap"
+	js.Global().Delete(name)
+	session := Link()
+	API.SpxSpriteEnablePixelSnap.Invoke(1, 0)
+	session.Unlink()
+
+	// A later link must pick up the actual engine function.
+	calls := 0
+	snap := js.FuncOf(func(js.Value, []js.Value) any { calls++; return nil })
+	defer snap.Release()
+	js.Global().Set(name, snap)
+	session = Link()
+	defer session.Unlink()
+	API.SpxSpriteEnablePixelSnap.Invoke(1, 0)
+	if calls != 1 {
+		t.Fatalf("pixel snap calls = %d, want 1", calls)
+	}
+}
+
 func installLinkHost(t *testing.T) {
 	t.Helper()
 	names := regexp.MustCompile(`resolveJSFunc\("([^"]+)"\)`).FindAllStringSubmatch(generatedResolver, -1)

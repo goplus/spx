@@ -41,15 +41,36 @@
 #include "spx_res_mgr.h"
 #include "spx_sprite_render_util.h"
 
+void SpxSprite::enable_pixel_snap() {
+	pixel_snap_enabled = true;
+	set_notify_local_transform(true);
+	_apply_render_position();
+}
+
+void SpxSprite::_apply_render_position() {
+	if (!render_root) {
+		return;
+	}
+	Vector2 pixel_snap_offset;
+	if (pixel_snap_enabled && physics_mode == NO_PHYSICS) {
+		// Sprite parent coordinates are stage coordinates with Y inverted.
+		const Transform2D xf = get_transform();
+		const Vector2 p = xf.get_origin();
+		if (xf.determinant() != 0) {
+			const Vector2 delta(Math::floor(double(p.x) + 0.5) - p.x, Math::ceil(double(p.y) - 0.5) - p.y);
+			pixel_snap_offset = xf.affine_inverse().basis_xform(delta);
+		}
+	}
+	render_root->set_position(render_offset + pixel_snap_offset);
+}
+
 void SpxSprite::set_render_offset(GdVec2 p_render_offset) {
 	if (render_offset == p_render_offset) {
 		return;
 	}
 
 	render_offset = p_render_offset;
-	if (render_root != nullptr) {
-		render_root->set_position(render_offset);
-	}
+	_apply_render_position();
 	if (enable_dynamic_frame_offset) {
 		_update_frame_transform();
 	}

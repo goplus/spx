@@ -1563,6 +1563,127 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing keeps fli
 	ERR_PRINT_ON;
 }
 
+TEST_CASE("[SceneTree][SPX] Pixel snapping preserves the render offset across initialization and singular transforms") {
+	TestSpx::EngineScene scene;
+	auto *sprite = memnew(SpxSprite);
+	scene.root->add_child(sprite);
+	const Vector2 position(0.25, -0.75);
+	const Vector2 offset(3, 2);
+	sprite->set_position(position);
+	sprite->enable_pixel_snap();
+	sprite->set_render_offset(offset);
+	CHECK_FALSE(sprite->has_node(NodePath("RenderRoot")));
+
+	ERR_PRINT_OFF;
+	sprite->on_start();
+	ERR_PRINT_ON;
+	auto *root = Object::cast_to<Node2D>(sprite->get_node(NodePath("RenderRoot")));
+	REQUIRE(root != nullptr);
+	const Vector2 snapped = offset + Vector2(-0.25, -0.25);
+	CHECK(root->get_position() == snapped);
+
+	// Collinear axes have no inverse for converting the snap delta to local space.
+	sprite->set_transform(Transform2D(Vector2(1, 0), Vector2(2, 0), position));
+	CHECK(root->get_position() == offset);
+	sprite->set_transform(Transform2D(0, position));
+	CHECK(root->get_position() == snapped);
+	CHECK(sprite->get_position() == position);
+}
+
+TEST_CASE("[SceneTree][SPX] Pixel snapping only moves the opted-in visual in NoPhysics") {
+	TestSpx::EngineScene scene;
+	auto *manager = scene.engine->get_sprite();
+	const GdObj id = manager->create_bare_sprite(Vector2(0.5, -0.5));
+	auto *sprite = manager->get_sprite(id);
+	auto *root = Object::cast_to<Node2D>(sprite->get_node(NodePath("RenderRoot")));
+	REQUIRE(root != nullptr);
+	CHECK(root->get_position() == Vector2());
+	manager->enable_pixel_snap(id);
+	CHECK(root->get_global_position() == Vector2(1, 0));
+	const Vector2 pivot(3.5, -2.75);
+	manager->set_transform(id, Vector2(-0.5, 0.5), 0.71, Vector2(-2, 0.35), true, pivot);
+	const Vector2 local_pivot(3.5, 2.75);
+	const Vector2 continuous = sprite->to_global(local_pivot);
+	for (auto mode : { SpxSprite::NO_PHYSICS, SpxSprite::DYNAMIC, SpxSprite::KINEMATIC, SpxSprite::STATIC, SpxSprite::NO_PHYSICS }) {
+		manager->set_physics_mode(id, mode);
+		CHECK(sprite->get_position() == Vector2(-0.5, -0.5));
+		CHECK(sprite->get_render_offset() == local_pivot);
+		const Vector2 delta = mode == SpxSprite::NO_PHYSICS ? Vector2(0.5, -0.5) : Vector2();
+		CHECK(root->get_global_position().is_equal_approx(continuous + delta));
+	}
+}
+
+TEST_CASE("[SceneTree][SPX] Native clones preserve pixel snapping for rendering and sensing") {
+	TestSpx::EngineScene scene;
+	auto *manager = scene.engine->get_sprite();
+	const GdObj source = manager->create_bare_sprite(Vector2(0.25, 0));
+	auto *sprite = manager->get_sprite(source);
+	Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 0, 0));
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", SpxImageTexture::create_from_image(image));
+	sprite->get_anim2d()->set_sprite_frames(frames);
+	sprite->set_scale(Vector2(0.25, 0.25));
+	auto *source_root = Object::cast_to<Node2D>(sprite->get_node(NodePath("RenderRoot")));
+	REQUIRE(source_root != nullptr);
+
+	for (bool snap : { false, true }) {
+		if (snap) {
+			manager->enable_pixel_snap(source);
+		}
+		const GdObj id = manager->clone_sprite(source);
+		REQUIRE(id != NULL_OBJECT_ID);
+		auto *clone = manager->get_sprite(id);
+		REQUIRE(clone != nullptr);
+		auto *root = Object::cast_to<Node2D>(clone->get_node(NodePath("RenderRoot")));
+		REQUIRE(root != nullptr);
+		CHECK(clone->is_pixel_snap_enabled() == snap);
+		CHECK(clone->get_position() == sprite->get_position());
+		CHECK(root->get_global_position() == source_root->get_global_position());
+		CHECK(root->get_global_position() == (snap ? Vector2() : sprite->get_position()));
+		CHECK(manager->check_collision_with_point(source, Vector2(), true) == snap);
+		CHECK(manager->check_collision_with_point(id, Vector2(), true) == snap);
+		CHECK(manager->check_collision_with_sprite(id, source, 0.007f, true) == snap);
+
+		manager->set_position(id, Vector2(0.75, 0));
+		CHECK(root->get_global_position() == (snap ? Vector2(1, 0) : Vector2(0.75, 0)));
+		CHECK(manager->check_collision_with_point(id, Vector2(1, 0), true) == snap);
+		manager->set_physics_mode(id, SpxSprite::DYNAMIC);
+		CHECK(root->get_global_position() == Vector2(0.75, 0));
+		manager->set_physics_mode(id, SpxSprite::NO_PHYSICS);
+		CHECK(root->get_global_position() == (snap ? Vector2(1, 0) : Vector2(0.75, 0)));
+	}
+}
+
+TEST_CASE("[SceneTree][SPX] Pixel snapping updates sensing immediately without moving shapes") {
+	TestSpx::EngineScene scene;
+	auto *manager = scene.engine->get_sprite();
+	const GdObj a = manager->create_bare_sprite(Vector2());
+	const GdObj b = manager->create_bare_sprite(Vector2());
+	for (auto id : { a, b }) {
+		auto *sprite = manager->get_sprite(id);
+		Ref<Image> image = Image::create_empty(1, 1, false, Image::FORMAT_RGBA8);
+		image->fill(id == a ? Color(0, 0, 1) : Color(1, 0, 0));
+		Ref<SpriteFrames> frames;
+		frames.instantiate();
+		frames->add_frame("default", SpxImageTexture::create_from_image(image));
+		sprite->get_anim2d()->set_sprite_frames(frames);
+		sprite->get_anim2d()->set_scale(Vector2(0.25, 0.25));
+		sprite->set_trigger_rect(Vector2(), Vector2(0.75, 0.75));
+		sprite->set_collider_rect(Vector2(), Vector2(0.75, 0.75));
+		manager->enable_pixel_snap(id);
+	}
+	for (float x : { 0.4f, 0.6f, 0.9f, 0.4f }) {
+		manager->set_position(a, Vector2(x, 0));
+		CHECK(manager->check_collision_with_sprite(a, b, 0.007f, true) == (x < 0.5f));
+		CHECK(manager->check_collision_with_point(a, Vector2(), true) == (x < 0.5f));
+		CHECK(manager->check_collision_by_color(a, Color(1, 0, 0), 0.01f, 0.007f) == (x < 0.5f));
+		CHECK(manager->check_collision_with_sprite(a, b, 0.007f, false) == (x < 0.75f));
+		CHECK(manager->check_collision(a, b, false, false) == (x < 0.75f));
+	}
+}
+
 TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Integer-grid sensing does not stop a five-pixel laser half a pixel early") {
 	const GdObj laser = manager->create_bare_sprite(Vector2(120, -83));
 	const GdObj receiver = manager->create_bare_sprite(Vector2(120, -107));

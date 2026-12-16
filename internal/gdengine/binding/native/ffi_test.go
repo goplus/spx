@@ -128,6 +128,16 @@ func TestNativeInitialization(t *testing.T) {
 	}
 }
 
+func TestNativePixelSnapOnLegacyRuntime(t *testing.T) {
+	bindNativeBuiltinFixture(t)
+	var configuration initialization
+	resolver := nativefixture.ResolverWithout("spx_sprite_enable_pixel_snap")
+	if gdspx_init(uintptr(resolver), nil, unsafe.Pointer(&configuration)) != 1 {
+		t.Fatal("legacy runtime failed to initialize")
+	}
+	CallSpriteEnablePixelSnap(1)
+}
+
 func TestNativeInitializationRejectsMissingRequiredAPI(t *testing.T) {
 	for _, name := range []string{
 		"spx_global_register_callbacks",

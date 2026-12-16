@@ -162,6 +162,7 @@ public:
 	SPX_BIND GdObj create_backdrop(GdString path);
 	SPX_BIND GdObj create_sprite(GdString path, GdVec2 pos);
 	SPX_BIND GdObj create_bare_sprite(GdVec2 pos);
+	SPX_BIND void enable_pixel_snap(GdObj obj);
 	SPX_BIND GdObj clone_sprite(GdObj obj);
 	SPX_BIND GdBool destroy_sprite(GdObj obj);
 	SPX_BIND GdBool is_sprite_alive(GdObj obj);

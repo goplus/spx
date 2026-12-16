@@ -926,6 +926,10 @@ void gdspx_sprite_create_bare_sprite(GdVec2 *pos, GdObj *ret_val) {
 	*ret_val = spriteMgr->create_bare_sprite(*pos);
 }
 EMSCRIPTEN_KEEPALIVE
+void gdspx_sprite_enable_pixel_snap(GdObj obj) {
+	 spriteMgr->enable_pixel_snap(obj);
+}
+EMSCRIPTEN_KEEPALIVE
 void gdspx_sprite_clone_sprite(GdObj obj, GdObj *ret_val) {
 	*ret_val = spriteMgr->clone_sprite(obj);
 }

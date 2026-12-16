@@ -64,9 +64,18 @@ func BindCallbacks(info engine.CallbackInfo) {
 	callbacks = info
 }
 
+// Reuse one no-op across links to runtimes predating pixel snapping.
+var legacyPixelSnap js.Func
+
 func resolveJSFunc(funcName string) js.Value {
 	val := js.Global().Get(funcName)
 	if val.IsUndefined() || val.IsNull() {
+		if funcName == "gdspx_sprite_enable_pixel_snap" {
+			if legacyPixelSnap.Type() == js.TypeUndefined {
+				legacyPixelSnap = js.FuncOf(func(js.Value, []js.Value) any { return nil })
+			}
+			return legacyPixelSnap.Value
+		}
 		panic("JS function not found: " + funcName)
 	}
 	return val

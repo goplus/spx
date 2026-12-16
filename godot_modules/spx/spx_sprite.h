@@ -156,6 +156,8 @@ public:
 	CollisionShape2D *get_trigger() const { return trigger2d; }
 
 	// Rendering
+	void enable_pixel_snap();
+	bool is_pixel_snap_enabled() const { return pixel_snap_enabled; }
 	void set_render_offset(GdVec2 p_render_offset);
 	GdVec2 get_render_offset() const { return render_offset; }
 	void set_render_scale(GdVec2 p_scale);
@@ -348,6 +350,8 @@ private:
 	// State
 	GdObj gid = 0;
 	Vector2 render_offset;
+	bool pixel_snap_enabled = false;
+	void _apply_render_position();
 
 	PhysicsMode physics_mode = NO_PHYSICS;
 	bool use_gravity = true;

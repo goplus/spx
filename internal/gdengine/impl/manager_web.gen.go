@@ -857,6 +857,10 @@ func (s *spriteMgr) CreateBareSprite(pos Vec2) Object {
 	_result := API.SpxSpriteCreateBareSprite.Invoke(arg0)
 	return JSToGdObject(_result)
 }
+func (s *spriteMgr) EnablePixelSnap(obj Object) {
+	arg0Low, arg0High := JSSplitGdObj(obj)
+	API.SpxSpriteEnablePixelSnap.Invoke(arg0Low, arg0High)
+}
 func (s *spriteMgr) CloneSprite(obj Object) Object {
 	arg0Low, arg0High := JSSplitGdObj(obj)
 	_result := API.SpxSpriteCloneSprite.Invoke(arg0Low, arg0High)

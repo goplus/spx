@@ -72,13 +72,15 @@ func TestProxyTransformQueryAndBatchMatch(t *testing.T) {
 	sprite := newPenTestSprite()
 	configurePenRenderOffsetSprite(sprite)
 	sprite.spriteState.isVisible = true
+	sprite.transform().x, sprite.transform().y = 50.5, -60.5
 	sprite.transform().direction = 45
 	sprite.transform().rotationStyle = Normal
 
 	sprite.syncProxyForQuery()
-	if got, want := spy.spriteMgr.position, mathf.NewVec2(50, 60); got != want {
+	if got, want := spy.spriteMgr.position, mathf.NewVec2(50.5, -60.5); got != want {
 		t.Fatalf("query position = %v, want %v", got, want)
 	}
+	requirePosition(t, &sprite.SpriteImpl, 50.5, -60.5)
 	if got, want := spy.spriteMgr.rotation, engine.DegToRad(-45); got != want {
 		t.Fatalf("query rotation = %v, want %v", got, want)
 	}
@@ -99,9 +101,16 @@ func TestProxyTransformQueryAndBatchMatch(t *testing.T) {
 	}
 	sprite.markProxyDirty()
 	sprite.collectProxyUpdate(buffer)
-	want := []float32{1, 0, 101, 50, 60, float32(spy.spriteMgr.rotation), 1, 1, 37, -24, 1}
+	want := []float32{1, 0, 101, 50.5, -60.5, float32(spy.spriteMgr.rotation), 1, 1, 37, -24, 1}
 	if got := buffer.Serialize(); !slices.Equal(got, want) {
 		t.Fatalf("batch transform = %v, want %v", got, want)
+	}
+}
+
+func TestPhysicsProxyPreservesFractionalPosition(t *testing.T) {
+	sprite, _ := setupModePosition(t, DynamicPhysics)
+	if got, want := sprite.snapshotProxy().transform.Position, mathf.NewVec2(50.5, -60.5); got != want {
+		t.Fatalf("physics proxy position = %v, want %v", got, want)
 	}
 }
 

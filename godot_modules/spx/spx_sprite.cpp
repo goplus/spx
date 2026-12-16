@@ -258,6 +258,11 @@ bool SpxSprite::get_sort_bounds(Rect2 &r_bounds) const {
 
 void SpxSprite::_notification(int p_what) {
 	switch (p_what) {
+		case NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
+			if (pixel_snap_enabled) {
+				_apply_render_position();
+			}
+			break;
 		case NOTIFICATION_PHYSICS_PROCESS:
 			_physics_process(get_physics_process_delta_time());
 			break;
@@ -308,7 +313,7 @@ void SpxSprite::_resolve_runtime_components() {
 		trigger2d = _get_component<CollisionShape2D>(area2d);
 	}
 
-	render_root->set_position(render_offset);
+	_apply_render_position();
 }
 
 void SpxSprite::_initialize_default_frames() {

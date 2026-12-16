@@ -208,6 +208,7 @@ type GDExtensionSpxSpriteIsDebugCollisionVisible C.GDExtensionSpxSpriteIsDebugCo
 type GDExtensionSpxSpriteCreateBackdrop C.GDExtensionSpxSpriteCreateBackdrop
 type GDExtensionSpxSpriteCreateSprite C.GDExtensionSpxSpriteCreateSprite
 type GDExtensionSpxSpriteCreateBareSprite C.GDExtensionSpxSpriteCreateBareSprite
+type GDExtensionSpxSpriteEnablePixelSnap C.GDExtensionSpxSpriteEnablePixelSnap
 type GDExtensionSpxSpriteCloneSprite C.GDExtensionSpxSpriteCloneSprite
 type GDExtensionSpxSpriteDestroySprite C.GDExtensionSpxSpriteDestroySprite
 type GDExtensionSpxSpriteIsSpriteAlive C.GDExtensionSpxSpriteIsSpriteAlive
@@ -1961,6 +1962,15 @@ func CallSpriteCreateBareSprite(
 	C.cgo_callfn_GDExtensionSpxSpriteCreateBareSprite(arg0, arg1, &ret_val)
 
 	return (GdObj)(ret_val)
+}
+func CallSpriteEnablePixelSnap(
+	obj GdObj,
+) {
+	arg0 := (C.GDExtensionSpxSpriteEnablePixelSnap)(api.SpxSpriteEnablePixelSnap)
+	arg1 := (C.GdObj)(obj)
+
+	C.cgo_callfn_GDExtensionSpxSpriteEnablePixelSnap(arg0, arg1)
+
 }
 func CallSpriteCloneSprite(
 	obj GdObj,

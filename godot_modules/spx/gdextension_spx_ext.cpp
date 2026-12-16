@@ -688,6 +688,10 @@ static void gdextension_spx_sprite_create_bare_sprite(GdVec2 pos, GdObj *ret_val
 	*ret_val = spriteMgr->create_bare_sprite(pos);
 }
 
+static void gdextension_spx_sprite_enable_pixel_snap(GdObj obj) {
+	spriteMgr->enable_pixel_snap(obj);
+}
+
 static void gdextension_spx_sprite_clone_sprite(GdObj obj, GdObj *ret_val) {
 	*ret_val = spriteMgr->clone_sprite(obj);
 }
@@ -1592,6 +1596,7 @@ void gdextension_spx_setup_interface() {
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_create_backdrop);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_create_sprite);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_create_bare_sprite);
+	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_enable_pixel_snap);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_clone_sprite);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_destroy_sprite);
 	REGISTER_SPX_INTERFACE_FUNC(spx_sprite_is_sprite_alive);

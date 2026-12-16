@@ -1017,6 +1017,10 @@ func (s *spriteMgr) CreateBareSprite(pos Vec2) Object {
 	retValue := CallSpriteCreateBareSprite(arg0)
 	return ToObject(retValue)
 }
+func (s *spriteMgr) EnablePixelSnap(obj Object) {
+	arg0 := ToGdObj(obj)
+	CallSpriteEnablePixelSnap(arg0)
+}
 func (s *spriteMgr) CloneSprite(obj Object) Object {
 	arg0 := ToGdObj(obj)
 	retValue := CallSpriteCloneSprite(arg0)
