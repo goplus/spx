@@ -6,11 +6,14 @@
 #include "scene/resources/image_texture.h"
 
 #include <cstdint>
+#include <optional>
 
 // Keep uploaded pixels on the CPU while the texture lives.
 class SpxImageTexture : public ImageTexture {
 	mutable Ref<Image> cpu_image;
 	mutable Ref<BitMap> cpu_alpha_cache;
+	// Unmodified costume outline in normalized frame coordinates, shared by clones.
+	std::optional<Vector<Vector2>> silhouette_hull;
 	// Desired drawing size; pixel dimensions remain available through get_size().
 	Vector2 logical_size;
 	bool uploading_image = false;
@@ -23,6 +26,7 @@ class SpxImageTexture : public ImageTexture {
 			logical_size = Vector2();
 		}
 		cpu_alpha_cache.unref();
+		silhouette_hull.reset();
 	}
 
 	void _upload_image(const Ref<Image> &p_image, const Vector2 &p_logical_size) {
@@ -35,6 +39,8 @@ class SpxImageTexture : public ImageTexture {
 
 public:
 	uint64_t image_version() const { return content_version; }
+	const std::optional<Vector<Vector2>> &get_silhouette_hull() const { return silhouette_hull; }
+	void set_silhouette_hull(const Vector<Vector2> &p_hull) { silhouette_hull = p_hull; }
 
 	SpxImageTexture() {
 		connect("changed", callable_mp(this, &SpxImageTexture::_on_image_changed));

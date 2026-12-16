@@ -43,6 +43,7 @@
 #include "spx_camera_mgr.h"
 #include "spx_coordinate.h"
 #include "spx_engine.h"
+#include "spx_pixel_query.h"
 #include "spx_sprite.h"
 #include "spx_sprite_mgr.h"
 
@@ -184,13 +185,27 @@ static GdInt bounce_boundary(const Rect2 &bounds, const Rect2 &limits) {
 GdInt SpxPhysicsMgr::_query_boundaries(GdObj obj, BoundaryArea area, BoundaryQuery query) {
 	SpxSprite *sprite = spriteMgr->get_sprite(obj);
 	ERR_FAIL_NULL_V_MSG(sprite, 0, "try to get property of a null sprite gid=" + itos(obj));
+	const Rect2 limits = area == BoundaryArea::STAGE ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
+
+	if (is_collision_by_pixel) {
+		// Only fetch pixels when the full frame can reach an edge. A custom
+		// trigger may be smaller than the costume, offset, or absent.
+		const auto check_bounds = query == BoundaryQuery::BOUNCE ? bounce_boundary : crossed_boundaries;
+		AnimatedSprite2D *animation = sprite->get_anim2d();
+		SpxPixelQuery::Snapshot pixels;
+		if (!SpxPixelQuery::capture(animation, false, pixels) || !pixels.bounds.has_area() || !check_bounds(pixels.bounds, limits)) {
+			return 0;
+		}
+		const auto bounds = SpxPixelQuery::silhouette_bounds(pixels, animation->get_global_transform());
+		return bounds ? check_bounds(*bounds, limits) : 0;
+	}
+
 	Transform2D transform;
 	const Ref<Shape2D> shape = sprite->get_collision_shape(true, transform);
 	if (shape.is_null()) {
 		return 0;
 	}
 
-	const Rect2 limits = area == BoundaryArea::STAGE ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
 	// Bounce uses the full trigger. Only sensing excludes auto-trigger padding.
 	if (query == BoundaryQuery::BOUNCE) {
 		return bounce_boundary(transform.xform(shape->get_rect()), limits);

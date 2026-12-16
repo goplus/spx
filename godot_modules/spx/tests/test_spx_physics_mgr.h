@@ -42,6 +42,7 @@ namespace TestSpxPhysicsMgr {
 TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger shapes") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
+	physics->set_collision_system_type(false); // touchByShape
 	auto *camera = scene.engine->get_camera();
 	auto *sprites = scene.engine->get_sprite();
 	camera->set_camera_limit(SIDE_LEFT, -100);
@@ -100,6 +101,7 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and camera edge queries") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
+	physics->set_collision_system_type(false); // touchByShape
 	auto *camera = scene.engine->get_camera();
 	auto *sprites = scene.engine->get_sprite();
 	camera->set_camera_limit(SIDE_LEFT, -240);

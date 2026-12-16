@@ -41,6 +41,8 @@
 
 namespace SpxPixelQuery {
 
+constexpr real_t DEFAULT_COLLISION_ALPHA_THRESHOLD = 0.007;
+
 enum class SamplePointMode {
 	INTEGER,
 	PIXEL_CENTER,
@@ -160,6 +162,9 @@ bool sample_premultiplied(const Snapshot &p_snapshot, const Vector2 &p_world_pos
 // Silhouettes use normalized texture coordinates. NEAREST checks the base
 // texel; LINEAR checks all four neighbors so scaled SVG edges are retained.
 real_t silhouette_alpha(const Snapshot &p_snapshot, const Vector2 &p_world_pos);
+
+// A single covered pixel has a valid zero-size box. No pixels means no bounds.
+std::optional<Rect2> silhouette_bounds(Snapshot &r_snapshot, const Transform2D &p_transform);
 
 // Layers arrive front-to-back (descending z, stage order, then tree index).
 // Scratch composites their premultiplied colors over a white clear color.

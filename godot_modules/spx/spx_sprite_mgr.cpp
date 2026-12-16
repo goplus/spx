@@ -81,7 +81,6 @@ using SpxPixelQuery::Layer;
 using SpxPixelQuery::SamplePointMode;
 using SpxPixelQuery::Snapshot;
 
-constexpr GdFloat DEFAULT_COLLISION_ALPHA_THRESHOLD = 0.007;
 constexpr int DEFAULT_PIXEL_COLLISION_SAMPLING_STEP = 1;
 constexpr int PIXEL_QUERY_TILE_SIZE = 32;
 constexpr int PIXEL_QUERY_MIN_PARALLEL_TILES = 4;
@@ -367,7 +366,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 			const Candidate &second = a.id == pair.id1 ? b : a;
 			const uint8_t directions = ((first.mask & second.layer) != 0 ? FIRST_TO_SECOND : 0) |
 					((second.mask & first.layer) != 0 ? SECOND_TO_FIRST : 0);
-			if (directions == 0 || !check_pixel_collision(a.pixels, b.pixels, DEFAULT_COLLISION_ALPHA_THRESHOLD, pixel_collision_sampling_step, &image_cache)) {
+			if (directions == 0 || !check_pixel_collision(a.pixels, b.pixels, SpxPixelQuery::DEFAULT_COLLISION_ALPHA_THRESHOLD, pixel_collision_sampling_step, &image_cache)) {
 				continue;
 			}
 			pairs.emplace(pair, directions);

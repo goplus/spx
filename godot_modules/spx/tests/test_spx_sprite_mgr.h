@@ -1320,6 +1320,14 @@ struct PixelSensingFixture {
 	TestSpx::EngineScene scene;
 	SpxSpriteMgr *manager = scene.engine->get_sprite();
 
+	void set_stage_limits(int p_left, int p_right, int p_top, int p_bottom) {
+		auto *camera = scene.engine->get_camera();
+		camera->set_camera_limit(SIDE_LEFT, p_left);
+		camera->set_camera_limit(SIDE_RIGHT, p_right);
+		camera->set_camera_limit(SIDE_TOP, p_top);
+		camera->set_camera_limit(SIDE_BOTTOM, p_bottom);
+	}
+
 	void set_texture(GdObj p_id, const Ref<Texture2D> &p_texture) {
 		Ref<SpriteFrames> frames;
 		frames.instantiate();
@@ -1392,12 +1400,88 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Pixel sensing skips hid
 	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
 }
 
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Stage edge sensing and bounce follow the selected collision mode") {
+	auto *physics = scene.engine->get_physics();
+	set_stage_limits(-10, 10, -10, 10);
+	const GdObj id = manager->create_bare_sprite(Vector2(8, 0));
+	manager->set_trigger_rect(id, Vector2(), Vector2(8, 8));
+	Ref<Image> image = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0, 0, 0));
+	image->fill_rect(Rect2i(3, 3, 2, 2), Color(1, 1, 1));
+	const Ref<ImageTexture> texture = SpxImageTexture::create_from_image(image);
+	set_texture(id, texture);
+
+	// Only transparent padding and the trigger extend beyond the right edge.
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+	physics->set_collision_system_type(false);
+	CHECK(physics->check_touched_stage_boundary(id, BOUND_RIGHT));
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_RIGHT);
+
+	// Replace the same texture after its outline was cached. The outermost
+	// covered pixel center is now 3.5 units from the center of the frame.
+	manager->clear_collider_shape(id, true);
+	image->fill(Color(1, 1, 1));
+	SpxImageTexture::replace_image(texture, image);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	physics->set_collision_system_type(true);
+	manager->set_position(id, Vector2(6.5f, 0));
+	CHECK_FALSE(physics->check_touched_stage_boundary(id, BOUND_RIGHT));
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_RIGHT);
+	manager->set_position(id, Vector2(7, 7));
+	CHECK(physics->check_touched_stage_boundaries(id) == (BOUND_TOP | BOUND_RIGHT));
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_TOP);
+
+	manager->set_position(id, Vector2(-20, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == BOUND_LEFT);
+	image->fill(Color(0, 0, 0, 0));
+	SpxImageTexture::replace_image(texture, image);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Rotated transparent corners do not cause edge contact") {
+	auto *physics = scene.engine->get_physics();
+	set_stage_limits(-10, 10, -10, 10);
+	const GdObj id = manager->create_bare_sprite(Vector2(3, 0));
+	manager->set_trigger_rect(id, Vector2(), Vector2(24, 24));
+	CHECK(physics->check_touched_stage_boundaries(id) == 0); // No costume.
+
+	// The cross reaches all four sides of its texture, but has no ink at the corners.
+	Ref<Image> image = Image::create_empty(16, 16, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0, 0, 0));
+	image->fill_rect(Rect2i(7, 0, 1, 16), Color(1, 1, 1));
+	image->fill_rect(Rect2i(0, 7, 16, 1), Color(1, 1, 1));
+	set_texture(id, SpxImageTexture::create_from_image(image));
+	manager->set_rotation(id, Math_PI / 4);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0);
+	manager->set_position(id, Vector2(6, 0));
+	CHECK(physics->check_touched_stage_boundaries(id) == BOUND_RIGHT);
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Camera edges follow the current costume outline through flips and rotation") {
+	auto *physics = scene.engine->get_physics();
+	const Rect2 view = scene.engine->get_camera()->get_global_camera_rect();
+	const GdObj id = manager->create_bare_sprite(Vector2(view.position.x + 1, -view.get_center().y));
+	manager->set_trigger_rect(id, Vector2(), Vector2(4, 4));
+	Ref<Image> image = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0, 0, 0));
+	image->fill_rect(Rect2i(6, 3, 2, 2), Color(1, 1, 1));
+	set_texture(id, SpxImageTexture::create_from_image(image));
+	CHECK_FALSE(physics->check_touched_camera_boundary(id, BOUND_LEFT));
+	physics->set_collision_system_type(false);
+	CHECK(physics->check_touched_camera_boundary(id, BOUND_LEFT));
+	physics->set_collision_system_type(true);
+	manager->get_sprite(id)->get_anim2d()->set_flip_h(true);
+	CHECK((physics->check_touched_camera_boundaries(id) & BOUND_LEFT) != 0);
+	CHECK(physics->check_nearest_touched_camera_boundary(id) == BOUND_LEFT);
+	manager->set_rotation(id, Math_PI);
+	CHECK_FALSE(physics->check_touched_camera_boundary(id, BOUND_LEFT));
+}
+
 TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing ignores the border of a backdrop beyond the stage limits") {
-	auto *camera = scene.engine->get_camera();
-	camera->set_camera_limit(SIDE_LEFT, 14);
-	camera->set_camera_limit(SIDE_RIGHT, 26);
-	camera->set_camera_limit(SIDE_TOP, 24);
-	camera->set_camera_limit(SIDE_BOTTOM, 36);
+	set_stage_limits(14, 26, 24, 36);
 
 	const Color red(1, 0, 0);
 	const Color blue(0, 0, 1);
@@ -1419,7 +1503,7 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing ignores t
 	CHECK(manager->check_collision_by_color(self, blue, 0.01, 0.99));
 	CHECK(manager->check_collision_by_colors(self, red, blue, 0.01, 0.99));
 	// The same border becomes detectable when the map expands to include it.
-	camera->set_camera_limit(SIDE_RIGHT, 32);
+	scene.engine->get_camera()->set_camera_limit(SIDE_RIGHT, 32);
 	CHECK(manager->check_collision_by_color(self, black, 0.01, 0.99));
 	CHECK(manager->check_collision_by_colors(self, red, black, 0.01, 0.99));
 	manager->set_position(self, Vector2(20, -40));

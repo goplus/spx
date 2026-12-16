@@ -30,11 +30,15 @@
 
 #include "spx_pixel_query.h"
 
+#include "core/math/geometry_2d.h"
 #include "scene/main/viewport.h"
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/material.h"
 #include "servers/rendering_server.h"
 #include "spx_image_texture.h"
+
+#include <algorithm>
+#include <utility>
 
 namespace SpxPixelQuery {
 
@@ -389,6 +393,25 @@ static _FORCE_INLINE_ real_t wrap_uv(real_t p_value, CanvasItem::TextureRepeat p
 	}
 }
 
+static _FORCE_INLINE_ Vector2 transform_uv(const Snapshot &p_query, Vector2 uv) {
+	// Keep shader order explicit. An unchanged UV of 1 samples the final texel
+	// even on repeating textures.
+	const Vector2 input = uv;
+	uv = ShapeEffectTransform::apply_mosaic(p_query, uv);
+	uv = ShapeEffectTransform::apply_pixelate(p_query, uv);
+	uv = ShapeEffectTransform::apply_whirl(p_query, uv);
+	uv = ShapeEffectTransform::apply_fisheye(p_query, uv);
+	if (!p_query.has_repeat_transform() && uv == input) {
+		return uv;
+	}
+
+	// Cropped atlas frames must never sample a neighboring frame.
+	const auto repeat = p_query.atlas_texture ? CanvasItem::TEXTURE_REPEAT_DISABLED : p_query.texture_repeat;
+	uv.x = wrap_uv(uv.x * p_query.repeat_scale.x + p_query.repeat_scale.z, repeat);
+	uv.y = wrap_uv(uv.y * p_query.repeat_scale.y + p_query.repeat_scale.w, repeat);
+	return uv;
+}
+
 static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, const Vector2 &p_world_pos, Vector2 &r_normalized) {
 	if (MIN(p_query.image_size.x, p_query.image_size.y) <= 0) {
 		return false;
@@ -408,21 +431,7 @@ static _FORCE_INLINE_ bool to_normalized_image_coord(const Snapshot &p_query, co
 			r_normalized.y < 0.0f || r_normalized.y > 1.0f) {
 		return false;
 	}
-	// Keep shader order explicit. An unchanged UV of 1 samples the final texel
-	// even on repeating textures.
-	const Vector2 input = r_normalized;
-	r_normalized = ShapeEffectTransform::apply_mosaic(p_query, r_normalized);
-	r_normalized = ShapeEffectTransform::apply_pixelate(p_query, r_normalized);
-	r_normalized = ShapeEffectTransform::apply_whirl(p_query, r_normalized);
-	r_normalized = ShapeEffectTransform::apply_fisheye(p_query, r_normalized);
-	if (!p_query.has_repeat_transform() && r_normalized == input) {
-		return true;
-	}
-
-	// Cropped atlas frames must never sample a neighboring frame.
-	const auto repeat = p_query.atlas_texture ? CanvasItem::TEXTURE_REPEAT_DISABLED : p_query.texture_repeat;
-	r_normalized.x = wrap_uv(r_normalized.x * p_query.repeat_scale.x + p_query.repeat_scale.z, repeat);
-	r_normalized.y = wrap_uv(r_normalized.y * p_query.repeat_scale.y + p_query.repeat_scale.w, repeat);
+	r_normalized = transform_uv(p_query, r_normalized);
 	return true;
 }
 
@@ -497,22 +506,95 @@ static _FORCE_INLINE_ real_t image_alpha(const Snapshot &p_query, int p_x, int p
 	return p_query.image->get_pixel(p_x, p_y).a;
 }
 
-real_t silhouette_alpha(const Snapshot &p_query, const Vector2 &p_world_pos) {
-	Vector2 normalized;
-	if (p_query.image.is_null() || !to_normalized_image_coord(p_query, p_world_pos, normalized)) {
-		return 0.0f;
-	}
-	const Vector2i pixel = scratch_sample_pixel(p_query, normalized);
+static real_t silhouette_alpha_at_uv(const Snapshot &p_query, const Vector2 &p_uv, ImageFilterMode p_filter) {
+	const Vector2i pixel = scratch_sample_pixel(p_query, p_uv);
 	const int px = pixel.x;
 	const int py = pixel.y;
 	real_t alpha = image_alpha(p_query, px, py);
-	if (p_query.image_filter == ImageFilterMode::LINEAR) {
+	if (p_filter == ImageFilterMode::LINEAR) {
 		// Silhouette sensing tests coverage, so any covered neighbor is sufficient.
 		alpha = MAX(alpha, image_alpha(p_query, px + 1, py));
 		alpha = MAX(alpha, image_alpha(p_query, px, py + 1));
 		alpha = MAX(alpha, image_alpha(p_query, px + 1, py + 1));
 	}
-	return alpha * p_query.collision_alpha_scale;
+	return alpha;
+}
+
+real_t silhouette_alpha(const Snapshot &p_query, const Vector2 &p_world_pos) {
+	Vector2 normalized;
+	if (p_query.image.is_null() || !to_normalized_image_coord(p_query, p_world_pos, normalized)) {
+		return 0.0f;
+	}
+	return silhouette_alpha_at_uv(p_query, normalized, p_query.image_filter) * p_query.collision_alpha_scale;
+}
+
+static Vector<Vector2> build_silhouette_hull(const Snapshot &p_query, bool p_distorted) {
+	const Vector2 size = p_query.image_size;
+	// Scratch extracts the outline with linear coverage, then transforms the
+	// centers of covered pixels. Interior points cannot change the extrema.
+	auto covered = [&](int x, int y) {
+		Vector2 uv = Vector2(x, y) / size;
+		if (p_distorted) {
+			uv = transform_uv(p_query, uv);
+		}
+		return silhouette_alpha_at_uv(p_query, uv, ImageFilterMode::LINEAR) > DEFAULT_COLLISION_ALPHA_THRESHOLD;
+	};
+
+	Vector<Vector2> points;
+	for (int y = 0; y < p_query.image_size.y; ++y) {
+		int left = 0;
+		while (left < p_query.image_size.x && !covered(left, y)) {
+			++left;
+		}
+		if (left == p_query.image_size.x) {
+			continue;
+		}
+		int right = p_query.image_size.x - 1;
+		while (right > left && !covered(right, y)) {
+			--right;
+		}
+		points.push_back(Vector2(left + 0.5f, y + 0.5f) / size);
+		if (right != left) {
+			points.push_back(Vector2(right + 0.5f, y + 0.5f) / size);
+		}
+	}
+	return Geometry2D::convex_hull(std::move(points));
+}
+
+std::optional<Rect2> silhouette_bounds(Snapshot &r_query, const Transform2D &p_transform) {
+	// Only plain SPX images own an invalidation-aware cache. Atlas regions
+	// and shader-distorted silhouettes must follow the current frame and UVs.
+	const bool distorted = r_query.has_repeat_transform() ||
+			std::any_of(r_query.shape_effects.begin(), r_query.shape_effects.end(), [](real_t amount) { return amount != 0; });
+	SpxImageTexture *texture = distorted ? nullptr : dynamic_cast<SpxImageTexture *>(r_query.texture.ptr());
+	Vector<Vector2> hull;
+	if (texture && texture->get_silhouette_hull()) {
+		hull = *texture->get_silhouette_hull();
+	} else {
+		if (!load_image(r_query)) {
+			return std::nullopt;
+		}
+		hull = build_silhouette_hull(r_query, distorted);
+		if (texture) {
+			texture->set_silhouette_hull(hull);
+		}
+	}
+	if (hull.is_empty()) {
+		return std::nullopt;
+	}
+
+	// Transform the hull before taking its bounds so rotated transparent
+	// corners never count as contact.
+	const Vector2 start = r_query.local_rect.position;
+	const Vector2 end = r_query.local_rect.get_end();
+	const Vector2 origin(r_query.flip_h ? end.x : start.x, r_query.flip_v ? end.y : start.y);
+	const Vector2 size = r_query.local_rect.size * Vector2(r_query.flip_h ? -1 : 1, r_query.flip_v ? -1 : 1);
+	const Vector2 first = p_transform.xform(origin + hull[0] * size);
+	Rect2 bounds(first, Vector2());
+	for (int i = 1; i < hull.size(); ++i) {
+		bounds.expand_to(p_transform.xform(origin + hull[i] * size));
+	}
+	return bounds;
 }
 
 Color composite(
