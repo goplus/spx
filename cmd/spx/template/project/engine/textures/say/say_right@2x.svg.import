@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://xmyjsy1pdhk5"
-path="res://.godot/imported/say_left@2x.png-417df4eeb77366f5b6a2723a8dc876c5.ctex"
+uid="uid://cv6req1xdsfk8"
+path="res://.godot/imported/say_right@2x.svg-fb81491c487c97584ab4fe88ce6d6e44.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://engine/textures/say/say_left@2x.png"
-dest_files=["res://.godot/imported/say_left@2x.png-417df4eeb77366f5b6a2723a8dc876c5.ctex"]
+source_file="res://engine/textures/say/say_right@2x.svg"
+dest_files=["res://.godot/imported/say_right@2x.svg-fb81491c487c97584ab4fe88ce6d6e44.ctex"]
 
 [params]
 
@@ -32,3 +32,6 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
+svg/scale=1.0
+editor/scale_with_editor_scale=false
+editor/convert_colors_with_editor_theme=false

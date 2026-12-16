@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="266" height="61" viewBox="0 0 266 61">
+  <path transform="translate(266 0) scale(-1 1)" fill="#fff" stroke="#a7b1bb" stroke-width="2.25" stroke-linejoin="round"
+    d="M11 1.25 H255 A9.75 9.75 0 0 1 264.75 11 V37 A9.75 9.75 0 0 1 255 46.75
+       H30 C27.2 52.4 21.8 56.8 16.8 58.35 C15.1 58.9 14.3 57.65 15.1 56.1
+       C16.8 52.9 17.1 49.95 16.4 46.75 H11 A9.75 9.75 0 0 1 1.25 37 V11
+       A9.75 9.75 0 0 1 11 1.25 Z"/>
+</svg>

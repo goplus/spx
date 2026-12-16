@@ -57,6 +57,7 @@ type MonitorStyle struct {
 	Label           string
 	FontPreferences []string
 	Color           Color
+	UseSceneColor   bool
 	Dimensions      Vec2
 	Slider          MonitorSlider
 }
@@ -98,13 +99,15 @@ type monitorViewSpec struct {
 
 var monitorViewSpecs = [monitorAppearanceCount]monitorViewSpec{
 	MonitorAppearanceDefault: {
-		root:  "BG",
-		label: "BG/H/LabelName",
-		value: "BG/H/C/H/LabelValue",
+		colorTarget: "BG/H/C",
+		root:        "BG",
+		label:       "BG/H/LabelName",
+		value:       "BG/H/C/H/LabelValue",
 	},
 	MonitorAppearanceDefaultLarge: {
-		root:  "ValueOnly",
-		value: "ValueOnly/LabelValue",
+		colorTarget: "ValueOnly",
+		root:        "ValueOnly",
+		value:       "ValueOnly/LabelValue",
 	},
 	MonitorAppearanceCompatible: {
 		root:        "ScratchBG",
@@ -210,8 +213,12 @@ func (p *UiMonitor) initialize(sink monitorRenderSink, style MonitorStyle, bind 
 	if spec.label != "" {
 		sink.SetText(bind(spec.label).GetId(), style.Label)
 	}
-	if spec.colorTarget != "" {
-		sink.SetColor(bind(spec.colorTarget).GetId(), style.Color)
+	if spec.colorTarget != "" && !style.UseSceneColor {
+		target := p.view.root
+		if spec.colorTarget != spec.root {
+			target = bind(spec.colorTarget)
+		}
+		sink.SetColor(target.GetId(), style.Color)
 	}
 	if style.Appearance == MonitorAppearanceList {
 		sink.SetSize(p.view.root.GetId(), style.Dimensions)

@@ -86,6 +86,24 @@ func TestUiSaySceneUsesNativeBubbleControls(t *testing.T) {
 	}
 }
 
+func TestThinkBubbleOutlinesMatchDefaultMonitor(t *testing.T) {
+	monitor := parseMonitorScene(t, readUITemplateScene(t, "UiMonitor"))
+	frame := monitorSceneResource(t, monitor, monitor.nodes["BG"], "theme_override_styles/panel")
+	want := monitorSceneProperty(frame, "border_color")
+
+	say := parseMonitorScene(t, readUITemplateScene(t, "UiSay"))
+	for _, path := range []string{"VLThink/BG", "VLThink/HC/Tail", "VRThink/BG", "VRThink/HC/Tail"} {
+		// At 0.8 scale Godot's antialiased polyline adds about one pixel
+		// of coverage to the scaled width, matching the 2.25 px SVG stroke.
+		if got := monitorSceneProperty(say.nodes[path], "outline_width"); got != "1.55" {
+			t.Errorf("%s outline width = %q, want 1.55", path, got)
+		}
+		if got := monitorSceneProperty(say.nodes[path], "outline_color"); got != want {
+			t.Errorf("%s outline = %q, want %q", path, got, want)
+		}
+	}
+}
+
 func TestSayBubblePlacementResolvesAnchorDirectionAndScale(t *testing.T) {
 	say := newSayBubblePlacement(
 		mathf.NewVec2(480, 360),
