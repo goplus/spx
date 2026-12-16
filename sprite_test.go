@@ -43,27 +43,75 @@ func TestSpriteInitFromSelfPreservesStageCloneFamily(t *testing.T) {
 	}
 }
 
+func setupTouchStart(t testing.TB) (*Game, *touchEventSprite) {
+	t.Helper()
+	installRuntimeScheduler(t, coroutine.New(nil), nil)
+	game := new(Game)
+	game.bindScriptEvents()
+	source := newTouchEventSprite(game, "source")
+	source.components.initComponents(&source.SpriteImpl, &coreproject.SpriteConfig{RotationStyle: "normal"})
+	return game, source
+}
+
 func TestSpriteTouchStartOverloadsFilterNamedTargets(t *testing.T) {
-	game := setupCloneLimitGame(t)
-	source := newCloneLimitSprite(game, "source")
-	first := newCloneLimitSprite(game, "first")
-	second := newCloneLimitSprite(game, "second")
-	other := newCloneLimitSprite(game, "other")
+	game, source := setupTouchStart(t)
+	first := newTouchEventSprite(game, "first")
+	second := newTouchEventSprite(game, "second")
+	other := newTouchEventSprite(game, "other")
 	var got []string
 	source.OnTouchStart__0("first", func() { got = append(got, "single") })
 	source.OnTouchStart__1("first", func(s Sprite) { got = append(got, "single:"+spriteOf(s).Name()) })
-	source.OnTouchStart__2([]SpriteName{"first", "second"}, func() { got = append(got, "multiple") })
-	source.OnTouchStart__3([]SpriteName{"first", "second"}, func(s Sprite) { got = append(got, "multiple:"+spriteOf(s).Name()) })
-	for _, target := range []*cloneLimitSprite{other, first, second} {
-		source.doWhenTouchStart(&target.SpriteImpl)
-		scheduler.Update()
-	}
+	names := []SpriteName{"first", "second"}
+	source.OnTouchStart__2(names, func() { got = append(got, "multiple") })
+	source.OnTouchStart__3(names, func(s Sprite) { got = append(got, "multiple:"+spriteOf(s).Name()) })
+	names[0] = "other" // Registration must retain the original targets.
+
+	var started int64
+	scheduler.RunSync(game, func(coroutine.Thread) {
+		before := scheduler.LastThreadID()
+		source.doWhenTouchStart(nil)
+		source.doWhenTouchStart(&SpriteImpl{name: "first"})
+		source.doWhenTouchStart(&other.SpriteImpl)
+		source.doWhenTouchStart(&first.SpriteImpl)
+		source.doWhenTouchStart(&second.SpriteImpl)
+		started = scheduler.LastThreadID() - before
+	})
+	scheduler.Update()
 	want := []string{"single", "single:first", "multiple", "multiple:first", "multiple", "multiple:second"}
+	if started != int64(len(want)) {
+		t.Errorf("scheduled %d touch handlers, want %d", started, len(want))
+	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("touch callbacks = %v, want %v", got, want)
 	}
 	if targets := source.physics().touchTargets; len(targets) != 2 || !targets["first"] || !targets["second"] {
 		t.Fatalf("touch targets = %v, want first and second", targets)
+	}
+}
+
+func BenchmarkTouchStartDispatch(b *testing.B) {
+	for _, tc := range []struct{ matches, total int }{{1, 1}, {0, 32}, {1, 32}, {32, 32}} {
+		b.Run(fmt.Sprintf("%d-of-%d", tc.matches, tc.total), func(b *testing.B) {
+			game, source := setupTouchStart(b)
+			target := newTouchEventSprite(game, "target")
+			calls := 0
+			onTouch := func() { calls++ }
+			for range tc.matches {
+				source.OnTouchStart__0("target", onTouch)
+			}
+			for range tc.total - tc.matches {
+				source.OnTouchStart__0("other", onTouch)
+			}
+			dispatch := func(coroutine.Thread) { source.doWhenTouchStart(&target.SpriteImpl) }
+			b.ReportAllocs()
+			for b.Loop() {
+				scheduler.RunSync(game, dispatch)
+				scheduler.Update()
+			}
+			if calls != b.N*tc.matches {
+				b.Fatalf("got %d calls, want %d", calls, b.N*tc.matches)
+			}
+		})
 	}
 }
 

@@ -1048,7 +1048,7 @@ func TestDebugEventBindingsAndBroadcastOverloads(t *testing.T) {
 	game.doWhenBackdropChanged("scene", true)
 	game.doWhenClick()
 	currentScheduler.RunSync(sprite, func(coroutine.Thread) { sprite.doWhenCloned(nil) })
-	sprite.doWhenTouchStart(&SpriteImpl{name: "peer"})
+	sprite.doWhenTouchStart(&newTouchEventSprite(game, "peer").SpriteImpl)
 	currentScheduler.Update()
 	want := []string{"timer", "key", "keys", "swipe", "message", "message", "backdrop", "click", "clone", "touch"}
 	if !reflect.DeepEqual(got, want) {
