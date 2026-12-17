@@ -81,7 +81,6 @@ using SpxPixelQuery::Layer;
 using SpxPixelQuery::SamplePointMode;
 using SpxPixelQuery::Snapshot;
 
-constexpr int DEFAULT_PIXEL_COLLISION_SAMPLING_STEP = 1;
 constexpr int PIXEL_QUERY_TILE_SIZE = 32;
 constexpr int PIXEL_QUERY_MIN_PARALLEL_TILES = 4;
 // Sensing uses integer world coordinates; keep the phase choice explicit.
@@ -109,29 +108,16 @@ bool capture_scene_target(SpxSprite *p_candidate, SpxSprite *p_self, Snapshot &r
 			p_candidate->is_visible_in_tree() && SpxPixelQuery::capture(p_candidate->get_anim2d(), true, r_pixels);
 }
 
-Rect2i scene_color_samples(const Rect2 &p_bounds, SpxCameraMgr *p_camera) {
-	// Oversized backdrops can extend beyond the stage. Camera movement must not affect sensing.
-	const Rect2 stage = p_camera != nullptr ? p_camera->get_stage_limits_rect() : Rect2();
-	if (stage.has_area()) {
-		return SpxPixelQuery::overlap(p_bounds, stage, SENSING_POINT_MODE);
-	}
-	return SpxPixelQuery::sample_points(p_bounds, SENSING_POINT_MODE);
-}
-
 template <typename Predicate>
 bool any_sensing_point(const Rect2i &p_rect, int p_step, const Predicate &p_matches, const String &p_description) {
-	if (!p_rect.has_area()) {
-		return false;
-	}
-
-	const int step = MAX(p_step, 1);
+	// Both callers reject empty grids before loading images. The setter validates the step.
 	// Tile in whole sampling steps so serial and parallel scans visit the same grid.
-	const int span = (int)MIN(int64_t(PIXEL_QUERY_TILE_SIZE) * step, int64_t(INT_MAX));
+	const int span = (int)MIN(int64_t(PIXEL_QUERY_TILE_SIZE) * p_step, int64_t(INT_MAX));
 	const int tiles_x = 1 + (p_rect.size.x - 1) / span;
 	const int tiles_y = 1 + (p_rect.size.y - 1) / span;
 	const int64_t count = int64_t(tiles_x) * tiles_y;
 	auto scan = [&](const Rect2i &rect) {
-		return SpxPixelQuery::any_sample_point(rect, SENSING_POINT_MODE, step, p_matches);
+		return SpxPixelQuery::any_sample_point(rect, SENSING_POINT_MODE, p_step, p_matches);
 	};
 	if (count < PIXEL_QUERY_MIN_PARALLEL_TILES || count > INT_MAX) {
 		return scan(p_rect);
@@ -188,12 +174,19 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, const GdColor &p_ta
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	if (!SpxPixelQuery::capture(sprite->get_anim2d(), false, self_query)) {
+	if (!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query)) {
 		return false;
 	}
 
+	// Clip oversized backdrops to the stage, independent of camera movement.
 	SpxEngine *engine = SpxEngine::get_singleton();
-	const Rect2i samples = scene_color_samples(self_query.bounds, engine != nullptr ? engine->get_camera() : nullptr);
+	SpxCameraMgr *camera = engine ? engine->get_camera() : nullptr;
+	const Rect2 stage = camera ? camera->get_stage_limits_rect() : Rect2();
+	auto grid = [](const Rect2 &bounds) { return SpxPixelQuery::sample_points(bounds, SENSING_POINT_MODE); };
+	Rect2i samples = grid(self_query.bounds);
+	if (stage.has_area()) {
+		samples = samples.intersection(grid(stage));
+	}
 	if (!samples.has_area() || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
@@ -204,9 +197,7 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, const GdColor &p_ta
 		SpxSprite *candidate = item.value;
 		Layer query;
 		Snapshot &pixels = query.pixel_query;
-		if (!capture_scene_target(candidate, sprite, pixels) ||
-				!samples.intersects(SpxPixelQuery::sample_points(pixels.bounds, SENSING_POINT_MODE)) ||
-				!SpxPixelQuery::load_image(pixels)) {
+		if (!capture_scene_target(candidate, sprite, pixels) || !samples.intersects(grid(pixels.bounds)) || !SpxPixelQuery::load_image(pixels)) {
 			continue;
 		}
 
@@ -328,8 +319,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 		candidate.layer = sprite->get_trigger_layer();
 		candidate.mask = sprite->get_trigger_mask();
 		if ((candidate.layer == 0 && candidate.mask == 0) ||
-				!SpxPixelQuery::capture(sprite->get_anim2d(), false, candidate.pixels) ||
-				!candidate.pixels.bounds.has_area()) {
+				!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), candidate.pixels)) {
 			continue;
 		}
 		layers |= candidate.layer;
@@ -397,16 +387,13 @@ void SpxSpriteMgr::_dispatch_pixel_touches(const std::vector<PixelTouchChange> &
 
 			// A callback for the other direction may have changed either subscription.
 			SpxSprite *dst = get_sprite(target);
-			if (!physicsMgr->is_collision_by_pixel || !pixel_touch_enabled(src) || !pixel_touch_enabled(dst) ||
+			if (!pixel_touch_enabled(src) || !pixel_touch_enabled(dst) ||
 					(src->get_trigger_mask() & dst->get_trigger_layer()) == 0) {
 				continue;
 			}
-			// Only a direction that actually enters is owed a future exit.
-			auto &active = active_pixel_touches[pair];
-			if ((active & bit) == 0) {
-				active |= bit;
-				SPX_CALLBACK->func_on_trigger_enter(source, target);
-			}
+			// The diff emits each new direction once. Record it before a handler can delete either sprite.
+			active_pixel_touches[pair] |= bit;
+			SPX_CALLBACK->func_on_trigger_enter(source, target);
 		}
 	}
 }
@@ -419,8 +406,6 @@ void SpxSpriteMgr::_register_sprite(SpxSprite *p_sprite) {
 
 void SpxSpriteMgr::on_awake() {
 	default_texture_anim = "default";
-
-	pixel_collision_sampling_step = DEFAULT_PIXEL_COLLISION_SAMPLING_STEP;
 
 	dont_destroy_root = memnew(Node2D);
 	dont_destroy_root->set_name("dont_destroy_root");
@@ -602,7 +587,7 @@ void SpxSpriteMgr::destroy_all_sprites() {
 
 void SpxSpriteMgr::collect_sortable_sprites(Vector<ISortableSprite *> &out) {
 	for (auto &pair : id_objects) {
-		if (pair.value && !pair.value->is_queued_for_deletion()) {
+		if (is_live_sprite(pair.value)) {
 			out.push_back(pair.value);
 		}
 	}
@@ -1292,7 +1277,7 @@ GdBool SpxSpriteMgr::check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	if (!SpxPixelQuery::capture(sprite->get_anim2d(), false, self_query) || !SpxPixelQuery::load_image(self_query)) {
+	if (!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
 
@@ -1322,7 +1307,7 @@ GdBool SpxSpriteMgr::check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat
 
 	Snapshot self_query;
 	Snapshot target_query;
-	return SpxPixelQuery::capture(sprite->get_anim2d(), false, self_query) &&
-			SpxPixelQuery::capture(sprite_target->get_anim2d(), false, target_query) &&
+	return SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query) &&
+			SpxPixelQuery::capture_silhouette(sprite_target->get_anim2d(), target_query) &&
 			check_pixel_collision(self_query, target_query, alpha_threshold, pixel_collision_sampling_step);
 }

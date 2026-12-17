@@ -277,6 +277,36 @@ TEST_CASE("[SPX] Silhouette queries apply repeat transforms without shape effect
 	CHECK(SpxPixelQuery::silhouette_alpha(snapshot, Vector2(3, 0.5)) == 1.0f);
 }
 
+TEST_CASE("[SceneTree][SPX] Silhouette bounds respect flips and UV transforms on a shared texture") {
+	Ref<Image> image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0, 0, 0));
+	image->set_pixel(3, 3, Color(1, 1, 1));
+	SpxPixelQuery::Snapshot plain;
+	plain.texture = SpxImageTexture::create_from_image(image);
+	plain.local_rect = Rect2(0, 0, 4, 4);
+	auto bounds = [](SpxPixelQuery::Snapshot &snapshot) {
+		return SpxPixelQuery::silhouette_bounds(snapshot, Transform2D());
+	};
+
+	// A single covered pixel has a position even though its bounds have no area.
+	const Rect2 corner(3.5, 3.5, 0, 0);
+	auto first = plain;
+	CHECK(bounds(first) == corner);
+	auto flipped = plain;
+	flipped.flip_h = flipped.flip_v = true;
+	CHECK(bounds(flipped) == Rect2(0.5, 0.5, 0, 0));
+	CHECK(flipped.image.is_null()); // The cached outline avoids a second readback.
+
+	auto repeated = plain;
+	repeated.texture_repeat = CanvasItem::TEXTURE_REPEAT_ENABLED;
+	repeated.repeat_scale = Vector4(1, 1, 0.25, 0.25);
+	CHECK(bounds(repeated) == Rect2(2.5, 2.5, 0, 0));
+	auto mosaic = plain;
+	mosaic.set_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC, 1.0f);
+	CHECK_FALSE(bounds(mosaic).has_value());
+	CHECK(bounds(plain) == corner);
+}
+
 TEST_CASE("[SPX] Silhouette sampling follows transformed UV addressing and nearest texels") {
 	SpxPixelQuery::Snapshot repeated;
 	repeated.image = Image::create_empty(4, 1, false, Image::FORMAT_RGBAF);
@@ -554,6 +584,7 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	CHECK(SpxPixelQuery::frame_texture(nullptr).is_null());
 	CHECK_FALSE(SpxPixelQuery::capture(nullptr, true, snapshot));
 	CHECK_FALSE(SpxPixelQuery::load_image(snapshot));
+	CHECK_FALSE(SpxPixelQuery::silhouette_bounds(snapshot, Transform2D()).has_value());
 	auto *animation = memnew(AnimatedSprite2D);
 	scene.root->add_child(animation);
 	animation->set_sprite_frames(Ref<SpriteFrames>());
@@ -591,23 +622,13 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	CHECK(snapshot.atlas_uv_rect == Vector4(0, 0, 1, 1));
 	CHECK(snapshot.repeat_scale == Vector4(2, 3, 0.25, -0.5));
 	CHECK(snapshot.texture_repeat == CanvasItem::TEXTURE_REPEAT_ENABLED);
-	const std::optional<real_t> mosaic = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC);
-	const std::optional<real_t> pixelate = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE);
-	const std::optional<real_t> whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
-	const std::optional<real_t> fisheye = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE);
-	REQUIRE(mosaic.has_value());
-	REQUIRE(pixelate.has_value());
-	REQUIRE(whirl.has_value());
-	REQUIRE(fisheye.has_value());
-	CHECK(*mosaic == doctest::Approx(2.25));
-	CHECK(*pixelate == doctest::Approx(3.25));
-	CHECK(*whirl == doctest::Approx(1.25));
-	CHECK(*fisheye == doctest::Approx(4.25));
+	CHECK(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::MOSAIC) == 2.25f);
+	CHECK(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::PIXELATE) == 3.25f);
+	CHECK(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL) == 1.25f);
+	CHECK(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::FISHEYE) == 4.25f);
 	material->set_shader_parameter("whirl_amount", int64_t(2));
 	REQUIRE(SpxPixelQuery::capture(animation, true, snapshot));
-	const std::optional<real_t> integer_whirl = snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL);
-	REQUIRE(integer_whirl.has_value());
-	CHECK(*integer_whirl == doctest::Approx(2.0));
+	CHECK(snapshot.get_shape_effect(SpxPixelQuery::ShapeEffectType::WHIRL) == 2.0f);
 	struct FilterCase {
 		CanvasItem::TextureFilter texture_filter;
 		SpxPixelQuery::ImageFilterMode image_filter;
@@ -689,7 +710,7 @@ TEST_CASE("[SceneTree][SPX] Pixel snapshots reject unavailable frames and honor 
 	material->set_shader_parameter("alpha_amount", 2.0);
 	CHECK_FALSE(SpxPixelQuery::capture(animation, true, snapshot));
 	CHECK(snapshot.image.is_null());
-	CHECK(SpxPixelQuery::capture(animation, false, snapshot));
+	CHECK(SpxPixelQuery::capture_silhouette(animation, snapshot));
 	CHECK(snapshot.collision_alpha_scale == 1);
 	material->set_shader_parameter("alpha_amount", -1.0);
 	CHECK(SpxPixelQuery::capture(animation, true, snapshot));
@@ -814,6 +835,7 @@ TEST_CASE("[SceneTree][SPX] Pixel cache drops stale images when texture readback
 	Ref<ReadbackTexture> texture;
 	texture.instantiate();
 	const auto image = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 1, 1));
 	SpxImageTexture::replace_image(texture, image);
 	SpxPixelQuery::Snapshot first;
 	first.texture = texture;
@@ -824,11 +846,14 @@ TEST_CASE("[SceneTree][SPX] Pixel cache drops stale images when texture readback
 	SpxImageTexture::replace_image(texture, image);
 	SpxPixelQuery::Snapshot unavailable;
 	unavailable.texture = texture;
+	unavailable.local_rect = Rect2(0, 0, 2, 2);
 	CHECK_FALSE(SpxPixelQuery::load_image(unavailable, &cache));
+	CHECK_FALSE(SpxPixelQuery::silhouette_bounds(unavailable, Transform2D()).has_value());
 	CHECK(cache.empty());
 	CHECK(first.image.is_valid());
 	texture->readable = true;
 	CHECK(SpxPixelQuery::load_image(unavailable, &cache));
+	CHECK(SpxPixelQuery::silhouette_bounds(unavailable, Transform2D()) == Rect2(0.5, 0.5, 1, 1));
 	CHECK(cache.size() == 1);
 }
 

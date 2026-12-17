@@ -106,7 +106,7 @@ private:
 	Node *sprite_root = nullptr;
 
 	// Sample every N pixels; larger steps may miss small overlaps.
-	int pixel_collision_sampling_step;
+	int pixel_collision_sampling_step = 1;
 
 	static void _apply_transform(SpxSprite *sprite, GdVec2 pos, GdFloat rot, GdVec2 scale, GdBool visible, GdVec2 pivot);
 	GdBool _check_scene_color_collision(GdObj obj, const GdColor &p_target_color, GdFloat p_color_threshold, GdFloat p_alpha_threshold, const GdColor *p_sprite_color = nullptr);

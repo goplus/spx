@@ -133,6 +133,9 @@ Ref<Texture2D> frame_texture(AnimatedSprite2D *p_animation);
 Rect2 local_rect(AnimatedSprite2D *p_animation, const Vector2 &p_texture_size);
 Rect2 world_bounds(const Transform2D &p_transform, const Rect2 &p_local_rect);
 bool capture(AnimatedSprite2D *p_animation, bool p_apply_collision_alpha, Snapshot &r_snapshot);
+inline bool capture_silhouette(AnimatedSprite2D *p_animation, Snapshot &r_snapshot) {
+	return capture(p_animation, false, r_snapshot) && r_snapshot.bounds.has_area();
+}
 bool load_image(Snapshot &r_snapshot, ImageCache *p_cache = nullptr);
 
 // INTEGER samples world coordinates n; PIXEL_CENTER samples n + 0.5 in the

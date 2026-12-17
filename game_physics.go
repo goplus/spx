@@ -245,7 +245,7 @@ func collisionSprite(id engine.Object) Sprite {
 	if proxy == nil {
 		return nil
 	}
-	impl := proxy.Target.(*SpriteImpl)
+	impl, _ := proxy.Target.(*SpriteImpl)
 	if impl == nil {
 		spxlog.Warn("Collision object is not a Sprite: %v", id)
 		return nil

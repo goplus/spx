@@ -84,19 +84,11 @@ func (p *SpriteImpl) hasCostume() bool {
 // fenceBounds returns the axis-aligned bounds of the rendered costume. Scratch
 // fences drawables by their full skin bounds, independent of collision shapes.
 func (p *SpriteImpl) fenceBounds() *mathf.Rect2 {
-	bounds, ok := p.renderBounds()
-	if !ok {
+	if !p.hasCostume() {
 		return nil
 	}
+	bounds := p.costumeBounds(p.renderBasis(), 0)
 	return &bounds
-}
-
-func (p *SpriteImpl) renderBounds() (mathf.Rect2, bool) {
-	if !p.hasCostume() {
-		return mathf.Rect2{}, false
-	}
-
-	return p.costumeBounds(p.renderBasis(), 0), true
 }
 
 func (p *SpriteImpl) costumeBounds(basis renderBasis, padding float64) mathf.Rect2 {

@@ -48,6 +48,7 @@
 #include "scene/resources/atlas_texture.h"
 #include "scene/resources/material.h"
 #include "scene/resources/packed_scene.h"
+#include "scene/resources/placeholder_textures.h"
 #include "scene/resources/shader.h"
 #include "spx_test_fixtures.h"
 
@@ -1317,6 +1318,9 @@ TEST_CASE("[SceneTree][SPX] Sortable render and static sprites retain pivots and
 }
 
 struct PixelSensingFixture {
+	explicit PixelSensingFixture(TestSpx::EngineScene::Mode p_mode = TestSpx::EngineScene::MANAGERS_ONLY) :
+			scene(p_mode) {}
+
 	TestSpx::EngineScene scene;
 	SpxSpriteMgr *manager = scene.engine->get_sprite();
 
@@ -1381,6 +1385,11 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Pixel sensing skips hid
 	CHECK(manager->check_collision_by_color(self, Color(0, 0, 1), 0.1, 0.5));
 	CHECK_FALSE(manager->check_collision_by_color(self, Color(0, 1, 0), 0.1, 0.5));
 	ERR_PRINT_ON;
+	// Queued sprites and sprites without a current frame contribute no pixels.
+	manager->destroy_sprite(unreadable);
+	manager->get_sprite(near)->get_anim2d()->set_sprite_frames(Ref<SpriteFrames>());
+	CHECK_FALSE(manager->check_collision_by_alpha(self, 0.5));
+	set_solid(near, Color(0, 1, 0));
 	// NaN pixels must not pass either operand's alpha threshold.
 	Ref<Image> invalid_alpha = Image::create_empty(8, 8, false, Image::FORMAT_RGBAF);
 	invalid_alpha->fill(Color(1, 0, 0, NAN));
@@ -1446,6 +1455,13 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Rotated transparent cor
 	const GdObj id = manager->create_bare_sprite(Vector2(3, 0));
 	manager->set_trigger_rect(id, Vector2(), Vector2(24, 24));
 	CHECK(physics->check_touched_stage_boundaries(id) == 0); // No costume.
+	Ref<PlaceholderTexture2D> pending;
+	pending.instantiate();
+	pending->set_size(Vector2(0, 8));
+	set_texture(id, pending);
+	CHECK(physics->check_touched_stage_boundaries(id) == 0);
+	set_solid(id, Color(1, 1, 1));
+	CHECK(physics->check_nearest_touched_stage_boundary(id) == 0); // Entire frame inside.
 
 	// The cross reaches all four sides of its texture, but has no ink at the corners.
 	Ref<Image> image = Image::create_empty(16, 16, false, Image::FORMAT_RGBA8);
@@ -1509,6 +1525,24 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing ignores t
 	manager->set_position(self, Vector2(20, -40));
 	CHECK_FALSE(manager->check_collision_by_color(self, black, 0.01, 0.99));
 	CHECK_FALSE(manager->check_collision_by_color(self, Color(1, 1, 1), 0.01, 0.99));
+	// Until a valid map is configured, the costume itself sets the sampling bounds.
+	set_stage_limits(0, 0, 0, 0);
+	CHECK(manager->check_collision_by_color(self, black, 0.01, 0.99));
+	CHECK(manager->check_collision_by_colors(self, red, black, 0.01, 0.99));
+	ERR_PRINT_ON;
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Large scaled costumes can exceed the worker tile count") {
+	const GdObj a = manager->create_bare_sprite(Vector2());
+	const GdObj b = manager->create_bare_sprite(Vector2());
+	// Two small textures cover more than INT_MAX tiles. The first sample hits.
+	for (GdObj id : { a, b }) {
+		set_solid(id, Color(1, 0, 0));
+		manager->get_sprite(id)->get_anim2d()->set_scale(Vector2(262144, 262144));
+	}
+	CHECK(manager->check_collision_with_sprite(a, b, 0.5, true));
+	ERR_PRINT_OFF;
+	CHECK(manager->check_collision_by_color(a, Color(1, 0, 0), 0.01, 0.5));
 	ERR_PRINT_ON;
 }
 
@@ -1766,19 +1800,28 @@ TEST_CASE("[SceneTree][SPX] Pixel touch events track overlap, visibility and des
 	CHECK(manager->check_collision_with_point(a, Vector2(), true));
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel event candidates use visuals and directed notification filters") {
-	TestSpx::TempDirectory files("spx_visual_pixel_events");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString solid = files.file("solid.png").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
+struct PixelTouchFixture : PixelSensingFixture {
+	Ref<ImageTexture> solid;
+
+	PixelTouchFixture() :
+			PixelSensingFixture(TestSpx::EngineScene::FULL_RUNTIME) {
+		Ref<Image> image = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
+		image->fill(Color(1, 0, 0));
+		solid = SpxImageTexture::create_from_image(image);
+	}
+
+	GdObj solid_sprite(Vector2 p_position = Vector2()) {
+		const GdObj id = manager->create_bare_sprite(p_position);
+		set_texture(id, solid);
+		return id;
+	}
+};
+
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel event candidates use visuals and directed notification filters") {
 	auto *physics = scene.engine->get_physics();
 	CHECK(physics->is_collision_by_pixel);
-	const GdObj a = manager->create_bare_sprite(Vector2());
-	const GdObj b = manager->create_bare_sprite(Vector2(2, 0));
-	for (GdObj id : { a, b }) {
-		manager->set_texture(id, solid.get_data());
-	}
+	const GdObj a = solid_sprite();
+	const GdObj b = solid_sprite(Vector2(2, 0));
 	manager->set_physics_mode(b, SpxSprite::KINEMATIC);
 	// Neither an absent trigger shape nor a tiny, displaced shape encloses
 	// these sprites' visible overlap. No Area2D enter is injected by this test.
@@ -1878,16 +1921,59 @@ TEST_CASE("[SceneTree][SPX] Pixel event candidates use visuals and directed noti
 	callback_manager = nullptr;
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel callbacks can delete sprites and reenter updates") {
-	TestSpx::TempDirectory files("spx_pixel_callback_delete");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString texture = files.file("solid.png").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
-	const GdObj a = manager->create_bare_sprite(Vector2()), b = manager->create_bare_sprite(Vector2());
-	for (GdObj id : { a, b }) {
-		manager->set_texture(id, texture.get_data());
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] A reset during texture readback cancels the current sweep only") {
+	class ResetTexture : public SpxImageTexture {
+	public:
+		Ref<Image> get_image() const override {
+			SpxEngine::get_singleton()->get_sprite()->reset_pixel_touches();
+			return SpxImageTexture::get_image();
+		}
+	};
+	Ref<ResetTexture> texture;
+	texture.instantiate();
+	SpxImageTexture::replace_image(texture, solid->get_image());
+	const GdObj a = solid_sprite();
+	solid_sprite();
+	set_texture(a, texture);
+	static int enters;
+	enters = 0;
+	scene.engine->get_callbacks()->func_on_trigger_enter = [](GdObj, GdObj) { ++enters; };
+	manager->on_update(0.016);
+	CHECK(enters == 0);
+	set_texture(a, solid);
+	manager->on_update(0.016);
+	CHECK(enters == 2);
+}
+
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Only surviving subscribers receive exits when a sprite disappears") {
+	const GdObj a = solid_sprite(), b = solid_sprite();
+	static int enters;
+	static Vector<GdObj> exits;
+	enters = 0;
+	exits.clear();
+	scene.engine->get_callbacks()->func_on_trigger_enter = [](GdObj, GdObj) { ++enters; };
+	scene.engine->get_callbacks()->func_on_trigger_exit = [](GdObj source, GdObj) { exits.push_back(source); };
+	SUBCASE("the only subscriber is deleted") {
+		manager->set_trigger_mask(b, 0);
+		manager->on_update(0.016);
+		REQUIRE(enters == 1);
+		memdelete(manager->get_sprite(a));
+		CHECK(exits.is_empty());
 	}
+	SUBCASE("one of two subscribers is queued for deletion") {
+		manager->on_update(0.016);
+		REQUIRE(enters == 2);
+		manager->destroy_sprite(a);
+		manager->on_update(0.016);
+		CHECK(exits.size() == 1);
+		if (exits.size() == 1) {
+			CHECK(exits[0] == b);
+		}
+	}
+}
+
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel callbacks can delete sprites and reenter updates") {
+	const GdObj a = solid_sprite(), b = solid_sprite();
 	static SpxSpriteMgr *callback_manager = nullptr;
 	static Vector<GdObj> enters, exits;
 	callback_manager = manager;
@@ -1910,11 +1996,8 @@ TEST_CASE("[SceneTree][SPX] Pixel callbacks can delete sprites and reenter updat
 
 	// Deletion outside an update is also safe when an exit callback starts a
 	// new candidate scan. The dying sprite must already be unregistered.
-	const GdObj c = manager->create_bare_sprite(Vector2(100, 0));
-	const GdObj d = manager->create_bare_sprite(Vector2(100, 0));
-	for (GdObj id : { c, d }) {
-		manager->set_texture(id, texture.get_data());
-	}
+	const GdObj c = solid_sprite(Vector2(100, 0));
+	const GdObj d = solid_sprite(Vector2(100, 0));
 	enters.clear();
 	exits.clear();
 	scene.engine->get_callbacks()->func_on_trigger_enter = [](GdObj source, GdObj) { enters.push_back(source); };
@@ -1935,21 +2018,17 @@ TEST_CASE("[SceneTree][SPX] Pixel callbacks can delete sprites and reenter updat
 	callback_manager = nullptr;
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel candidate sorting preserves directed subscriptions and skips ineligible sprites") {
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel candidate sorting preserves directed subscriptions and skips ineligible sprites") {
 	TestSpx::TempDirectory files("spx_pixel_candidate_filters");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString texture = files.file("solid.png").utf8();
 	files.write("incomplete.tscn", "[gd_scene format=3]\n[node name=\"Incomplete\" type=\"SpxSprite\"]\n[node name=\"Anim2D\" type=\"AnimatedSprite2D\" parent=\".\"]\n");
 	const CharString incomplete_path = files.file("incomplete.tscn").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
 	// Visual order is opposite to identity order. The mask's source must not
 	// change when the sweep normalizes its pair of IDs.
-	const GdObj right = manager->create_bare_sprite(Vector2(2, 0));
-	const GdObj left = manager->create_bare_sprite(Vector2());
-	const GdObj unsubscribed = manager->create_bare_sprite(Vector2());
-	const GdObj unrelated = manager->create_bare_sprite(Vector2());
-	const GdObj queued = manager->create_bare_sprite(Vector2());
+	const GdObj right = solid_sprite(Vector2(2, 0));
+	const GdObj left = solid_sprite();
+	const GdObj unsubscribed = solid_sprite();
+	const GdObj unrelated = solid_sprite();
+	const GdObj queued = solid_sprite();
 	const GdObj backdrop = manager->create_backdrop("");
 	const GdObj empty = manager->create_bare_sprite(Vector2());
 	CHECK(manager->get_sprite(empty)->get_anim2d()->get_sprite_frames()->get_frame_count("default") == 0);
@@ -1958,8 +2037,8 @@ TEST_CASE("[SceneTree][SPX] Pixel candidate sorting preserves directed subscript
 	const GdObj incomplete = manager->create_sprite(incomplete_path.get_data(), Vector2());
 	ERR_PRINT_ON;
 	CHECK(manager->get_sprite(incomplete)->get_area2d() == nullptr);
-	for (GdObj id : { right, left, unsubscribed, unrelated, queued, backdrop, incomplete }) {
-		manager->set_texture(id, texture.get_data());
+	for (GdObj id : { backdrop, incomplete }) {
+		set_texture(id, solid);
 	}
 	manager->set_trigger_layer(right, 1);
 	manager->set_trigger_mask(right, 2);
@@ -2008,16 +2087,8 @@ TEST_CASE("[SceneTree][SPX] Pixel candidate sorting preserves directed subscript
 	CHECK(sources.size() == 2);
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel reverse notifications recheck changes made by the first handler") {
-	TestSpx::TempDirectory files("spx_pixel_callback_filters");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString texture = files.file("solid.png").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
-	const GdObj a = manager->create_bare_sprite(Vector2()), b = manager->create_bare_sprite(Vector2());
-	for (GdObj id : { a, b }) {
-		manager->set_texture(id, texture.get_data());
-	}
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel reverse notifications recheck changes made by the first handler") {
+	const GdObj a = solid_sprite(), b = solid_sprite();
 	static int change;
 	SUBCASE("hide the reverse source") { change = 0; }
 	SUBCASE("disable the reverse target") { change = 1; }
@@ -2072,17 +2143,11 @@ TEST_CASE("[SceneTree][SPX] Pixel reverse notifications recheck changes made by 
 	callback_manager = nullptr;
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel notification batches stop after callbacks change their generation") {
-	TestSpx::TempDirectory files("spx_pixel_batch_generation");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString texture = files.file("solid.png").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel notification batches stop after callbacks change their generation") {
 	auto *physics = scene.engine->get_physics();
-	const GdObj center = manager->create_bare_sprite(Vector2());
-	const GdObj b = manager->create_bare_sprite(Vector2()), c = manager->create_bare_sprite(Vector2());
+	const GdObj center = solid_sprite();
+	const GdObj b = solid_sprite(), c = solid_sprite();
 	for (GdObj id : { center, b, c }) {
-		manager->set_texture(id, texture.get_data());
 		manager->set_trigger_layer(id, id == center ? 1 : 2);
 		manager->set_trigger_mask(id, id == center ? 2 : 1);
 	}
@@ -2150,8 +2215,7 @@ TEST_CASE("[SceneTree][SPX] Pixel notification batches stop after callbacks chan
 			CHECK(enters.is_empty());
 			REQUIRE(exits.size() == 1);
 			CHECK(exits[0] != center);
-			const GdObj replacement = manager->create_bare_sprite(Vector2());
-			manager->set_texture(replacement, texture.get_data());
+			const GdObj replacement = solid_sprite();
 			manager->set_trigger_layer(replacement, 1);
 			manager->set_trigger_mask(replacement, 2);
 		}
@@ -2167,20 +2231,12 @@ TEST_CASE("[SceneTree][SPX] Pixel notification batches stop after callbacks chan
 	callback_manager = nullptr;
 }
 
-TEST_CASE("[SceneTree][SPX] Destroying one collision pair preserves unrelated active pairs") {
-	TestSpx::TempDirectory files("spx_independent_pixel_pairs");
-	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0, 1));
-	const CharString texture = files.file("solid.png").utf8();
-	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
-	auto *manager = scene.engine->get_sprite();
-	const GdObj a = manager->create_bare_sprite(Vector2());
-	const GdObj b = manager->create_bare_sprite(Vector2());
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Destroying one collision pair preserves unrelated active pairs") {
+	const GdObj a = solid_sprite();
+	const GdObj b = solid_sprite();
 	// A vertical layout exercises the sweep's alternate axis.
-	const GdObj c = manager->create_bare_sprite(Vector2(0, 100));
-	const GdObj d = manager->create_bare_sprite(Vector2(0, 100));
-	for (GdObj id : { a, b, c, d }) {
-		manager->set_texture(id, texture.get_data());
-	}
+	const GdObj c = solid_sprite(Vector2(0, 100));
+	const GdObj d = solid_sprite(Vector2(0, 100));
 	static Vector<SpritePair> enters, exits;
 	enters.clear();
 	exits.clear();
@@ -2344,6 +2400,8 @@ TEST_CASE("[SceneTree][SPX] Authored sprite components migrate and forward engin
 	scene.root->add_child(foreign_area);
 	area->emit_signal("area_entered", foreign_area);
 	area->emit_signal("area_exited", foreign_area);
+	area->emit_signal("area_entered", static_cast<Area2D *>(nullptr));
+	area->emit_signal("area_exited", static_cast<Area2D *>(nullptr));
 	const GdObj backdrop_id = manager->create_backdrop("");
 	auto *backdrop = manager->get_sprite(backdrop_id);
 	CHECK(backdrop != nullptr);

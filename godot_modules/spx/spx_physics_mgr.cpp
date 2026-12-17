@@ -193,7 +193,7 @@ GdInt SpxPhysicsMgr::_query_boundaries(GdObj obj, BoundaryArea area, BoundaryQue
 		const auto check_bounds = query == BoundaryQuery::BOUNCE ? bounce_boundary : crossed_boundaries;
 		AnimatedSprite2D *animation = sprite->get_anim2d();
 		SpxPixelQuery::Snapshot pixels;
-		if (!SpxPixelQuery::capture(animation, false, pixels) || !pixels.bounds.has_area() || !check_bounds(pixels.bounds, limits)) {
+		if (!SpxPixelQuery::capture_silhouette(animation, pixels) || !check_bounds(pixels.bounds, limits)) {
 			return 0;
 		}
 		const auto bounds = SpxPixelQuery::silhouette_bounds(pixels, animation->get_global_transform());

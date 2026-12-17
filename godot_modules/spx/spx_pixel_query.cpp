@@ -528,57 +528,56 @@ real_t silhouette_alpha(const Snapshot &p_query, const Vector2 &p_world_pos) {
 	return silhouette_alpha_at_uv(p_query, normalized, p_query.image_filter) * p_query.collision_alpha_scale;
 }
 
-static Vector<Vector2> build_silhouette_hull(const Snapshot &p_query, bool p_distorted) {
-	const Vector2 size = p_query.image_size;
-	// Scratch extracts the outline with linear coverage, then transforms the
-	// centers of covered pixels. Interior points cannot change the extrema.
-	auto covered = [&](int x, int y) {
-		Vector2 uv = Vector2(x, y) / size;
-		if (p_distorted) {
-			uv = transform_uv(p_query, uv);
-		}
-		return silhouette_alpha_at_uv(p_query, uv, ImageFilterMode::LINEAR) > DEFAULT_COLLISION_ALPHA_THRESHOLD;
-	};
-
-	Vector<Vector2> points;
-	for (int y = 0; y < p_query.image_size.y; ++y) {
-		int left = 0;
-		while (left < p_query.image_size.x && !covered(left, y)) {
-			++left;
-		}
-		if (left == p_query.image_size.x) {
-			continue;
-		}
-		int right = p_query.image_size.x - 1;
-		while (right > left && !covered(right, y)) {
-			--right;
-		}
-		points.push_back(Vector2(left + 0.5f, y + 0.5f) / size);
-		if (right != left) {
-			points.push_back(Vector2(right + 0.5f, y + 0.5f) / size);
-		}
-	}
-	return Geometry2D::convex_hull(std::move(points));
-}
-
-std::optional<Rect2> silhouette_bounds(Snapshot &r_query, const Transform2D &p_transform) {
-	// Only plain SPX images own an invalidation-aware cache. Atlas regions
-	// and shader-distorted silhouettes must follow the current frame and UVs.
+static Vector<Vector2> silhouette_hull(Snapshot &r_query) {
+	// Only undistorted SPX textures can share an outline across sprites.
 	const bool distorted = r_query.has_repeat_transform() ||
 			std::any_of(r_query.shape_effects.begin(), r_query.shape_effects.end(), [](real_t amount) { return amount != 0; });
 	SpxImageTexture *texture = distorted ? nullptr : dynamic_cast<SpxImageTexture *>(r_query.texture.ptr());
-	Vector<Vector2> hull;
-	if (texture && texture->get_silhouette_hull()) {
-		hull = *texture->get_silhouette_hull();
-	} else {
-		if (!load_image(r_query)) {
-			return std::nullopt;
-		}
-		hull = build_silhouette_hull(r_query, distorted);
-		if (texture) {
-			texture->set_silhouette_hull(hull);
+	if (texture) {
+		if (const auto &cached = texture->get_silhouette_hull()) {
+			return *cached;
 		}
 	}
+	if (!load_image(r_query)) {
+		return {};
+	}
+
+	const Vector2 size = r_query.image_size;
+	// Scratch extracts the outline with linear coverage, then transforms the
+	// centers of covered pixels. Interior points cannot change the extrema.
+	auto covered = [&](int x, int y) {
+		const Vector2 uv = Vector2(x, y) / size;
+		const Vector2 sample_uv = distorted ? transform_uv(r_query, uv) : uv;
+		return silhouette_alpha_at_uv(r_query, sample_uv, ImageFilterMode::LINEAR) > DEFAULT_COLLISION_ALPHA_THRESHOLD;
+	};
+
+	Vector<Vector2> points;
+	const int width = r_query.image_size.x;
+	for (int y = 0; y < r_query.image_size.y; ++y) {
+		int left = 0;
+		while (left < width && !covered(left, y)) {
+			++left;
+		}
+		if (left == width) {
+			continue;
+		}
+		points.push_back(Vector2(left + 0.5f, y + 0.5f) / size);
+		for (int right = width - 1; right > left; --right) {
+			if (covered(right, y)) {
+				points.push_back(Vector2(right + 0.5f, y + 0.5f) / size);
+				break;
+			}
+		}
+	}
+	Vector<Vector2> hull = Geometry2D::convex_hull(std::move(points));
+	if (texture) {
+		texture->set_silhouette_hull(hull);
+	}
+	return hull;
+}
+
+std::optional<Rect2> silhouette_bounds(Snapshot &r_query, const Transform2D &p_transform) {
+	const Vector<Vector2> hull = silhouette_hull(r_query);
 	if (hull.is_empty()) {
 		return std::nullopt;
 	}
@@ -589,10 +588,11 @@ std::optional<Rect2> silhouette_bounds(Snapshot &r_query, const Transform2D &p_t
 	const Vector2 end = r_query.local_rect.get_end();
 	const Vector2 origin(r_query.flip_h ? end.x : start.x, r_query.flip_v ? end.y : start.y);
 	const Vector2 size = r_query.local_rect.size * Vector2(r_query.flip_h ? -1 : 1, r_query.flip_v ? -1 : 1);
-	const Vector2 first = p_transform.xform(origin + hull[0] * size);
-	Rect2 bounds(first, Vector2());
-	for (int i = 1; i < hull.size(); ++i) {
-		bounds.expand_to(p_transform.xform(origin + hull[i] * size));
+	auto world_point = [&](int i) { return p_transform.xform(origin + hull[i] * size); };
+	Rect2 bounds(world_point(0), Vector2());
+	// Geometry2D closes the hull by repeating its first vertex.
+	for (int i = 1; i + 1 < hull.size(); ++i) {
+		bounds.expand_to(world_point(i));
 	}
 	return bounds;
 }
