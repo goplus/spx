@@ -78,102 +78,125 @@ type colliderConfig struct {
 }
 
 func (p *SpriteImpl) SetPhysicsMode(mode PhysicsMode) {
-	p.physics().setPhysicsMode(mode)
+	p.physics().physicsMode = mode
+	engine.Managers().SpriteMgr.SetPhysicsMode(p.proxyID(), mode)
 }
 
 func (p *SpriteImpl) PhysicsMode() PhysicsMode {
-	return p.physics().getPhysicsMode()
+	return p.physics().physicsMode
 }
 
 func (p *SpriteImpl) SetVelocity(vx, vy float64) {
-	p.physics().setVelocity(vx, vy)
+	engine.Managers().SpriteMgr.SetVelocity(p.proxyID(), mathf.NewVec2(vx, vy))
 }
 
 func (p *SpriteImpl) Velocity() (velocityX, velocityY float64) {
-	return p.physics().getVelocity()
+	vel := engine.Managers().SpriteMgr.GetVelocity(p.proxyID())
+	return vel.X, vel.Y
 }
 
 // AddImpulse applies a one-shot momentum change on the next dynamic physics tick.
 // Velocity changes by impulse / mass, independently of the physics tick rate.
 // Coordinates use positive X to the right and positive Y upward.
 func (p *SpriteImpl) AddImpulse(ix, iy float64) {
-	p.physics().addImpulse(ix, iy)
+	engine.Managers().SpriteMgr.AddImpulse(p.proxyID(), mathf.NewVec2(ix, iy))
 }
 
 func (p *SpriteImpl) IsOnFloor() bool {
-	return p.physics().isOnFloor()
+	return engine.Managers().SpriteMgr.IsOnFloor(p.proxyID())
 }
 
 func (p *SpriteImpl) SetGravity(g float64) {
-	p.physics().setGravity(g)
+	engine.Managers().SpriteMgr.SetGravity(p.proxyID(), g)
 }
 
 func (p *SpriteImpl) Gravity() float64 {
-	return p.physics().getGravity()
+	return engine.Managers().SpriteMgr.GetGravity(p.proxyID())
 }
 
 func (p *SpriteImpl) SetCollisionLayer(layer int64) {
-	p.physics().setCollisionLayer(layer)
+	p.physics().bodyCollider.Layer = layer
+	p.runtimeState.proxy.SetCollisionLayer(layer)
 }
 
 func (p *SpriteImpl) CollisionLayer() int64 {
-	return p.physics().getCollisionLayer()
+	return p.runtimeState.proxy.GetCollisionLayer()
 }
 
 func (p *SpriteImpl) SetCollisionMask(mask int64) {
-	p.physics().setCollisionMask(mask)
+	p.physics().bodyCollider.Mask = mask
+	p.runtimeState.proxy.SetCollisionMask(mask)
 }
 
 func (p *SpriteImpl) CollisionMask() int64 {
-	return p.physics().getCollisionMask()
+	return p.runtimeState.proxy.GetCollisionMask()
 }
 
 func (p *SpriteImpl) SetCollisionEnabled(enabled bool) {
-	p.physics().setCollisionEnabled(enabled)
+	p.runtimeState.proxy.SetCollisionEnabled(enabled)
 }
 
 func (p *SpriteImpl) CollisionEnabled() bool {
-	return p.physics().isCollisionEnabled()
+	return p.runtimeState.proxy.IsCollisionEnabled()
 }
 
 func (p *SpriteImpl) SetTriggerLayer(layer int64) {
-	p.physics().setTriggerLayer(layer)
+	physics := p.physics()
+	physics.triggerProxyID = 0
+	physics.triggerCollider.Layer = layer
+	p.runtimeState.proxy.SetTriggerLayer(layer)
 }
 
 func (p *SpriteImpl) TriggerLayer() int64 {
-	return p.physics().getTriggerLayer()
+	return p.runtimeState.proxy.GetTriggerLayer()
 }
 
 func (p *SpriteImpl) SetTriggerMask(mask int64) {
-	p.physics().setTriggerMask(mask)
+	physics := p.physics()
+	physics.triggerProxyID = 0
+	physics.triggerCollider.Mask = mask
+	p.runtimeState.proxy.SetTriggerMask(mask)
 }
 
 func (p *SpriteImpl) TriggerMask() int64 {
-	return p.physics().getTriggerMask()
+	return p.runtimeState.proxy.GetTriggerMask()
 }
 
 func (p *SpriteImpl) SetTriggerEnabled(enabled bool) {
-	p.physics().setTriggerEnabled(enabled)
+	p.runtimeState.proxy.SetTriggerEnabled(enabled)
 }
 
 func (p *SpriteImpl) TriggerEnabled() bool {
-	return p.physics().isTriggerEnabled()
+	return p.runtimeState.proxy.IsTriggerEnabled()
 }
 
 func (p *SpriteImpl) SetColliderShape(isTrigger bool, shapeType ColliderShapeType, params []float64) error {
-	return p.physics().setColliderShape(isTrigger, shapeType, params)
+	cfg := p.physics().colliderConfig(isTrigger)
+	if err := cfg.setShape(shapeType, params); err != nil {
+		return err
+	}
+	if proxy := p.runtimeState.proxy; proxy != nil {
+		cfg.applyShape(proxy, isTrigger, p)
+	}
+	return nil
 }
 
 func (p *SpriteImpl) ColliderShape(isTrigger bool) (ColliderShapeType, []float64) {
-	return p.physics().getColliderShape(isTrigger)
+	cfg := p.physics().colliderConfig(isTrigger)
+	return cfg.Type, append([]float64{}, cfg.Params...)
 }
 
 func (p *SpriteImpl) SetColliderPivot(isTrigger bool, offsetX, offsetY float64) {
-	p.physics().setColliderPivot(isTrigger, offsetX, offsetY)
+	cfg := p.physics().colliderConfig(isTrigger)
+	cfg.Pivot = mathf.NewVec2(offsetX, offsetY)
+	if proxy := p.runtimeState.proxy; proxy != nil {
+		cfg.syncShape(proxy, isTrigger, p)
+	}
 }
 
 func (p *SpriteImpl) ColliderPivot(isTrigger bool) (offsetX, offsetY float64) {
-	return p.physics().getColliderPivot(isTrigger)
+	pivot := p.physics().colliderConfig(isTrigger).Pivot
+	return pivot.X, pivot.Y
 }
 
 func (p *SpriteImpl) markAutoPhysicsShapesDirty() {
@@ -235,134 +258,6 @@ func (p *physicsComponent) initializeProxy(proxy *engine.Sprite) {
 	p.autoShapesDirty = false
 }
 
-func (p *physicsComponent) setPhysicsMode(mode PhysicsMode) {
-	p.physicsMode = mode
-	engine.Managers().SpriteMgr.SetPhysicsMode(p.sprite.proxyID(), mode)
-}
-
-func (p *physicsComponent) getPhysicsMode() PhysicsMode {
-	return p.physicsMode
-}
-
-func (p *physicsComponent) setVelocity(velocityX, velocityY float64) {
-	engine.Managers().SpriteMgr.SetVelocity(p.sprite.proxyID(), mathf.NewVec2(velocityX, velocityY))
-}
-
-func (p *physicsComponent) getVelocity() (velocityX, velocityY float64) {
-	vel := engine.Managers().SpriteMgr.GetVelocity(p.sprite.proxyID())
-	return vel.X, vel.Y
-}
-
-func (p *physicsComponent) addImpulse(impulseX, impulseY float64) {
-	engine.Managers().SpriteMgr.AddImpulse(p.sprite.proxyID(), mathf.NewVec2(impulseX, impulseY))
-}
-
-func (p *physicsComponent) isOnFloor() bool {
-	return engine.Managers().SpriteMgr.IsOnFloor(p.sprite.proxyID())
-}
-
-func (p *physicsComponent) setGravity(gravity float64) {
-	engine.Managers().SpriteMgr.SetGravity(p.sprite.proxyID(), gravity)
-}
-
-func (p *physicsComponent) getGravity() float64 {
-	return engine.Managers().SpriteMgr.GetGravity(p.sprite.proxyID())
-}
-
-func (p *physicsComponent) setCollisionLayer(layer int64) {
-	p.bodyCollider.Layer = layer
-	p.sprite.runtimeState.proxy.SetCollisionLayer(layer)
-}
-
-func (p *physicsComponent) getCollisionLayer() int64 {
-	return p.sprite.runtimeState.proxy.GetCollisionLayer()
-}
-
-func (p *physicsComponent) setCollisionMask(mask int64) {
-	p.bodyCollider.Mask = mask
-	p.sprite.runtimeState.proxy.SetCollisionMask(mask)
-}
-
-func (p *physicsComponent) getCollisionMask() int64 {
-	return p.sprite.runtimeState.proxy.GetCollisionMask()
-}
-
-func (p *physicsComponent) setCollisionEnabled(enabled bool) {
-	p.sprite.runtimeState.proxy.SetCollisionEnabled(enabled)
-}
-
-func (p *physicsComponent) isCollisionEnabled() bool {
-	return p.sprite.runtimeState.proxy.IsCollisionEnabled()
-}
-
-func (p *physicsComponent) setTriggerLayer(layer int64) {
-	p.triggerProxyID = 0
-	p.triggerCollider.Layer = layer
-	p.sprite.runtimeState.proxy.SetTriggerLayer(layer)
-}
-
-func (p *physicsComponent) getTriggerLayer() int64 {
-	return p.sprite.runtimeState.proxy.GetTriggerLayer()
-}
-
-func (p *physicsComponent) setTriggerMask(mask int64) {
-	p.triggerProxyID = 0
-	p.triggerCollider.Mask = mask
-	p.sprite.runtimeState.proxy.SetTriggerMask(mask)
-}
-
-func (p *physicsComponent) getTriggerMask() int64 {
-	return p.sprite.runtimeState.proxy.GetTriggerMask()
-}
-
-func (p *physicsComponent) setTriggerEnabled(enabled bool) {
-	p.sprite.runtimeState.proxy.SetTriggerEnabled(enabled)
-}
-
-func (p *physicsComponent) isTriggerEnabled() bool {
-	return p.sprite.runtimeState.proxy.IsTriggerEnabled()
-}
-
-func (p *physicsComponent) setColliderShape(isTrigger bool, shapeType ColliderShapeType, params []float64) error {
-	config := p.colliderConfig(isTrigger)
-	candidate := *config
-	candidate.Type = shapeType
-	candidate.Params = params
-	candidate.triggerPadding = 0
-
-	if err := candidate.validateShape(); err != nil {
-		return err
-	}
-
-	candidate.Params = slices.Clone(params)
-	*config = candidate
-	if proxy := p.sprite.runtimeState.proxy; proxy != nil {
-		proxy.SetColliderEnabled(isTrigger, config.defaultEnabled(isTrigger, p.sprite))
-		config.syncShape(proxy, isTrigger, p.sprite)
-	}
-	return nil
-}
-
-func (p *physicsComponent) getColliderShape(isTrigger bool) (ColliderShapeType, []float64) {
-	config := p.colliderConfig(isTrigger)
-	params := make([]float64, len(config.Params))
-	copy(params, config.Params)
-	return config.Type, params
-}
-
-func (p *physicsComponent) setColliderPivot(isTrigger bool, offsetX, offsetY float64) {
-	config := p.colliderConfig(isTrigger)
-	config.Pivot = mathf.NewVec2(offsetX, offsetY)
-	if proxy := p.sprite.runtimeState.proxy; proxy != nil {
-		config.syncShape(proxy, isTrigger, p.sprite)
-	}
-}
-
-func (p *physicsComponent) getColliderPivot(isTrigger bool) (offsetX, offsetY float64) {
-	config := p.colliderConfig(isTrigger)
-	return config.Pivot.X, config.Pivot.Y
-}
-
 func (p *physicsComponent) addTouchTargets(targets ...string) {
 	for _, target := range targets {
 		if !p.touchTargets[target] {
@@ -402,37 +297,31 @@ func (p *physicsComponent) refreshAutoShapes(proxy *engine.Sprite) {
 	p.autoShapesDirty = false
 }
 
-func (p *physicsComponent) initCollisionConfig(spriteCfg *coreproject.SpriteConfig) {
-	p.bodyCollider.Mask = base.OrDefault(spriteCfg.CollisionMask, 1)
-	p.bodyCollider.Layer = base.OrDefault(spriteCfg.CollisionLayer, 1)
-
+func (p *physicsComponent) initCollisionConfig(src *coreproject.SpriteConfig) {
 	defaultType := collision.ColliderNone
 	if p.sprite.g.physicsEnabled {
 		defaultType = collision.ColliderAuto
 	}
-
-	p.bodyCollider.Type = collision.ParseColliderShapeType(spriteCfg.CollisionShapeType, defaultType)
-	p.bodyCollider.Pivot = spriteCfg.CollisionPivot
-	p.bodyCollider.Params = slices.Clone(spriteCfg.CollisionShapeParams)
-
-	if err := p.bodyCollider.validateShape(); err != nil {
+	cfg := &p.bodyCollider
+	cfg.Layer = base.OrDefault(src.CollisionLayer, 1)
+	cfg.Mask = base.OrDefault(src.CollisionMask, 1)
+	cfg.Pivot = src.CollisionPivot
+	kind := collision.ParseColliderShapeType(src.CollisionShapeType, defaultType)
+	if err := cfg.setShape(kind, src.CollisionShapeParams); err != nil {
 		spxlog.Warn("Invalid collider for sprite %s: %v; using none", p.sprite.name, err)
-		p.bodyCollider.Type = collision.ColliderNone
-		p.bodyCollider.Params = nil
+		cfg.Type, cfg.Params = collision.ColliderNone, nil
 	}
 }
 
-func (p *physicsComponent) initTriggerConfig(spriteCfg *coreproject.SpriteConfig) {
-	p.triggerCollider.Mask = base.OrDefault(spriteCfg.TriggerMask, 1)
-	p.triggerCollider.Layer = base.OrDefault(spriteCfg.TriggerLayer, 1)
-	p.triggerCollider.Type = collision.ParseColliderShapeType(spriteCfg.TriggerShapeType, collision.ColliderAuto)
-	p.triggerCollider.Pivot = spriteCfg.TriggerPivot
-	p.triggerCollider.Params = slices.Clone(spriteCfg.TriggerShapeParams)
-
-	if err := p.triggerCollider.validateShape(); err != nil {
+func (p *physicsComponent) initTriggerConfig(src *coreproject.SpriteConfig) {
+	cfg := &p.triggerCollider
+	cfg.Layer = base.OrDefault(src.TriggerLayer, 1)
+	cfg.Mask = base.OrDefault(src.TriggerMask, 1)
+	cfg.Pivot = src.TriggerPivot
+	kind := collision.ParseColliderShapeType(src.TriggerShapeType, collision.ColliderAuto)
+	if err := cfg.setShape(kind, src.TriggerShapeParams); err != nil {
 		spxlog.Warn("Invalid trigger for sprite %s: %v; using auto", p.sprite.name, err)
-		p.triggerCollider.Type = collision.ColliderAuto
-		p.triggerCollider.Params = nil
+		cfg.Type, cfg.Params = collision.ColliderAuto, nil
 	}
 }
 
@@ -448,11 +337,28 @@ func (cfg colliderConfig) clone() colliderConfig {
 	return cfg
 }
 
+// Validate before committing so a rejected runtime edit leaves the current shape intact.
+func (cfg *colliderConfig) setShape(kind ColliderShapeType, params []float64) error {
+	candidate := colliderConfig{Type: kind, Params: params}
+	if err := candidate.validateShape(); err != nil {
+		return err
+	}
+	cfg.Type, cfg.Params = kind, slices.Clone(params)
+	cfg.triggerPadding = 0
+	return nil
+}
+
 func (cfg *colliderConfig) initializeShape(proxy *engine.Sprite, isTrigger bool, sprite *SpriteImpl) {
 	if cfg.Type == collision.ColliderAuto {
 		cfg.updateAutoBounds(sprite, isTrigger)
 	}
-	proxy.SetColliderEnabled(isTrigger, cfg.defaultEnabled(isTrigger, sprite))
+	cfg.applyShape(proxy, isTrigger, sprite)
+}
+
+// Only initial setup and explicit shape replacement reset notification enablement.
+func (cfg *colliderConfig) applyShape(proxy *engine.Sprite, isTrigger bool, sprite *SpriteImpl) {
+	enabled := cfg.Type != collision.ColliderNone || isTrigger && !sprite.g.touchByShape
+	proxy.SetColliderEnabled(isTrigger, enabled)
 	cfg.syncShape(proxy, isTrigger, sprite)
 }
 
@@ -473,7 +379,7 @@ func (cfg *colliderConfig) syncShape(proxy *engine.Sprite, isTrigger bool, sprit
 		proxy.ClearColliderShape(isTrigger)
 	case collision.ColliderCircle:
 		if len(cfg.Params) >= 1 {
-			proxy.SetColliderShapeCircle(isTrigger, pivot, math.Max(cfg.Params[0]*scale, minCircleRadius))
+			proxy.SetColliderShapeCircle(isTrigger, pivot, cfg.scaledRadius(scale))
 		}
 	case collision.ColliderRect, collision.ColliderAuto:
 		if len(cfg.Params) >= 2 {
@@ -489,19 +395,10 @@ func (cfg *colliderConfig) syncShape(proxy *engine.Sprite, isTrigger bool, sprit
 			proxy.SetColliderShapeCapsule(isTrigger, pivot, mathf.NewVec2(cfg.Params[0]*scale*2, cfg.Params[1]*scale))
 		}
 	case collision.ColliderPolygon:
-		if len(cfg.Params) >= 6 && len(cfg.Params)%2 == 0 {
-			points := make([]float64, len(cfg.Params))
-			for i, coordinate := range cfg.Params {
-				points[i] = coordinate * scale
-			}
-			proxy.SetColliderShapePolygon(isTrigger, pivot, points)
+		if cfg.hasPolygonPoints() {
+			proxy.SetColliderShapePolygon(isTrigger, pivot, cfg.Params, scale)
 		}
 	}
-}
-
-func (cfg *colliderConfig) defaultEnabled(isTrigger bool, sprite *SpriteImpl) bool {
-	// Pixel notifications need no trigger geometry.
-	return cfg.Type != collision.ColliderNone || isTrigger && !sprite.g.touchByShape
 }
 
 func (cfg *colliderConfig) updateAutoBounds(sprite *SpriteImpl, isTrigger bool) {
@@ -514,6 +411,10 @@ func (cfg *colliderConfig) updateAutoBounds(sprite *SpriteImpl, isTrigger bool) 
 	cfg.Params = []float64{size.X + cfg.triggerPadding, size.Y + cfg.triggerPadding}
 }
 
+func (cfg *colliderConfig) scaledRadius(scale float64) float64 {
+	return math.Max(cfg.Params[0]*scale, minCircleRadius)
+}
+
 func (cfg *colliderConfig) shapePivot(sprite *SpriteImpl) mathf.Vec2 {
 	pivot := cfg.Pivot.Mulf(sprite.runtimeState.scale)
 	if cfg.Type == collision.ColliderAuto {
@@ -523,27 +424,22 @@ func (cfg *colliderConfig) shapePivot(sprite *SpriteImpl) mathf.Vec2 {
 	return pivot
 }
 
-func (cfg *colliderConfig) worldBounds(sprite *SpriteImpl) (collision.AABB, bool) {
+func (cfg *colliderConfig) worldBounds(sprite *SpriteImpl, basis renderBasis) (collision.AABB, bool) {
 	local, ok := cfg.localBounds()
-	if !ok || !sprite.hasCostume() {
+	if !ok {
 		return collision.AABB{}, false
 	}
 
-	rotation, flipX, flipY := renderRotationAndFlip(sprite)
-	sin, cos := math.Sincos(-engine.DegToRad(rotation))
 	scale := sprite.runtimeState.scale
 	pivot := cfg.shapePivot(sprite)
-	centerX := (pivot.X + (local.MinX+local.MaxX)*scale/2) * flipX
-	centerY := (pivot.Y + (local.MinY+local.MaxY)*scale/2) * flipY
+	dx, dy := basis.offset(pivot.X+(local.MinX+local.MaxX)*scale/2, pivot.Y+(local.MinY+local.MaxY)*scale/2)
 	x, y := sprite.getXY()
-	x += centerX*cos - centerY*sin
-	y += centerX*sin + centerY*cos
+	x, y = x+dx, y+dy
 	halfX := math.Abs((local.MaxX-local.MinX)*scale) / 2
 	halfY := math.Abs((local.MaxY-local.MinY)*scale) / 2
-	extentX := math.Abs(cos)*halfX + math.Abs(sin)*halfY
-	extentY := math.Abs(sin)*halfX + math.Abs(cos)*halfY
+	extentX, extentY := basis.axisAlignedSize(halfX, halfY)
 	if cfg.Type == collision.ColliderCircle {
-		extentX = math.Max(cfg.Params[0]*scale, minCircleRadius)
+		extentX = cfg.scaledRadius(scale)
 		extentY = extentX
 	}
 	return collision.AABB{MinX: x - extentX, MinY: y - extentY, MaxX: x + extentX, MaxY: y + extentY}, true
@@ -563,7 +459,7 @@ func (cfg *colliderConfig) localBounds() (collision.AABB, bool) {
 		minX, maxX = -width/2, width/2
 		minY, maxY = -height/2, height/2
 	case collision.ColliderPolygon:
-		if len(cfg.Params) < 6 || len(cfg.Params)%2 != 0 {
+		if !cfg.hasPolygonPoints() {
 			return collision.AABB{}, false
 		}
 		minX, maxX = cfg.Params[0], cfg.Params[0]
@@ -578,25 +474,23 @@ func (cfg *colliderConfig) localBounds() (collision.AABB, bool) {
 	return collision.AABB{MinX: minX, MinY: minY, MaxX: maxX, MaxY: maxY}, true
 }
 
+func (cfg *colliderConfig) hasPolygonPoints() bool {
+	return len(cfg.Params) >= 6 && len(cfg.Params)%2 == 0
+}
+
 func (cfg *colliderConfig) getDimensions() (float64, float64) {
-	switch cfg.Type {
-	case collision.ColliderCircle:
-		if len(cfg.Params) >= 1 {
-			radius := math.Max(cfg.Params[0], 0)
-			return radius * 2, radius * 2
-		}
-	case collision.ColliderCapsule:
-		if len(cfg.Params) >= 2 {
-			radius := math.Max(cfg.Params[0], 0)
-			height := math.Max(cfg.Params[1], 0)
-			return radius * 2, height
-		}
-	default:
-		if len(cfg.Params) >= 2 {
-			return math.Max(cfg.Params[0], 0), math.Max(cfg.Params[1], 0)
-		}
+	if cfg.Type == collision.ColliderCircle && len(cfg.Params) > 0 {
+		diameter := math.Max(cfg.Params[0], 0) * 2
+		return diameter, diameter
 	}
-	return 0, 0
+	if len(cfg.Params) < 2 {
+		return 0, 0
+	}
+	width := math.Max(cfg.Params[0], 0)
+	if cfg.Type == collision.ColliderCapsule {
+		width *= 2 // Capsules store radius and height.
+	}
+	return width, math.Max(cfg.Params[1], 0)
 }
 
 func (cfg *colliderConfig) validateShape() error {
@@ -616,7 +510,7 @@ func (cfg *colliderConfig) validateShape() error {
 		expectedLen = 2
 		typeName = "capsule"
 	case collision.ColliderPolygon:
-		if len(cfg.Params) < 6 || len(cfg.Params)%2 != 0 {
+		if !cfg.hasPolygonPoints() {
 			return fmt.Errorf("invalid polygon: want at least 3 coordinate pairs, got %d values", len(cfg.Params))
 		}
 		return nil

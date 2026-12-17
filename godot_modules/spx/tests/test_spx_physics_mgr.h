@@ -34,14 +34,48 @@
 #include "../spx_physics_mgr.h"
 #include "../spx_sprite.h"
 #include "../spx_sprite_mgr.h"
+#include "scene/2d/physics/area_2d.h"
+#include "scene/2d/physics/collision_shape_2d.h"
 #include "scene/2d/physics/static_body_2d.h"
 #include "scene/resources/2d/rectangle_shape_2d.h"
 #include "scene/resources/world_2d.h"
+#include "servers/physics_server_2d.h"
 #include "spx_test_fixtures.h"
+#include <algorithm>
+#include <array>
+
 namespace TestSpxPhysicsMgr {
+
+// Flush changes before querying and end synchronization even if a check aborts.
+struct PhysicsStep {
+	PhysicsServer2D *server = PhysicsServer2D::get_singleton();
+
+	explicit PhysicsStep(double p_delta = 1.0 / 60) {
+		SceneTree::get_singleton()->flush_transform_notifications();
+		server->sync();
+		server->end_sync();
+		server->step(p_delta);
+		server->sync();
+	}
+
+	~PhysicsStep() { server->end_sync(); }
+};
+
+static auto unpack_ray(GdArray p_result) {
+	auto result = TestSpx::take_array(p_result);
+	std::array<GdInt, 6> values{};
+	const GdInt *data = result && result->size == static_cast<int32_t>(values.size()) ? SpxAbi::get_array<GdInt>(result.get(), 0) : nullptr;
+	REQUIRE(data);
+	if (data) {
+		std::copy_n(data, values.size(), values.begin());
+	}
+	return values;
+}
+
 TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger shapes") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
+	physics->set_collision_system_type(false); // touchByShape
 	auto *camera = scene.engine->get_camera();
 	auto *sprites = scene.engine->get_sprite();
 	camera->set_camera_limit(SIDE_LEFT, -100);
@@ -100,6 +134,7 @@ TEST_CASE("[SceneTree][SPX] Stage and camera boundaries use transformed trigger 
 TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and camera edge queries") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
+	physics->set_collision_system_type(false); // touchByShape
 	auto *camera = scene.engine->get_camera();
 	auto *sprites = scene.engine->get_sprite();
 	camera->set_camera_limit(SIDE_LEFT, -240);
@@ -151,6 +186,20 @@ TEST_CASE("[SceneTree][SPX] Automatic trigger padding is excluded from stage and
 	CHECK(physics->check_touched_stage_boundaries(grape) == BOUND_LEFT);
 }
 
+TEST_CASE("[SceneTree][SPX] Physics queries report no hits before attaching the scene") {
+	REQUIRE_FALSE(SpxEngine::is_initialized());
+	SpxEngine::register_callbacks(nullptr);
+	auto *physics = SpxEngine::get_singleton()->get_physics();
+	const bool hit = physics->check_collision(Vector2(), Vector2(10, 0), 1, true, true);
+	auto hits = TestSpx::take_array(physics->check_collision_circle(Vector2(), 2, 1));
+	SpxEngine::shutdown();
+	CHECK_FALSE(hit);
+	REQUIRE(hits);
+	if (hits) {
+		CHECK(hits->size == 0);
+	}
+}
+
 TEST_CASE("[SceneTree][SPX] Physics queries respect masks, exclusions and SPX coordinates") {
 	TestSpx::EngineScene scene;
 	auto *physics = scene.engine->get_physics();
@@ -159,7 +208,20 @@ TEST_CASE("[SceneTree][SPX] Physics queries respect masks, exclusions and SPX co
 	sprites->set_collider_rect(id, Vector2(), Vector2(10, 10));
 	sprites->set_physics_mode(id, SpxSprite::STATIC);
 	sprites->set_collision_layer(id, 4);
-	sprites->set_trigger_layer(id, 0);
+	sprites->set_trigger_layer(id, 4);
+	bool has_trigger = true;
+	SUBCASE("Exclusions cover the body and its Area2D") {}
+	SUBCASE("A body without an Area2D can still be excluded") {
+		auto *sprite = sprites->get_sprite(id);
+		auto *area = sprite->get_area2d();
+		sprite->remove_child(area);
+		ERR_PRINT_OFF;
+		sprite->on_start();
+		ERR_PRINT_ON;
+		memdelete(area);
+		CHECK(sprite->get_area2d() == nullptr);
+		has_trigger = false;
+	}
 	// Authored Godot geometry participates in queries without an SPX sprite handle.
 	auto *wall = memnew(StaticBody2D);
 	wall->set_position(Vector2(20, -60));
@@ -171,42 +233,18 @@ TEST_CASE("[SceneTree][SPX] Physics queries respect masks, exclusions and SPX co
 	shape->set_shape(rectangle);
 	wall->add_child(shape);
 	scene.root->add_child(wall);
-	SceneTree::get_singleton()->flush_transform_notifications();
-	PhysicsServer2D *server = PhysicsServer2D::get_singleton();
-	server->sync();
-	server->end_sync();
-	server->step(1.0 / 60);
-	server->sync();
-	// Keep the server synchronized even if an assertion aborts this scope.
-	struct SyncGuard {
-		~SyncGuard() { PhysicsServer2D::get_singleton()->end_sync(); }
-	} guard;
+	PhysicsStep step;
 	CHECK(physics->raycast(Vector2(0, 30), Vector2(40, 30), 4) == id);
 	CHECK(physics->raycast(Vector2(0, 30), Vector2(40, 30), 2) == 0);
-	auto wall_hit = TestSpx::take_array(physics->raycast_with_details(Vector2(0, 60), Vector2(40, 60), nullptr, 4, false, true));
-	REQUIRE(wall_hit);
-	if (!wall_hit) {
-		return;
-	}
-	REQUIRE(wall_hit->size == 6);
-	if (wall_hit->size != 6) {
-		return;
-	}
-	const auto *wall_values = SpxAbi::get_array<GdInt>(wall_hit.get(), 0);
-	REQUIRE(wall_values);
-	if (!wall_values) {
-		return;
-	}
+	const auto wall_values = unpack_ray(physics->raycast_with_details(Vector2(0, 60), Vector2(40, 60), nullptr, 4, false, true));
 	CHECK(wall_values[0] == 1);
 	CHECK(wall_values[1] == 0);
 	CHECK(wall_values[2] == 150000);
 	CHECK(wall_values[3] == 600000);
 	CHECK(physics->check_collision(Vector2(0, 60), Vector2(40, 60), 4, false, true));
 	CHECK(physics->check_collision(Vector2(0, 30), Vector2(40, 30), 4, false, true));
-	auto hit = TestSpx::take_array(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), nullptr, 4, false, true));
-	REQUIRE(hit->size == 6);
-	const auto *values = SpxAbi::get_array<GdInt>(hit.get(), 0);
-	REQUIRE(values);
+	CHECK(physics->check_collision(Vector2(0, 30), Vector2(40, 30), 4, true, false) == has_trigger);
+	const auto values = unpack_ray(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), nullptr, 4, false, true));
 	CHECK(values[0] == 1);
 	CHECK(values[1] == id);
 	CHECK(values[2] == 150000);
@@ -215,40 +253,17 @@ TEST_CASE("[SceneTree][SPX] Physics queries respect masks, exclusions and SPX co
 	CHECK(values[5] == 0);
 	auto ignore = TestSpx::take_array(SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, 1));
 	SpxAbi::set_array(ignore.get(), 0, id);
-	auto miss = TestSpx::take_array(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), ignore.get(), 4, true, true));
-	CHECK(SpxAbi::get_array<GdInt>(miss.get(), 0)[0] == 0);
+	const auto miss = unpack_ray(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), ignore.get(), 4, true, true));
+	CHECK(miss[0] == 0);
 	// An invalid handle is ignored, unlike a malformed exclusion buffer.
 	SpxAbi::set_array(ignore.get(), 0, GdObj(0));
-	ERR_PRINT_OFF;
-	auto stale = TestSpx::take_array(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), ignore.get(), 4, false, true));
-	ERR_PRINT_ON;
-	REQUIRE(stale);
-	if (!stale) {
-		return;
-	}
-	REQUIRE(stale->size == 6);
-	if (stale->size != 6) {
-		return;
-	}
-	const auto *stale_values = SpxAbi::get_array<GdInt>(stale.get(), 0);
-	REQUIRE(stale_values);
-	if (!stale_values) {
-		return;
-	}
+	const auto stale_values = unpack_ray(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), ignore.get(), 4, false, true));
 	CHECK(stale_values[0] == 1);
 	CHECK(stale_values[1] == id);
 	// A malformed exclusion buffer must not silently become an unfiltered query.
 	auto malformed = TestSpx::take_array(SpxAbi::create_array(GD_ARRAY_TYPE_FLOAT, 1));
-	ERR_PRINT_OFF;
-	auto rejected = TestSpx::take_array(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), malformed.get(), 4, false, true));
-	ERR_PRINT_ON;
-	REQUIRE(rejected != nullptr);
-	const auto *rejected_values = SpxAbi::get_array<GdInt>(rejected.get(), 0);
-	REQUIRE(rejected_values);
-	if (!rejected_values) {
-		return;
-	}
-	CHECK(rejected_values[0] == 0);
+	const auto rejected = unpack_ray(physics->raycast_with_details(Vector2(0, 30), Vector2(40, 30), malformed.get(), 4, false, true));
+	CHECK(rejected[0] == 0);
 	CHECK(physics->raycast(Vector2(0, 30), Vector2(40, 30), 4) == id);
 	for (bool circle : { false, true }) {
 		auto hits = TestSpx::take_array(circle ? physics->check_collision_circle(Vector2(20, 30), 2, 4) : physics->check_collision_rect(Vector2(20, 30), Vector2(4, 4), 4));
@@ -275,30 +290,9 @@ TEST_CASE("[SceneTree][SPX] Clearing collider geometry preserves pixel sensing w
 		sprites->set_texture(id, texture.get_data());
 	}
 	auto ray_hit = [&]() -> GdObj {
-		SceneTree::get_singleton()->flush_transform_notifications();
-		PhysicsServer2D *server = PhysicsServer2D::get_singleton();
-		server->sync();
-		server->end_sync();
-		server->step(1.0 / 60);
-		server->sync();
-		struct SyncGuard {
-			~SyncGuard() { PhysicsServer2D::get_singleton()->end_sync(); }
-		} guard;
+		PhysicsStep step;
 		// Game.raycast includes areas. A residual trigger can hide the real body.
-		auto hit = TestSpx::take_array(physics->raycast_with_details(Vector2(), Vector2(100, 0), nullptr, 4, true, true));
-		REQUIRE(hit);
-		if (!hit) {
-			return 0;
-		}
-		REQUIRE(hit->size == 6);
-		if (hit->size != 6) {
-			return 0;
-		}
-		const GdInt *values = SpxAbi::get_array<GdInt>(hit.get(), 0);
-		REQUIRE(values);
-		if (!values) {
-			return 0;
-		}
+		const auto values = unpack_ray(physics->raycast_with_details(Vector2(), Vector2(100, 0), nullptr, 4, true, true));
 		CHECK(values[0] == 1);
 		return values[1];
 	};
@@ -387,27 +381,19 @@ TEST_CASE("[SceneTree][SPX] Ground contact applies friction and consumes impulse
 	} restore;
 	SpxPhysicsDefine::set_global_friction(1);
 	auto *tree = SceneTree::get_singleton();
-	auto *server = PhysicsServer2D::get_singleton();
 	constexpr double delta = 0.1;
-	auto synchronize = [&]() {
-		tree->flush_transform_notifications();
-		server->sync();
-		server->end_sync();
-		server->step(delta);
-		server->sync();
-	};
-	synchronize();
-	body->apply_floor_snap(); // Real collision query, not an injected floor flag.
-	server->end_sync();
+	{
+		PhysicsStep step(delta);
+		body->apply_floor_snap(); // Real collision query, not an injected floor flag.
+	}
 	REQUIRE(body->is_on_floor());
 	if (!body->is_on_floor()) {
 		return;
 	}
 	auto tick = [&]() {
 		tree->process(delta); // move_and_slide also supports calls outside Main's physics loop.
-		synchronize();
+		PhysicsStep step(delta);
 		tree->physics_process(delta);
-		server->end_sync();
 	};
 	body->set_velocity(Vector2(10, 0));
 	body->add_impulse(Vector2(4, 0));

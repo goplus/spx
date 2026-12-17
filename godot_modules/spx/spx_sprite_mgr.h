@@ -38,10 +38,8 @@
 #include "spx_layer_sorter.h"
 #include "spx_manager.h"
 #include <cstdint>
-#include <functional>
 #include <unordered_map>
-
-using ColorMatchFunc = std::function<bool(GdColor)>;
+#include <vector>
 
 class SpxSprite;
 class ISortableSprite;
@@ -87,6 +85,15 @@ struct hash<SpritePair> {
 class SpxSpriteMgr : public SpxManager {
 private:
 	using PixelTouchPairs = std::unordered_map<SpritePair, uint8_t>;
+	enum class TouchPhase {
+		EXIT,
+		ENTER,
+	};
+	struct PixelTouchChange {
+		SpritePair pair;
+		uint8_t directions;
+		TouchPhase phase;
+	};
 
 	RBMap<GdObj, SpxSprite *> id_objects;
 
@@ -99,15 +106,15 @@ private:
 	Node *sprite_root = nullptr;
 
 	// Sample every N pixels; larger steps may miss small overlaps.
-	int pixel_collision_sampling_step;
+	int pixel_collision_sampling_step = 1;
 
 	static void _apply_transform(SpxSprite *sprite, GdVec2 pos, GdFloat rot, GdVec2 scale, GdBool visible, GdVec2 pivot);
-	GdBool _check_scene_color_collision(GdObj obj, ColorMatchFunc self_matches, ColorMatchFunc scene_matches);
+	GdBool _check_scene_color_collision(GdObj obj, const GdColor &p_target_color, GdFloat p_color_threshold, GdFloat p_alpha_threshold, const GdColor *p_sprite_color = nullptr);
+	void _clear_sprite_registry();
 	void _remove_pixel_touches(GdObj obj);
 	void _update_pixel_touches();
 	PixelTouchPairs _detect_pixel_touches();
-	void _notify_pixel_touch_enter(const SpritePair &pair, uint8_t directions);
-	void _notify_pixel_touch_exit(const SpritePair &pair, uint8_t directions, GdObj skip_id = NULL_OBJECT_ID);
+	void _dispatch_pixel_touches(const std::vector<PixelTouchChange> &p_changes);
 
 protected:
 	void _register_sprite(SpxSprite *p_sprite);
@@ -281,7 +288,7 @@ public:
 	// misc
 	// Matches any opaque source pixel against the target pixel color; the source pixel color itself is not filtered.
 	SPX_BIND GdBool check_collision_by_color(GdObj obj, GdColor color, GdFloat color_threshold, GdFloat alpha_threshold);
-	// Matches both source and target pixel colors using the same RGBA distance threshold on each side.
+	// Matches both source and target pixel colors using the same RGB distance threshold on each side.
 	SPX_BIND GdBool check_collision_by_colors(GdObj obj, GdColor sprite_color, GdColor target_color, GdFloat color_threshold, GdFloat alpha_threshold);
 	SPX_BIND GdBool check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold);
 	SPX_BIND GdBool check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat alpha_threshold, GdBool use_pixels);

@@ -30,10 +30,8 @@
 
 #include "spx_physics_mgr.h"
 
-#include "core/templates/hash_set.h"
 #include "scene/2d/camera_2d.h"
 #include "scene/2d/physics/area_2d.h"
-#include "scene/2d/physics/collision_shape_2d.h"
 #include "scene/main/window.h"
 #include "scene/resources/2d/circle_shape_2d.h"
 #include "scene/resources/2d/rectangle_shape_2d.h"
@@ -45,6 +43,7 @@
 #include "spx_camera_mgr.h"
 #include "spx_coordinate.h"
 #include "spx_engine.h"
+#include "spx_pixel_query.h"
 #include "spx_sprite.h"
 #include "spx_sprite_mgr.h"
 
@@ -99,16 +98,12 @@ GdArray SpxPhysicsMgr::_query_shape(RID shape, GdVec2 pos, GdInt collision_mask)
 		return SpxAbi::create_array(GD_ARRAY_TYPE_GDOBJ, 0);
 	}
 
-	Transform2D query_transform(0, spx_to_godot_vec2(pos));
-
 	PhysicsDirectSpaceState2D::ShapeParameters params;
 	params.shape_rid = shape;
-	params.transform = query_transform;
-	params.collision_mask = (uint32_t)collision_mask;
+	params.transform = Transform2D(0, spx_to_godot_vec2(pos));
+	params.collision_mask = static_cast<uint32_t>(collision_mask);
 	params.collide_with_areas = true;
 	params.collide_with_bodies = true;
-	params.motion = Vector2(0, 0);
-	params.margin = 0.0;
 
 	constexpr int MAX_QUERY_HITS = 32;
 	PhysicsDirectSpaceState2D::ShapeResult results[MAX_QUERY_HITS];
@@ -129,85 +124,95 @@ GdArray SpxPhysicsMgr::_query_shape(RID shape, GdVec2 pos, GdInt collision_mask)
 }
 
 SpxPhysicsMgr::RayHit SpxPhysicsMgr::_query_ray(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies) {
-	RayHit info;
+	PhysicsDirectSpaceState2D *space_state = _get_space_state();
+	if (!space_state) {
+		return {};
+	}
 
-	GdVec2 current_from = spx_to_godot_vec2(from);
-	GdVec2 target_to = spx_to_godot_vec2(to);
-
-	HashSet<RID> ignore_set;
+	PhysicsDirectSpaceState2D::RayParameters params;
+	params.from = spx_to_godot_vec2(from);
+	params.to = spx_to_godot_vec2(to);
+	params.collision_mask = static_cast<uint32_t>(collision_mask);
+	params.collide_with_areas = collide_with_areas;
+	params.collide_with_bodies = collide_with_bodies;
 	if (ignore_sprites && ignore_sprites->size > 0) {
-		const GdObj *sprite_data = SpxAbi::get_array<GdObj>(ignore_sprites, 0);
-		if (sprite_data == nullptr) {
-			return info;
+		const GdObj *ids = SpxAbi::get_array<GdObj>(ignore_sprites, 0);
+		if (!ids) {
+			return {};
 		}
-		for (int i = 0; i < ignore_sprites->size; i++) {
-			auto obj = sprite_data[i];
-			auto sprite = spriteMgr->get_sprite(obj);
-			if (sprite != nullptr) {
-				ignore_set.insert(sprite->get_rid());
-				auto trigger = sprite->get_area2d();
-				if (trigger != nullptr) {
-					ignore_set.insert(trigger->get_rid());
-				}
+		for (int i = 0; i < ignore_sprites->size; ++i) {
+			SpxSprite *sprite = spriteMgr->get_sprite(ids[i]);
+			if (!sprite) {
+				continue;
+			}
+			params.exclude.insert(sprite->get_rid());
+			if (Area2D *trigger = sprite->get_area2d()) {
+				params.exclude.insert(trigger->get_rid());
 			}
 		}
 	}
+
 	PhysicsDirectSpaceState2D::RayResult result;
-	PhysicsDirectSpaceState2D::RayParameters params;
-	params.from = current_from;
-	params.to = target_to;
-	params.collision_mask = (uint32_t)collision_mask;
-	params.collide_with_areas = collide_with_areas;
-	params.collide_with_bodies = collide_with_bodies;
-	params.exclude = ignore_set;
-
-	PhysicsDirectSpaceState2D *space_state = _get_space_state();
-	if (!space_state) {
-		return info;
+	if (!space_state->intersect_ray(params, result)) {
+		return {};
 	}
-
-	bool hit = space_state->intersect_ray(params, result);
-	if (!hit) {
-		return info;
-	}
-	SpxSprite *collider = Object::cast_to<SpxSprite>(result.collider);
-	GdObj current_gid = collider ? collider->get_gid() : 0;
-	info.collide = true;
-	info.position = godot_to_spx_vec2(result.position);
-	info.normal = godot_to_spx_vec2(result.normal);
-	info.sprite_id = current_gid;
-	return info;
+	SpxSprite *sprite = Object::cast_to<SpxSprite>(result.collider);
+	return { true, sprite ? sprite->get_gid() : 0, godot_to_spx_vec2(result.position), godot_to_spx_vec2(result.normal) };
 }
 
-static CollisionShape2D *get_sprite_trigger(GdObj obj) {
+// Sensing reports all crossed edges. Bouncing includes exact contact and
+// resolves simultaneous contacts in Scratch order (left, top, right, bottom).
+static GdInt crossed_boundaries(const Rect2 &bounds, const Rect2 &limits) {
+	return (bounds.position.x < limits.position.x ? BOUND_LEFT : 0) |
+			(bounds.position.y < limits.position.y ? BOUND_TOP : 0) |
+			(bounds.get_end().x > limits.get_end().x ? BOUND_RIGHT : 0) |
+			(bounds.get_end().y > limits.get_end().y ? BOUND_BOTTOM : 0);
+}
+
+static GdInt bounce_boundary(const Rect2 &bounds, const Rect2 &limits) {
+	if (bounds.position.x <= limits.position.x) {
+		return BOUND_LEFT;
+	}
+	if (bounds.position.y <= limits.position.y) {
+		return BOUND_TOP;
+	}
+	if (bounds.get_end().x >= limits.get_end().x) {
+		return BOUND_RIGHT;
+	}
+	return bounds.get_end().y >= limits.get_end().y ? BOUND_BOTTOM : 0;
+}
+
+GdInt SpxPhysicsMgr::_query_boundaries(GdObj obj, BoundaryArea area, BoundaryQuery query) {
 	SpxSprite *sprite = spriteMgr->get_sprite(obj);
-	ERR_FAIL_NULL_V_MSG(sprite, nullptr, "try to get property of a null sprite gid=" + itos(obj));
-	return sprite->get_trigger();
-}
+	ERR_FAIL_NULL_V_MSG(sprite, 0, "try to get property of a null sprite gid=" + itos(obj));
+	const Rect2 limits = area == BoundaryArea::STAGE ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
 
-static Rect2 get_boundary_limits(bool use_stage_limits) {
-	return use_stage_limits ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
-}
+	if (is_collision_by_pixel) {
+		// Only fetch pixels when the full frame can reach an edge. A custom
+		// trigger may be smaller than the costume, offset, or absent.
+		const auto check_bounds = query == BoundaryQuery::BOUNCE ? bounce_boundary : crossed_boundaries;
+		AnimatedSprite2D *animation = sprite->get_anim2d();
+		SpxPixelQuery::Snapshot pixels;
+		if (!SpxPixelQuery::capture_silhouette(animation, pixels) || !check_bounds(pixels.bounds, limits)) {
+			return 0;
+		}
+		const auto bounds = SpxPixelQuery::silhouette_bounds(pixels, animation->get_global_transform());
+		return bounds ? check_bounds(*bounds, limits) : 0;
+	}
 
-GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limits) {
-	CollisionShape2D *trigger = get_sprite_trigger(obj);
-	const Ref<Shape2D> shape = trigger ? trigger->get_shape() : Ref<Shape2D>();
+	Transform2D transform;
+	const Ref<Shape2D> shape = sprite->get_collision_shape(true, transform);
 	if (shape.is_null()) {
 		return 0;
 	}
-	const Transform2D transform = trigger->get_global_transform();
-	const Rect2 limits = get_boundary_limits(use_stage_limits);
 
+	// Bounce uses the full trigger. Only sensing excludes auto-trigger padding.
+	if (query == BoundaryQuery::BOUNCE) {
+		return bounce_boundary(transform.xform(shape->get_rect()), limits);
+	}
 	if (shape->has_meta(SpxSprite::costume_bounds_meta())) {
-		const Rect2 local_bounds = shape->get_meta(SpxSprite::costume_bounds_meta());
-		if (!local_bounds.has_area()) {
-			return 0;
-		}
-		const Rect2 bounds = transform.xform(local_bounds);
-		return (bounds.position.x < limits.position.x ? BOUND_LEFT : 0) |
-				(bounds.position.y < limits.position.y ? BOUND_TOP : 0) |
-				(bounds.get_end().x > limits.get_end().x ? BOUND_RIGHT : 0) |
-				(bounds.get_end().y > limits.get_end().y ? BOUND_BOTTOM : 0);
+		const Rect2 local = shape->get_meta(SpxSprite::costume_bounds_meta());
+		return local.has_area() ? crossed_boundaries(transform.xform(local), limits) : 0;
 	}
 
 	auto crossed_edge = [&](BoundaryType edge, const Vector2 &inward_normal, const Vector2 &point_on_edge) {
@@ -228,30 +233,6 @@ GdInt SpxPhysicsMgr::_check_touched_boundaries(GdObj obj, GdBool use_stage_limit
 			crossed_edge(BOUND_BOTTOM, Vector2(0, -1), limits.get_end());
 }
 
-GdInt SpxPhysicsMgr::_first_touched_boundary(GdObj obj, GdBool use_stage_limits) {
-	CollisionShape2D *trigger = get_sprite_trigger(obj);
-	if (!trigger || trigger->get_shape().is_null()) {
-		return 0;
-	}
-
-	// BounceOffEdge uses the full trigger bounds, including exact contact.
-	const Rect2 bounds = trigger->get_global_transform().xform(trigger->get_shape()->get_rect());
-	const Rect2 limits = get_boundary_limits(use_stage_limits);
-	if (bounds.position.x <= limits.position.x) {
-		return BOUND_LEFT;
-	}
-	if (bounds.position.y <= limits.position.y) {
-		return BOUND_TOP;
-	}
-	if (bounds.get_end().x >= limits.get_end().x) {
-		return BOUND_RIGHT;
-	}
-	if (bounds.get_end().y >= limits.get_end().y) {
-		return BOUND_BOTTOM;
-	}
-	return 0;
-}
-
 void SpxPhysicsMgr::on_awake() {
 	is_collision_by_pixel = true;
 	boundary_plane.instantiate();
@@ -267,7 +248,7 @@ GdBool SpxPhysicsMgr::check_collision(GdVec2 from, GdVec2 to, GdInt collision_ma
 }
 
 GdInt SpxPhysicsMgr::check_touched_camera_boundaries(GdObj obj) {
-	return _check_touched_boundaries(obj, false);
+	return _query_boundaries(obj, BoundaryArea::CAMERA, BoundaryQuery::TOUCH);
 }
 
 GdBool SpxPhysicsMgr::check_touched_camera_boundary(GdObj obj, GdInt edge_mask) {
@@ -275,11 +256,11 @@ GdBool SpxPhysicsMgr::check_touched_camera_boundary(GdObj obj, GdInt edge_mask) 
 }
 
 GdInt SpxPhysicsMgr::check_nearest_touched_camera_boundary(GdObj obj) {
-	return _first_touched_boundary(obj, false);
+	return _query_boundaries(obj, BoundaryArea::CAMERA, BoundaryQuery::BOUNCE);
 }
 
 GdInt SpxPhysicsMgr::check_touched_stage_boundaries(GdObj obj) {
-	return _check_touched_boundaries(obj, true);
+	return _query_boundaries(obj, BoundaryArea::STAGE, BoundaryQuery::TOUCH);
 }
 
 GdBool SpxPhysicsMgr::check_touched_stage_boundary(GdObj obj, GdInt edge_mask) {
@@ -287,10 +268,9 @@ GdBool SpxPhysicsMgr::check_touched_stage_boundary(GdObj obj, GdInt edge_mask) {
 }
 
 GdInt SpxPhysicsMgr::check_nearest_touched_stage_boundary(GdObj obj) {
-	return _first_touched_boundary(obj, true);
+	return _query_boundaries(obj, BoundaryArea::STAGE, BoundaryQuery::BOUNCE);
 }
 
-//
 void SpxPhysicsMgr::set_collision_system_type(GdBool is_collision_by_alpha) {
 	if (is_collision_by_pixel == bool(is_collision_by_alpha)) {
 		return;

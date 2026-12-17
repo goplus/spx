@@ -167,16 +167,31 @@ func applyRenderOffset(p *SpriteImpl, cx, cy *float64) {
 	*cy += y
 }
 
-// getWorldRenderOffset applies the sprite root's flip and rotation to the
-// local render offset. Godot performs the same transform through RenderRoot.
-func getWorldRenderOffset(p *SpriteImpl) (float64, float64) {
-	x, y := getRenderOffset(p)
-	rotation, flipX, flipY := renderRotationAndFlip(p)
-	x *= flipX
-	y *= flipY
+// renderBasis applies the same flip and rotation to costume and trigger bounds.
+type renderBasis struct {
+	sin, cos     float64
+	flipX, flipY float64
+}
 
+func (p *SpriteImpl) renderBasis() renderBasis {
+	rotation, flipX, flipY := renderRotationAndFlip(p)
 	sin, cos := math.Sincos(-engine.DegToRad(rotation))
-	return x*cos - y*sin, x*sin + y*cos
+	return renderBasis{sin: sin, cos: cos, flipX: flipX, flipY: flipY}
+}
+
+func (b renderBasis) offset(x, y float64) (float64, float64) {
+	x *= b.flipX
+	y *= b.flipY
+	return x*b.cos - y*b.sin, x*b.sin + y*b.cos
+}
+
+func (b renderBasis) axisAlignedSize(width, height float64) (float64, float64) {
+	sin, cos := math.Abs(b.sin), math.Abs(b.cos)
+	return cos*width + sin*height, sin*width + cos*height
+}
+
+func getWorldRenderOffset(p *SpriteImpl) (float64, float64) {
+	return p.renderBasis().offset(getRenderOffset(p))
 }
 
 func renderRotationAndFlip(p *SpriteImpl) (rotation, flipX, flipY float64) {

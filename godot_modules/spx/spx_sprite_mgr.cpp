@@ -43,6 +43,7 @@
 #include "scene/resources/packed_scene.h"
 #include "servers/rendering_server.h"
 
+#include "spx_camera_mgr.h"
 #include "spx_coordinate.h"
 #include "spx_engine.h"
 #include "spx_ext_mgr.h"
@@ -58,7 +59,7 @@
 
 #include <algorithm>
 #include <atomic>
-#include <functional>
+#include <climits>
 #include <vector>
 
 // Checked main-thread lookup with each API's existing default return value.
@@ -80,8 +81,6 @@ using SpxPixelQuery::Layer;
 using SpxPixelQuery::SamplePointMode;
 using SpxPixelQuery::Snapshot;
 
-constexpr GdFloat DEFAULT_COLLISION_ALPHA_THRESHOLD = 0.007;
-constexpr int DEFAULT_PIXEL_COLLISION_SAMPLING_STEP = 1;
 constexpr int PIXEL_QUERY_TILE_SIZE = 32;
 constexpr int PIXEL_QUERY_MIN_PARALLEL_TILES = 4;
 // Sensing uses integer world coordinates; keep the phase choice explicit.
@@ -98,67 +97,46 @@ static _FORCE_INLINE_ GdFloat color_rgb_distance_squared(const GdColor &p_a, con
 	return dr * dr + dg * dg + db * db;
 }
 
-bool capture_sprite_pixels(SpxSprite &p_sprite, Snapshot &r_snapshot, bool p_require_visible, bool p_apply_collision_alpha) {
-	if (p_require_visible && !p_sprite.is_visible_in_tree()) {
-		return false;
-	}
-	return SpxPixelQuery::capture(p_sprite.get_anim2d(), p_apply_collision_alpha, r_snapshot);
+bool is_live_sprite(const SpxSprite *p_sprite) {
+	return p_sprite && !p_sprite->is_queued_for_deletion();
+}
+
+// Scene targets contribute their visible pixels, including ghost alpha.
+// A sensing sprite uses its own silhouette even when hidden or ghosted.
+bool capture_scene_target(SpxSprite *p_candidate, SpxSprite *p_self, Snapshot &r_pixels) {
+	return p_candidate != p_self && is_live_sprite(p_candidate) &&
+			p_candidate->is_visible_in_tree() && SpxPixelQuery::capture(p_candidate->get_anim2d(), true, r_pixels);
 }
 
 template <typename Predicate>
-bool parallel_any_sample_point(const Rect2i &p_rect, SamplePointMode p_mode, int p_step, const Predicate &p_matches, const String &p_description) {
-	if (!p_rect.has_area()) {
-		return false;
+bool any_sensing_point(const Rect2i &p_rect, int p_step, const Predicate &p_matches, const String &p_description) {
+	// Both callers reject empty grids before loading images. The setter validates the step.
+	// Tile in whole sampling steps so serial and parallel scans visit the same grid.
+	const int span = (int)MIN(int64_t(PIXEL_QUERY_TILE_SIZE) * p_step, int64_t(INT_MAX));
+	const int tiles_x = 1 + (p_rect.size.x - 1) / span;
+	const int tiles_y = 1 + (p_rect.size.y - 1) / span;
+	const int64_t count = int64_t(tiles_x) * tiles_y;
+	auto scan = [&](const Rect2i &rect) {
+		return SpxPixelQuery::any_sample_point(rect, SENSING_POINT_MODE, p_step, p_matches);
+	};
+	if (count < PIXEL_QUERY_MIN_PARALLEL_TILES || count > INT_MAX) {
+		return scan(p_rect);
 	}
 
-	const int sampling_step = MAX(p_step, 1);
-	const int tiles_x = (p_rect.size.x + PIXEL_QUERY_TILE_SIZE - 1) / PIXEL_QUERY_TILE_SIZE;
-	const int tiles_y = (p_rect.size.y + PIXEL_QUERY_TILE_SIZE - 1) / PIXEL_QUERY_TILE_SIZE;
-	const int total_tiles = tiles_x * tiles_y;
-	const Vector2i rect_end = p_rect.position + p_rect.size;
 	std::atomic<bool> found = false;
-
-	const SpxTaskUtils::IndexedTask process_tile = [&](uint32_t p_index) {
+	auto process_tile = [&](uint32_t index) {
 		if (found.load(std::memory_order_relaxed)) {
 			return;
 		}
-
-		const int tile_x = (int)p_index / tiles_y;
-		const int tile_y = (int)p_index % tiles_y;
-		const Vector2i tile_position(
-				p_rect.position.x + tile_x * PIXEL_QUERY_TILE_SIZE,
-				p_rect.position.y + tile_y * PIXEL_QUERY_TILE_SIZE);
-		const Vector2i tile_end(
-				MIN(tile_position.x + PIXEL_QUERY_TILE_SIZE, rect_end.x),
-				MIN(tile_position.y + PIXEL_QUERY_TILE_SIZE, rect_end.y));
-
-		// Keep every tile on the full rectangle's grid or steps above one can skip samples.
-		const Vector2i tile_offset = tile_position - p_rect.position;
-		const Vector2i first_sample(
-				tile_position.x + (sampling_step - tile_offset.x % sampling_step) % sampling_step,
-				tile_position.y + (sampling_step - tile_offset.y % sampling_step) % sampling_step);
-		for (int x = first_sample.x; x < tile_end.x; x += sampling_step) {
-			for (int y = first_sample.y; y < tile_end.y; y += sampling_step) {
-				if (p_matches(SpxPixelQuery::sample_point(Vector2i(x, y), p_mode))) {
-					found.store(true, std::memory_order_relaxed);
-					return;
-				}
-			}
+		const Vector2i offset((int)index / tiles_y * span, (int)index % tiles_y * span);
+		const Vector2i remaining = p_rect.size - offset;
+		const Vector2i size(MIN(span, remaining.x), MIN(span, remaining.y));
+		if (scan(Rect2i(p_rect.position + offset, size))) {
+			found.store(true, std::memory_order_relaxed);
 		}
 	};
-
-	const std::function<void()> serial_task = [&]() {
-		for (int tile_x = 0; tile_x < tiles_x; ++tile_x) {
-			for (int tile_y = 0; tile_y < tiles_y; ++tile_y) {
-				process_tile((uint32_t)(tile_x * tiles_y + tile_y));
-				if (found.load(std::memory_order_relaxed)) {
-					return;
-				}
-			}
-		}
-	};
-
-	SpxTaskUtils::execute_group_task(total_tiles, process_tile, serial_task, PIXEL_QUERY_MIN_PARALLEL_TILES, p_description);
+	auto serial = [&]() { found.store(scan(p_rect), std::memory_order_relaxed); };
+	SpxTaskUtils::execute_group_task((int)count, process_tile, serial, PIXEL_QUERY_MIN_PARALLEL_TILES, p_description);
 	return found.load(std::memory_order_relaxed);
 }
 
@@ -167,19 +145,16 @@ bool check_pixel_collision(Snapshot &p_a, Snapshot &p_b, GdFloat p_alpha_thresho
 	if (!overlap_rect.has_area() || !SpxPixelQuery::load_image(p_a, p_cache) || !SpxPixelQuery::load_image(p_b, p_cache)) {
 		return false;
 	}
-	return parallel_any_sample_point(overlap_rect, SENSING_POINT_MODE, p_step, [&](const Vector2 &sample_pos) {
+	auto matches = [&](const Vector2 &sample_pos) {
 		return SpxPixelQuery::silhouette_alpha(p_a, sample_pos) > p_alpha_threshold &&
 				SpxPixelQuery::silhouette_alpha(p_b, sample_pos) > p_alpha_threshold;
-	}, String("SPXAlphaCollision"));
+	};
+	return any_sensing_point(overlap_rect, p_step, matches, String("SPXAlphaCollision"));
 }
 
-bool can_notify_pixel_touch(SpxSprite *p_source, SpxSprite *p_target) {
-	return p_source != nullptr && p_target != nullptr &&
-			p_source->get_area2d() != nullptr && p_target->get_area2d() != nullptr &&
-			!p_source->is_backdrop_sprite() && !p_target->is_backdrop_sprite() &&
-			p_source->is_visible_in_tree() && p_target->is_visible_in_tree() &&
-			p_source->is_trigger_enabled() && p_target->is_trigger_enabled() &&
-			(p_source->get_trigger_mask() & p_target->get_trigger_layer()) != 0;
+bool pixel_touch_enabled(SpxSprite *p_sprite) {
+	return is_live_sprite(p_sprite) && !p_sprite->is_backdrop_sprite() &&
+			p_sprite->get_area2d() != nullptr && p_sprite->is_trigger_enabled() && p_sprite->is_visible_in_tree();
 }
 
 } // namespace
@@ -195,30 +170,34 @@ void SpxSpriteMgr::_apply_transform(SpxSprite *sprite, GdVec2 pos, GdFloat rot, 
 	sprite->set_render_offset(spx_to_godot_vec2(pivot));
 }
 
-GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self_matches, ColorMatchFunc scene_matches) {
+GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, const GdColor &p_target_color, GdFloat p_color_threshold, GdFloat p_alpha_threshold, const GdColor *p_sprite_color) {
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the query mask even when ghosted or hidden.
-	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
+	if (!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query)) {
 		return false;
 	}
+
+	// Clip oversized backdrops to the stage, independent of camera movement.
+	SpxEngine *engine = SpxEngine::get_singleton();
+	SpxCameraMgr *camera = engine ? engine->get_camera() : nullptr;
+	const Rect2 stage = camera ? camera->get_stage_limits_rect() : Rect2();
+	auto grid = [](const Rect2 &bounds) { return SpxPixelQuery::sample_points(bounds, SENSING_POINT_MODE); };
+	Rect2i samples = grid(self_query.bounds);
+	if (stage.has_area()) {
+		samples = samples.intersection(grid(stage));
+	}
+	if (!samples.has_area() || !SpxPixelQuery::load_image(self_query)) {
+		return false;
+	}
+
 	std::vector<Layer> scene_queries;
 	scene_queries.reserve((size_t)id_objects.size() + 1);
 	for (const auto &item : id_objects) {
 		SpxSprite *candidate = item.value;
-		if (candidate == nullptr || candidate == sprite || candidate->is_queued_for_deletion()) {
-			continue;
-		}
-
 		Layer query;
-		if (!capture_sprite_pixels(*candidate, query.pixel_query, true, true)) {
-			continue;
-		}
-		if (!SpxPixelQuery::overlap(self_query.bounds, query.pixel_query.bounds, SENSING_POINT_MODE).has_area()) {
-			continue;
-		}
-		if (!SpxPixelQuery::load_image(query.pixel_query)) {
+		Snapshot &pixels = query.pixel_query;
+		if (!capture_scene_target(candidate, sprite, pixels) || !samples.intersects(grid(pixels.bounds)) || !SpxPixelQuery::load_image(pixels)) {
 			continue;
 		}
 
@@ -227,7 +206,6 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 		query.tree_index = candidate->get_index();
 		scene_queries.push_back(std::move(query));
 	}
-	SpxEngine *engine = SpxEngine::get_singleton();
 	SpxPenMgr *pen = engine != nullptr ? engine->get_pen() : nullptr;
 	Layer pen_layer;
 	if (pen != nullptr && pen->capture(self_query.bounds, pen_layer.pixel_query)) {
@@ -238,30 +216,37 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, ColorMatchFunc self
 		return a.in_front_of(b);
 	});
 
-	return parallel_any_sample_point(SpxPixelQuery::sample_points(self_query.bounds, SENSING_POINT_MODE), SENSING_POINT_MODE, pixel_collision_sampling_step, [&](const Vector2 &sample_pos) {
+	const GdFloat threshold_sq = p_color_threshold * p_color_threshold;
+	auto matches = [&](const Vector2 &sample_pos) {
 		Color self_color;
-		return SpxPixelQuery::sample_premultiplied(self_query, sample_pos, self_color) &&
-				self_matches(self_color) && scene_matches(SpxPixelQuery::composite(scene_queries, sample_pos));
-	}, String("SPXSceneColorCollision"));
+		if (!SpxPixelQuery::sample_premultiplied(self_query, sample_pos, self_color) || self_color.a <= p_alpha_threshold) {
+			return false;
+		}
+		if (p_sprite_color != nullptr && color_rgb_distance_squared(*p_sprite_color, self_color) >= threshold_sq) {
+			return false;
+		}
+		const Color scene_color = SpxPixelQuery::composite(scene_queries, sample_pos);
+		return color_rgb_distance_squared(p_target_color, scene_color) < threshold_sq;
+	};
+	return any_sensing_point(samples, pixel_collision_sampling_step, matches, String("SPXSceneColorCollision"));
 }
 
 void SpxSpriteMgr::_remove_pixel_touches(GdObj obj) {
-	const uint64_t generation = pixel_touch_generation;
-	std::vector<std::pair<SpritePair, uint8_t>> exits;
+	std::vector<PixelTouchChange> exits;
 	for (auto it = active_pixel_touches.begin(); it != active_pixel_touches.end();) {
-		if (it->first.id1 == obj || it->first.id2 == obj) {
-			exits.push_back(*it);
-			it = active_pixel_touches.erase(it);
-		} else {
+		const SpritePair &pair = it->first;
+		if (pair.id1 != obj && pair.id2 != obj) {
 			++it;
+			continue;
 		}
-	}
-	for (const auto &entry : exits) {
-		if (generation != pixel_touch_generation) {
-			break;
+		// Only the surviving sprite can receive an exit.
+		const uint8_t direction = pair.id1 == obj ? SECOND_TO_FIRST : FIRST_TO_SECOND;
+		if (it->second & direction) {
+			exits.push_back({ pair, direction, TouchPhase::EXIT });
 		}
-		_notify_pixel_touch_exit(entry.first, entry.second, obj);
+		it = active_pixel_touches.erase(it);
 	}
+	_dispatch_pixel_touches(exits);
 }
 
 void SpxSpriteMgr::_update_pixel_touches() {
@@ -275,47 +260,42 @@ void SpxSpriteMgr::_update_pixel_touches() {
 	} guard{ updating_pixel_touches };
 	const uint64_t generation = pixel_touch_generation;
 
-	const PixelTouchPairs detected_touches = _detect_pixel_touches();
-
-	std::vector<std::pair<SpritePair, uint8_t>> enters, exits;
-	for (const auto &entry : detected_touches) {
-		const auto old = active_pixel_touches.find(entry.first);
-		const uint8_t old_directions = old == active_pixel_touches.end() ? 0 : old->second;
-		const uint8_t added = entry.second & ~old_directions;
-		if (added != 0) {
-			enters.emplace_back(entry.first, added);
-		}
+	PixelTouchPairs pending = _detect_pixel_touches();
+	if (generation != pixel_touch_generation) {
+		return;
 	}
+
+	// Keep continuous directions active and leave only new directions pending.
+	// Callbacks may delete sprites, so finish the diff before dispatching anything.
+	std::vector<PixelTouchChange> changes;
 	for (auto it = active_pixel_touches.begin(); it != active_pixel_touches.end();) {
-		const auto next = detected_touches.find(it->first);
-		const uint8_t next_directions = next == detected_touches.end() ? 0 : next->second;
-		const uint8_t removed = it->second & ~next_directions;
-		if (removed != 0) {
-			exits.emplace_back(it->first, removed);
+		uint8_t kept = 0;
+		if (auto next = pending.find(it->first); next != pending.end()) {
+			kept = it->second & next->second;
+			next->second &= ~kept;
 		}
-		it->second &= next_directions;
-		if (it->second == 0) {
+		const uint8_t removed = it->second & ~kept;
+		if (removed != 0) {
+			changes.push_back({ it->first, removed, TouchPhase::EXIT });
+		}
+		if (kept == 0) {
 			it = active_pixel_touches.erase(it);
 		} else {
+			it->second = kept;
 			++it;
 		}
 	}
-	// Snapshot IDs before callbacks; sort for stable notification order.
-	auto by_pair = [](const auto &a, const auto &b) { return a.first < b.first; };
-	std::sort(exits.begin(), exits.end(), by_pair);
-	std::sort(enters.begin(), enters.end(), by_pair);
-	for (const auto &entry : exits) {
-		if (generation != pixel_touch_generation) {
-			break;
+	for (const auto &[pair, added] : pending) {
+		if (added != 0) {
+			changes.push_back({ pair, added, TouchPhase::ENTER });
 		}
-		_notify_pixel_touch_exit(entry.first, entry.second);
 	}
-	for (const auto &entry : enters) {
-		if (generation != pixel_touch_generation) {
-			break; // Scene or mode changed in a callback.
-		}
-		_notify_pixel_touch_enter(entry.first, entry.second);
-	}
+
+	// Exits precede enters, each in stable sprite ID order.
+	std::sort(changes.begin(), changes.end(), [](const PixelTouchChange &a, const PixelTouchChange &b) {
+		return a.phase != b.phase ? a.phase < b.phase : a.pair < b.pair;
+	});
+	_dispatch_pixel_touches(changes);
 }
 
 SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
@@ -331,8 +311,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 	GdInt layers = 0, masks = 0;
 	for (const auto &item : id_objects) {
 		SpxSprite *sprite = item.value;
-		if (sprite == nullptr || sprite->is_queued_for_deletion() || sprite->is_backdrop_sprite() ||
-				sprite->get_area2d() == nullptr || !sprite->is_trigger_enabled()) {
+		if (!pixel_touch_enabled(sprite)) {
 			continue;
 		}
 		Candidate candidate;
@@ -340,8 +319,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 		candidate.layer = sprite->get_trigger_layer();
 		candidate.mask = sprite->get_trigger_mask();
 		if ((candidate.layer == 0 && candidate.mask == 0) ||
-				!capture_sprite_pixels(*sprite, candidate.pixels, true, false) ||
-				!candidate.pixels.bounds.has_area()) {
+				!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), candidate.pixels)) {
 			continue;
 		}
 		layers |= candidate.layer;
@@ -378,7 +356,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 			const Candidate &second = a.id == pair.id1 ? b : a;
 			const uint8_t directions = ((first.mask & second.layer) != 0 ? FIRST_TO_SECOND : 0) |
 					((second.mask & first.layer) != 0 ? SECOND_TO_FIRST : 0);
-			if (directions == 0 || !check_pixel_collision(a.pixels, b.pixels, DEFAULT_COLLISION_ALPHA_THRESHOLD, pixel_collision_sampling_step, &image_cache)) {
+			if (directions == 0 || !check_pixel_collision(a.pixels, b.pixels, SpxPixelQuery::DEFAULT_COLLISION_ALPHA_THRESHOLD, pixel_collision_sampling_step, &image_cache)) {
 				continue;
 			}
 			pairs.emplace(pair, directions);
@@ -387,40 +365,36 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 	return pairs;
 }
 
-void SpxSpriteMgr::_notify_pixel_touch_enter(const SpritePair &pair, uint8_t directions) {
+void SpxSpriteMgr::_dispatch_pixel_touches(const std::vector<PixelTouchChange> &p_changes) {
 	const uint64_t generation = pixel_touch_generation;
-	for (uint8_t bit : { FIRST_TO_SECOND, SECOND_TO_FIRST }) {
-		if (generation != pixel_touch_generation) {
-			return;
-		}
-		if ((directions & bit) == 0 || !physicsMgr->is_collision_by_pixel) {
-			continue;
-		}
-		const GdObj source = bit == FIRST_TO_SECOND ? pair.id1 : pair.id2;
-		const GdObj target = bit == FIRST_TO_SECOND ? pair.id2 : pair.id1;
-		// Callbacks may remove sprites or change subscriptions.
-		if (!can_notify_pixel_touch(get_sprite(source), get_sprite(target))) {
-			continue;
-		}
-		{
-			auto &active_directions = active_pixel_touches[pair];
-			if ((active_directions & bit) != 0) {
+	for (const auto &[pair, directions, phase] : p_changes) {
+		for (uint8_t bit : { FIRST_TO_SECOND, SECOND_TO_FIRST }) {
+			if (generation != pixel_touch_generation) {
+				return; // A callback reset the scene or changed the collision mode.
+			}
+			if ((directions & bit) == 0) {
 				continue;
 			}
-			// Register only this direction: callbacks may suppress the reverse enter.
-			active_directions |= bit;
-		}
-		SPX_CALLBACK->func_on_trigger_enter(source, target);
-	}
-}
+			const GdObj source = bit == FIRST_TO_SECOND ? pair.id1 : pair.id2;
+			const GdObj target = bit == FIRST_TO_SECOND ? pair.id2 : pair.id1;
+			SpxSprite *src = get_sprite(source);
+			if (phase == TouchPhase::EXIT) {
+				if (src != nullptr) {
+					SPX_CALLBACK->func_on_trigger_exit(source, target);
+				}
+				continue;
+			}
 
-void SpxSpriteMgr::_notify_pixel_touch_exit(const SpritePair &pair, uint8_t directions, GdObj skip_id) {
-	const uint64_t generation = pixel_touch_generation;
-	if ((directions & FIRST_TO_SECOND) != 0 && pair.id1 != skip_id && get_sprite(pair.id1) != nullptr) {
-		SPX_CALLBACK->func_on_trigger_exit(pair.id1, pair.id2);
-	}
-	if (generation == pixel_touch_generation && (directions & SECOND_TO_FIRST) != 0 && pair.id2 != skip_id && get_sprite(pair.id2) != nullptr) {
-		SPX_CALLBACK->func_on_trigger_exit(pair.id2, pair.id1);
+			// A callback for the other direction may have changed either subscription.
+			SpxSprite *dst = get_sprite(target);
+			if (!pixel_touch_enabled(src) || !pixel_touch_enabled(dst) ||
+					(src->get_trigger_mask() & dst->get_trigger_layer()) == 0) {
+				continue;
+			}
+			// The diff emits each new direction once. Record it before a handler can delete either sprite.
+			active_pixel_touches[pair] |= bit;
+			SPX_CALLBACK->func_on_trigger_enter(source, target);
+		}
 	}
 }
 
@@ -432,8 +406,6 @@ void SpxSpriteMgr::_register_sprite(SpxSprite *p_sprite) {
 
 void SpxSpriteMgr::on_awake() {
 	default_texture_anim = "default";
-
-	pixel_collision_sampling_step = DEFAULT_PIXEL_COLLISION_SAMPLING_STEP;
 
 	dont_destroy_root = memnew(Node2D);
 	dont_destroy_root->set_name("dont_destroy_root");
@@ -459,10 +431,14 @@ void SpxSpriteMgr::on_start() {
 	}
 }
 
-void SpxSpriteMgr::on_destroy() {
+void SpxSpriteMgr::_clear_sprite_registry() {
 	id_objects.clear();
 	active_pixel_touches.clear();
 	++pixel_touch_generation;
+}
+
+void SpxSpriteMgr::on_destroy() {
+	_clear_sprite_registry();
 	if (sprite_root != nullptr) {
 		sprite_root->queue_free();
 		sprite_root = nullptr;
@@ -498,17 +474,9 @@ void SpxSpriteMgr::on_reset(int reset_code) {
 SpxSprite *SpxSpriteMgr::get_sprite(GdObj obj) {
 	ERR_FAIL_COND_V_MSG(!Thread::is_main_thread(), nullptr, "SPX sprites may only be accessed on the engine main thread.");
 
-	// Use single-lookup pattern: find() returns Element*, avoiding double hash lookup
 	auto element = id_objects.find(obj);
-	if (element == nullptr) {
-		return nullptr;
-	}
-
-	SpxSprite *sprite = element->value();
-	if (sprite == nullptr || sprite->is_queued_for_deletion()) {
-		return nullptr;
-	}
-	return sprite;
+	SpxSprite *sprite = element ? element->value() : nullptr;
+	return is_live_sprite(sprite) ? sprite : nullptr;
 }
 
 void SpxSpriteMgr::on_sprite_destroy(SpxSprite *sprite) {
@@ -536,16 +504,14 @@ void SpxSpriteMgr::on_trigger_exit(GdInt self_id, GdInt other_id) {
 }
 
 void SpxSpriteMgr::reset_pixel_touches() {
-	auto exits = std::move(active_pixel_touches);
+	std::vector<PixelTouchChange> exits;
+	exits.reserve(active_pixel_touches.size());
+	for (const auto &[pair, directions] : active_pixel_touches) {
+		exits.push_back({ pair, directions, TouchPhase::EXIT });
+	}
 	active_pixel_touches.clear();
 	++pixel_touch_generation;
-	const uint64_t generation = pixel_touch_generation;
-	for (const auto &entry : exits) {
-		if (generation != pixel_touch_generation) {
-			break;
-		}
-		_notify_pixel_touch_exit(entry.first, entry.second);
-	}
+	_dispatch_pixel_touches(exits);
 }
 
 // sprite
@@ -616,14 +582,12 @@ void SpxSpriteMgr::destroy_all_sprites() {
 	sprite_root->set_name("sprite_root");
 	get_spx_root()->add_child(sprite_root);
 
-	id_objects.clear();
-	active_pixel_touches.clear();
-	++pixel_touch_generation;
+	_clear_sprite_registry();
 }
 
 void SpxSpriteMgr::collect_sortable_sprites(Vector<ISortableSprite *> &out) {
 	for (auto &pair : id_objects) {
-		if (pair.value && !pair.value->is_queued_for_deletion()) {
+		if (is_live_sprite(pair.value)) {
 			out.push_back(pair.value);
 		}
 	}
@@ -730,7 +694,7 @@ GdBool SpxSpriteMgr::check_collision_with_point(GdObj obj, GdVec2 point, GdBool 
 	// Scratch keeps point sensing and click picking distinct:
 	// - click queries respect visibility and ghost alpha
 	// - sensing queries ignore both and use the sprite silhouette directly
-	if (capture_sprite_pixels(*sprite, query, is_click_query, is_click_query) && SpxPixelQuery::load_image(query)) {
+	if (SpxPixelQuery::capture(sprite->get_anim2d(), is_click_query, query) && SpxPixelQuery::load_image(query)) {
 		Color color;
 		return SpxPixelQuery::sample(query, point, color) && color.a > 0.0f;
 	}
@@ -1302,36 +1266,25 @@ GdBool SpxSpriteMgr::is_trigger_enabled(GdObj obj) {
 }
 
 GdBool SpxSpriteMgr::check_collision_by_color(GdObj obj, GdColor color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
-	return _check_scene_color_collision(obj,
-			[=](GdColor self) { return !(self.a <= alpha_threshold); },
-			[=](GdColor scene) { return color_rgb_distance_squared(color, scene) < threshold_sq; });
+	return _check_scene_color_collision(obj, color, color_threshold, alpha_threshold);
 }
 
 GdBool SpxSpriteMgr::check_collision_by_colors(GdObj obj, GdColor sprite_color, GdColor target_color, GdFloat color_threshold, GdFloat alpha_threshold) {
-	const GdFloat threshold_sq = color_threshold * color_threshold;
-	return _check_scene_color_collision(obj,
-			[=](GdColor self) { return !(self.a <= alpha_threshold) && !(color_rgb_distance_squared(sprite_color, self) >= threshold_sq); },
-			[=](GdColor scene) { return color_rgb_distance_squared(target_color, scene) < threshold_sq; });
+	return _check_scene_color_collision(obj, target_color, color_threshold, alpha_threshold, &sprite_color);
 }
 
 GdBool SpxSpriteMgr::check_collision_by_alpha(GdObj obj, GdFloat alpha_threshold) {
 	SPX_REQUIRE_SPRITE_RETURN(false)
 
 	Snapshot self_query;
-	// Scratch uses the caller's silhouette/color as the mask even when ghosted or hidden.
-	if (!capture_sprite_pixels(*sprite, self_query, false, false) || !SpxPixelQuery::load_image(self_query)) {
+	if (!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query) || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
 
 	for (const auto &item : id_objects) {
 		SpxSprite *candidate = item.value;
-		if (candidate == nullptr || candidate == sprite || candidate->is_queued_for_deletion()) {
-			continue;
-		}
-
 		Snapshot target_query;
-		if (capture_sprite_pixels(*candidate, target_query, true, true) &&
+		if (capture_scene_target(candidate, sprite, target_query) &&
 				check_pixel_collision(self_query, target_query, alpha_threshold, pixel_collision_sampling_step)) {
 			return true;
 		}
@@ -1354,7 +1307,7 @@ GdBool SpxSpriteMgr::check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat
 
 	Snapshot self_query;
 	Snapshot target_query;
-	return capture_sprite_pixels(*sprite, self_query, false, false) &&
-			capture_sprite_pixels(*sprite_target, target_query, false, false) &&
+	return SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query) &&
+			SpxPixelQuery::capture_silhouette(sprite_target->get_anim2d(), target_query) &&
 			check_pixel_collision(self_query, target_query, alpha_threshold, pixel_collision_sampling_step);
 }

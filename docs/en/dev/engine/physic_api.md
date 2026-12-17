@@ -91,6 +91,8 @@ Sprite sensing is independent of physical response:
 
 `onTouchStart` reports an overlap transition, not a physics-solver contact. For example, a body can rest on a floor without overlapping its pixels; use `IsOnFloor` for grounded state. Queries use the current state, so moving or hiding a sprite after contact detection can change the result. Pixel precision applies to both sensing APIs; lower precision can miss small overlaps.
 
+Stage and camera edge queries and bounces also follow `touchByShape`. By default, the engine checks the current frame bounds first and only examines the costume silhouette if the frame reaches an edge. Pixel mode works without a trigger. Transparent or unreadable frames report no contact. The silhouette uses every row regardless of `pixelCollisionPrecision`. In shape mode, sensing excludes automatic trigger padding and bouncing uses the full trigger bounds. In both modes, `touching(Edge)` requires crossing an edge and `bounceOffEdge` includes exact contact.
+
 The shape-clearing binding requires a matching native/Web runtime. Older native runtimes are rejected during initialization rather than calling a missing function.
 
 ### Tile maps

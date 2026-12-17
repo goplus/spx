@@ -34,6 +34,8 @@ func (p *SpriteImpl) ColliderPivot(isTrigger bool) (offsetX, offsetY float64)
 
 `onTouchStart` 表示开始重叠，不表示物理求解器接触。例如角色可以站在地板上，但两者像素没有重叠；判断落地应使用 `IsOnFloor`。查询使用当前状态，事件检测后再移动或隐藏精灵可能改变结果。像素精度设置同时作用于事件和查询；低精度可能漏掉小范围重叠。
 
+舞台和相机的碰边查询与反弹也遵循 `touchByShape`。默认先用当前帧的包围盒排除未到边的精灵，再按造型像素轮廓判定。像素模式不依赖触发器，造型全透明或无法读取时不触发。边缘轮廓按逐行采样生成，不受 `pixelCollisionPrecision` 影响。形状模式下，碰边查询排除自动触发器的额外扩边，反弹使用完整触发器的包围盒。两种模式下，`touching(Edge)` 都要求越界，`bounceOffEdge` 刚好贴边就能触发。
+
 清空形状的绑定需要配套的 native/Web runtime。旧 native runtime 会在初始化时明确报错，而不会调用缺失的函数。
 
 ## 设计理念

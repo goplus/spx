@@ -1565,9 +1565,11 @@ func TestGameCollisionSkipsInvalidSprites(t *testing.T) {
 	if got := game.touchEntries; len(got) != 0 {
 		t.Fatalf("nil sprite collision=%v", got)
 	}
-	sprite.runtimeState.proxy.Target = (*SpriteImpl)(nil)
-	if got := game.checkCollision([]engine.Object{sprite.proxyID()}); len(got) != 0 {
-		t.Fatalf("nil target collision=%v", got)
+	for _, target := range []any{nil, (*SpriteImpl)(nil), game} {
+		sprite.runtimeState.proxy.Target = target
+		if got := game.checkCollision([]engine.Object{sprite.proxyID()}); len(got) != 0 {
+			t.Fatalf("collision with target %T = %v", target, got)
+		}
 	}
 }
 

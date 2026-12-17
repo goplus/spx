@@ -358,8 +358,8 @@ func TestTouchingNameIncludesAutoTriggerPadding(t *testing.T) {
 				sprite.transform().rotationStyle = tc.style
 				sprite.physics().triggerCollider.Params = []float64{1 + TriggerExtraPixel, 1 + TriggerExtraPixel}
 			}
-			bounds, ok := target.renderBounds()
-			if !ok {
+			bounds := target.fenceBounds()
+			if bounds == nil {
 				t.Fatal("missing render bounds")
 			}
 			rotation, _, _ := renderRotationAndFlip(&target.SpriteImpl)

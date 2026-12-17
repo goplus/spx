@@ -32,6 +32,7 @@
 
 #include "../spx_batch_validation.h"
 #include "../spx_engine.h"
+#include "../spx_image_texture.h"
 #include "../spx_physics_mgr.h"
 #include "../spx_sprite.h"
 #include "../spx_sprite_mgr.h"
@@ -104,6 +105,7 @@ TEST_CASE("[SPX] Batch finite preflight checks every selected lane") {
 
 TEST_CASE("[SPX] Pixel collision sampling rejects unrepresentable bridge steps") {
 	SpxSpriteMgr manager;
+	CHECK(manager.get_pixel_collision_sampling_step() == 1);
 	manager.set_pixel_collision_sampling_step(3);
 	for (GdInt step : { GdInt(INT_MAX) + 1, GdInt(1) << 32, std::numeric_limits<GdInt>::max() }) {
 		ERR_PRINT_OFF;
@@ -113,6 +115,30 @@ TEST_CASE("[SPX] Pixel collision sampling rejects unrepresentable bridge steps")
 	}
 	manager.set_pixel_collision_sampling_step(INT_MAX);
 	CHECK(manager.get_pixel_collision_sampling_step() == INT_MAX);
+}
+
+TEST_CASE("[SceneTree][SPX] Standalone color sensing uses the visible frame without camera or pen managers") {
+	REQUIRE_FALSE(SpxEngine::is_initialized());
+	SpriteMgrProbe manager;
+	auto *sprite = memnew(SpxSprite);
+	sprite->set_gid(7);
+	SceneTree::get_singleton()->get_root()->add_child(sprite);
+	auto *animation = memnew(AnimatedSprite2D);
+	sprite->add_child(animation);
+	Ref<Image> image = Image::create_empty(2, 2, false, Image::FORMAT_RGBA8);
+	image->fill(Color(1, 0, 0));
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", SpxImageTexture::create_from_image(image));
+	animation->set_sprite_frames(frames);
+	ERR_PRINT_OFF;
+	sprite->on_start(); // This visual has no physics components.
+	ERR_PRINT_ON;
+	manager.register_sprite(sprite);
+	// With no other layers the frame samples the white background, never itself.
+	CHECK(manager.check_collision_by_colors(7, Color(1, 0, 0), Color(1, 1, 1), 0.01, 0.5));
+	CHECK_FALSE(manager.check_collision_by_color(7, Color(1, 0, 0), 0.01, 0.5));
+	memdelete(sprite);
 }
 
 TEST_CASE("[SceneTree][SPX] Dynamic impulses change momentum once independently of tick rate") {
