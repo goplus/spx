@@ -2092,7 +2092,8 @@ TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel candidate sorting p
 }
 
 TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel reverse notifications recheck changes made by the first handler") {
-	const GdObj a = solid_sprite(), b = solid_sprite();
+	const GdObj a = solid_sprite();
+	solid_sprite();
 	static int change;
 	SUBCASE("hide the reverse source") { change = 0; }
 	SUBCASE("disable the reverse target") { change = 1; }
