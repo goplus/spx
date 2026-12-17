@@ -1821,7 +1821,11 @@ TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel event candidates us
 	auto *physics = scene.engine->get_physics();
 	CHECK(physics->is_collision_by_pixel);
 	const GdObj a = solid_sprite();
-	const GdObj b = solid_sprite(Vector2(2, 0));
+	// The pivot check needs a single-image costume. Animation frames cancel the render offset.
+	TestSpx::TempDirectory files("spx_visual_pixel_events");
+	files.write_png("solid.png", Vector2i(8, 8), Color(1, 0, 0));
+	const GdObj b = manager->create_bare_sprite(Vector2(2, 0));
+	manager->set_texture(b, files.file("solid.png").utf8().get_data());
 	manager->set_physics_mode(b, SpxSprite::KINEMATIC);
 	// Neither an absent trigger shape nor a tiny, displaced shape encloses
 	// these sprites' visible overlap. No Area2D enter is injected by this test.
