@@ -59,7 +59,7 @@ func (p *Scheduler) StartBatch(tasks []Task, mode BatchMode) Batch {
 		p.requireCanWait()
 	}
 
-	threads := p.registerBatch(tasks)
+	threads := p.registerBatch(tasks, mode)
 	p.publishThreads(threads)
 	switch mode {
 	case BatchWaitFirstSlice:
@@ -72,7 +72,7 @@ func (p *Scheduler) StartBatch(tasks []Task, mode BatchMode) Batch {
 	return threads
 }
 
-func (p *Scheduler) registerBatch(tasks []Task) []Thread {
+func (p *Scheduler) registerBatch(tasks []Task, mode BatchMode) []Thread {
 	threads := make([]Thread, len(tasks))
 	registered := false
 	defer func() {
@@ -82,7 +82,7 @@ func (p *Scheduler) registerBatch(tasks []Task) []Thread {
 			}
 		}
 	}()
-	admission := p.captureAdmission()
+	admission := p.captureAdmissionFor(mode)
 	for i, task := range tasks {
 		threads[i] = p.registerTask(admission, task)
 	}

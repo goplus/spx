@@ -33,8 +33,9 @@ type Task struct {
 }
 
 type threadAdmission struct {
-	epoch   uint64
-	allowed bool
+	epoch        uint64
+	allowed      bool
+	externalWait bool
 }
 
 // Create creates a coroutine without explicitly yielding execution to it.
@@ -60,6 +61,7 @@ func (p *Scheduler) createThread(admission threadAdmission, task Task) Thread {
 // for publication; canceled work can unwind once registration returns.
 func (p *Scheduler) registerTask(admission threadAdmission, task Task) Thread {
 	th := p.newThread(task.Owner)
+	th.externalWait = admission.externalWait
 	p.admissionMu.RLock()
 	if !admission.valid(p.admissionEpoch.Load()) {
 		p.admissionMu.RUnlock()
@@ -175,10 +177,16 @@ func (p *Scheduler) handleThreadPanic(th Thread, recovered any) {
 }
 
 func (p *Scheduler) captureAdmission() threadAdmission {
+	return p.captureAdmissionFor(BatchAsync)
+}
+
+func (p *Scheduler) captureAdmissionFor(mode BatchMode) threadAdmission {
 	epoch := p.admissionEpoch.Load()
+	caller := p.Caller()
 	return threadAdmission{
-		epoch:   epoch,
-		allowed: epoch&1 == 0 && !p.Caller().canceled(),
+		epoch:        epoch,
+		allowed:      epoch&1 == 0 && !caller.canceled(),
+		externalWait: mode == BatchWaitDone && (caller == nil || caller.externalWait),
 	}
 }
 
