@@ -42,7 +42,8 @@ runs:
       run: go run ./.github/cmd/package-standalone --binary "$SPX_BIN" --output "$PACKAGE_FILE"
 
     - name: Verify standalone release package
-      shell: bash
+      # On Windows, unzip and file are installed in MSYS2, outside Git Bash's PATH.
+      shell: ${{ runner.os == 'Windows' && 'msys2 {0}' || 'bash' }}
       env:
         GOWORK: 'off'
         PACKAGE_FILE: ${{ inputs.artifact-name }}.zip

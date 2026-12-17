@@ -387,6 +387,17 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
 
 class StandaloneWorkflowTest(unittest.TestCase):
+    def test_windows_verifier_uses_msys2_and_keeps_toolchain_on_path(self):
+        job = load_workflow(WORKFLOWS / "package_windows.yml")["jobs"]["package-windows"]
+        setup, = action_steps(job, "msys2/setup-msys2")
+        package, = action_steps(job, "./.github/actions/package-standalone")
+        self.assertLess(job["steps"].index(setup), job["steps"].index(package))
+        action = load_workflow(WORKFLOWS.parent / "actions/package-standalone/action.yml")
+        verify = named_step(action["runs"], "Verify standalone release package")
+        self.assertEqual(verify["shell"], "${{ runner.os == 'Windows' && 'msys2 {0}' || 'bash' }}")
+        self.assertEqual(setup["with"]["path-type"], "inherit")
+        self.assertTrue({"unzip", "file"}.issubset(setup["with"]["install"].split()))
+
     def test_platform_jobs_keep_their_native_boundaries(self):
         for platform, target in (("linux", "linux"), ("macos", "darwin"), ("windows", "windows")):
             job = load_workflow(WORKFLOWS / f"package_{platform}.yml")["jobs"][f"package-{platform}"]

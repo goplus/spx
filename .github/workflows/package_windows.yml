@@ -36,10 +36,13 @@ jobs:
         uses: msys2/setup-msys2@v2
         with:
           update: true
+          # Keep Go and XGo on PATH for the standalone smoke test.
+          path-type: inherit
           install: >-
             base-devel
             mingw-w64-x86_64-toolchain
             unzip
+            file
             bash
 
       - name: Package and upload standalone artifact
