@@ -222,9 +222,8 @@ func TestInterpreterScratchCompat(t *testing.T) {
 								return "probe"
 							}
 							seen := scratchAdapterOnStack(adapters[probeCalls])
-							// Context overrides affect static calls; interface calls still
-							// use the registered native adapter in both execution modes.
-							wantDirect := execution == "direct" || probeCalls%2 == 1
+							// Context overrides bypass direct adapters for both static and interface calls.
+							wantDirect := execution == "direct"
 							if seen != wantDirect {
 								t.Errorf("method probe %d: direct adapter = %v, want %v", probeCalls, seen, wantDirect)
 							}

@@ -7,8 +7,8 @@ github.com/goplus/builder/tools/ai v0.0.0-20261028063721-7ed7719569b0 h1:F0q+kjv
 github.com/goplus/builder/tools/ai v0.0.0-20261028063721-7ed7719569b0/go.mod h1:MWuXr5e45NiPxRhiWGeBIIxNGQrR4QRrJgFcgKNSiII=
 github.com/goplus/gogen v1.26.6 h1:YdodJbaVEGemVyl95ZINbiSwZvjFq0j2xxgQgV504Cw=
 github.com/goplus/gogen v1.26.6/go.mod h1:Y7ulYW3wonQ3d9er00b0uGFEV/IUZa6okWJZh892ACQ=
-github.com/goplus/ixgo v1.2.11 h1:behP4xBR+14gdg6nKtmTtYwnWb8Kok2m4lOA273vyak=
-github.com/goplus/ixgo v1.2.11/go.mod h1:NtlnWYGHTU/sVBVX8RcmlhVLXCXhsn1oqSZJfEy7Qc8=
+github.com/goplus/ixgo v1.2.12 h1:Dhd+okGX9C/ez6px3X+Aovny/QXEL53qKrqk/nnvjb4=
+github.com/goplus/ixgo v1.2.12/go.mod h1:NtlnWYGHTU/sVBVX8RcmlhVLXCXhsn1oqSZJfEy7Qc8=
 github.com/goplus/mod v0.22.1 h1:3GQZqKlcQAiMpRUDAHvFryGYie+mT0JMjguEqOtIjkE=
 github.com/goplus/mod v0.22.1/go.mod h1:APrczG2FtFcQelU4vTq9xw+GrVs4sPPKnRfGidWBlXY=
 github.com/goplus/reflectx v1.8.6 h1:Z5MQIqACctEiDN9Ie3eaQNGsqQMbu8kSieLzOCHY/dA=

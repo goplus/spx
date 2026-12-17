@@ -6,7 +6,7 @@ tool github.com/goplus/ixgo/cmd/qexp
 
 require (
 	github.com/goplus/builder/tools/ai v0.0.0-20261028063721-7ed7719569b0
-	github.com/goplus/ixgo v1.2.11
+	github.com/goplus/ixgo v1.2.12
 	github.com/goplus/mod v0.22.1
 	github.com/goplus/spx/v4 v4.0.0
 )
