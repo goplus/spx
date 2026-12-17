@@ -161,8 +161,33 @@ bool any_sensing_point(const Rect2i &p_rect, int p_step, const Predicate &p_matc
 	return found.load(std::memory_order_relaxed);
 }
 
+Rect2i clip_to_stage(const Rect2i &p_samples, int p_step = 1) {
+	SpxEngine *engine = SpxEngine::get_singleton();
+	SpxCameraMgr *camera = engine ? engine->get_camera() : nullptr;
+	const Rect2 stage = camera ? camera->get_stage_limits_rect() : Rect2();
+	if (!stage.has_area()) {
+		return p_samples;
+	}
+
+	// Camera limits are integer world coordinates. Both endpoints are sampled.
+	Rect2i clipped = p_samples.intersection(SpxPixelQuery::sample_points(stage, SENSING_POINT_MODE));
+	if (p_step > 1 && clipped.has_area()) {
+		// Keep the original overlap's sampling phase when clipping its left or top.
+		for (int axis = 0; axis < 2; axis++) {
+			const int skipped = clipped.position[axis] - p_samples.position[axis];
+			const int offset = (p_step - skipped % p_step) % p_step;
+			if (offset >= clipped.size[axis]) {
+				return Rect2i();
+			}
+			clipped.position[axis] += offset;
+			clipped.size[axis] -= offset;
+		}
+	}
+	return clipped;
+}
+
 bool check_pixel_collision(Snapshot &p_a, Snapshot &p_b, GdFloat p_alpha_threshold, int p_step, SpxPixelQuery::ImageCache *p_cache = nullptr) {
-	const Rect2i overlap_rect = SpxPixelQuery::overlap(p_a.bounds, p_b.bounds, SENSING_POINT_MODE);
+	const Rect2i overlap_rect = clip_to_stage(SpxPixelQuery::overlap(p_a.bounds, p_b.bounds, SENSING_POINT_MODE), p_step);
 	if (!overlap_rect.has_area() || !SpxPixelQuery::load_image(p_a, p_cache) || !SpxPixelQuery::load_image(p_b, p_cache)) {
 		return false;
 	}
@@ -199,15 +224,9 @@ GdBool SpxSpriteMgr::_check_scene_color_collision(GdObj obj, const GdColor &p_ta
 		return false;
 	}
 
-	// Clip oversized backdrops to the stage, independent of camera movement.
 	SpxEngine *engine = SpxEngine::get_singleton();
-	SpxCameraMgr *camera = engine ? engine->get_camera() : nullptr;
-	const Rect2 stage = camera ? camera->get_stage_limits_rect() : Rect2();
 	auto grid = [](const Rect2 &bounds) { return SpxPixelQuery::sample_points(bounds, SENSING_POINT_MODE); };
-	Rect2i samples = grid(self_query.bounds);
-	if (stage.has_area()) {
-		samples = samples.intersection(grid(stage));
-	}
+	const Rect2i samples = clip_to_stage(grid(self_query.bounds));
 	if (!samples.has_area() || !SpxPixelQuery::load_image(self_query)) {
 		return false;
 	}
