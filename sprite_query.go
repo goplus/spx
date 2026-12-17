@@ -24,6 +24,7 @@ import (
 	"github.com/goplus/spbase/mathf"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/core/collision"
+	"github.com/goplus/spx/v4/internal/core/scratch"
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
@@ -87,15 +88,15 @@ func (p *SpriteImpl) fenceBounds() *mathf.Rect2 {
 	if !p.hasCostume() {
 		return nil
 	}
-	bounds := p.costumeBounds(p.renderBasis(), 0)
+	x, y := p.getXY()
+	bounds := p.costumeBoundsAt(x, y, p.renderBasis(), 0)
 	return &bounds
 }
 
-func (p *SpriteImpl) costumeBounds(basis renderBasis, padding float64) mathf.Rect2 {
+func (p *SpriteImpl) costumeBoundsAt(x, y float64, basis renderBasis, padding float64) mathf.Rect2 {
 	width, height := p.getCostumeSize()
 	scale := p.runtimeState.scale
 	width, height = basis.axisAlignedSize(width*scale+padding, height*scale+padding)
-	x, y := p.getXY()
 	dx, dy := basis.offset(getRenderOffset(p))
 	return mathf.Rect2{
 		Position: mathf.NewVec2(x+dx-width/2, y+dy-height/2),
@@ -248,13 +249,21 @@ func (p *SpriteImpl) touchingSprite(dst *SpriteImpl) bool {
 	return touching
 }
 
+// Both direct and batched transforms pass through float32 before Godot rounds
+// the sprite origin. Culling must use the same order near half-pixel ties.
+func roundTouchCoordinate(value float64) float64 {
+	return scratch.Round(float64(float32(value)))
+}
+
 func (p *SpriteImpl) touchBounds(usePixels bool) (collision.AABB, bool) {
 	if !p.hasCostume() {
 		return collision.AABB{}, false
 	}
 	basis := p.renderBasis()
+	x, y := p.getXY()
 	if usePixels {
-		return costumeAABB(p.costumeBounds(basis, 0)), true
+		x, y = roundTouchCoordinate(x), roundTouchCoordinate(y)
+		return costumeAABB(p.costumeBoundsAt(x, y, basis, 0)), true
 	}
 
 	cfg := &p.physics().triggerCollider
@@ -265,7 +274,7 @@ func (p *SpriteImpl) touchBounds(usePixels bool) (collision.AABB, bool) {
 
 	// Include explicit auto-shape edits and any costume refresh still pending.
 	padding := TriggerExtraPixel * math.Abs(p.runtimeState.scale)
-	return box.Merge(costumeAABB(p.costumeBounds(basis, padding))), true
+	return box.Merge(costumeAABB(p.costumeBoundsAt(x, y, basis, padding))), true
 }
 
 func costumeAABB(bounds mathf.Rect2) collision.AABB {

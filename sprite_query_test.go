@@ -277,6 +277,36 @@ func TestTouchingNameReadsCurrentState(t *testing.T) {
 	}
 }
 
+func TestTouchingNameRoundsPixelOriginsBeforeCulling(t *testing.T) {
+	_, mgr, receiver, target := newTouchingPair(t, false)
+	receiver.runtimeState.scale = 0.01
+	target.runtimeState.scale = 0.01
+	mgr.collisionResult = func(pkgengine.Object, pkgengine.Object) bool { return true }
+
+	target.SetXYpos(-0.5, -0.5)
+	if !receiver.Touching__1("target") {
+		t.Fatal("subpixel costumes on the same sample point were culled")
+	}
+	if got := mgr.positions[2]; got != mathf.NewVec2(-0.5, -0.5) {
+		t.Fatalf("pixel query moved the native sprite to %v", got)
+	}
+	target.SetXYpos(0.5, 0.5)
+	if receiver.Touching__1("target") || mgr.collisionChecks != 1 {
+		t.Fatal("distinct sample points should be culled before the native query")
+	}
+
+	// The native transform receives (0.5, -0.5) and samples (1, 0).
+	receiver.SetXYpos(1, 0)
+	target.SetXYpos(0.4999999999, -0.5000000001)
+	if !receiver.Touching__0(target) || !receiver.Touching__1("target") {
+		t.Fatal("name and direct queries should both reach the native sample at (1, 0)")
+	}
+	target.SetXYpos(float64(math.Nextafter32(0.5, 0)), 0)
+	if receiver.Touching__1("target") {
+		t.Fatal("the float32 immediately below 0.5 must still round to 0")
+	}
+}
+
 func TestTouchingNameUsesRotatedCostume(t *testing.T) {
 	_, mgr, receiver, target := newTouchingPair(t, false)
 	receiver.SetXYpos(4, 0)

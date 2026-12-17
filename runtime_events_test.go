@@ -2687,6 +2687,41 @@ func TestBroadcastAndWaitResumesSiblingReceiversInThreadOrder(t *testing.T) {
 	})
 }
 
+func TestBroadcastAndWaitRepeatedBySourceAndClone(t *testing.T) {
+	currentScheduler, game, _, source := setupEventOrderGame(t)
+	clock.Start()
+	clone := newEventOrderSprite(game, source.name)
+	clone.spriteState.cloned = true
+	game.scene.addClonedShape(source, clone)
+
+	var log eventOrderLog
+	var position string
+	steps := []string{"1", "2", "3"}
+	scan := func() {
+		for _, step := range steps {
+			position = step
+			log.add("move" + step)
+			engine.RequestRedraw()
+			game.BroadcastAndWait__0("measure")
+		}
+	}
+	source.OnMsg__1("scan", scan)
+	clone.OnMsg__1("scan", scan)
+	clone.OnMsg__1("measure", func() { log.add("measure" + position) })
+
+	// The second sender restarts the first sender's pending receiver.
+	// Both must leave the position intact until the clone samples it.
+	game.Broadcast__0("scan")
+	for _, step := range steps {
+		currentScheduler.Update()
+		requireEventOrder(t, &log, []string{"move" + step, "move" + step, "measure" + step})
+		log.reset()
+		clock.Update(0, 0)
+	}
+	currentScheduler.Update()
+	requireEventOrder(t, &log, nil)
+}
+
 func TestBroadcastAndWaitPreservesQueuedCleanupOrder(t *testing.T) {
 	currentScheduler, game, panel, transition := setupEventOrderGame(t)
 	var log eventOrderLog
@@ -2882,26 +2917,26 @@ func TestExternalBroadcastAndWaitWaitsForReceiverCompletion(t *testing.T) {
 	returned := make(chan struct{})
 	var log eventOrderLog
 	game.OnMsg__1("external-request", func() {
+		game.BroadcastAndWait__0("prepare")
 		game.Broadcast__0("external-child")
 		close(entered)
 		release.Wait()
 		log.add("receiver-returned")
 	})
+	game.OnMsg__1("prepare", func() { log.add("prepared") })
 	game.OnMsg__1("external-child", func() { log.add("child-ran") })
 	go func() {
 		game.BroadcastAndWait__0("external-request")
 		close(returned)
 	}()
-	updateRuntimeEventSchedulerUntil(t, currentScheduler, func() bool {
-		select {
-		case <-entered:
-			return true
-		default:
-			return false
-		}
-	})
+	// The nested synchronous call must finish without an Update loop.
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("external nested broadcast blocked waiting for Update")
+	}
 	currentScheduler.Update()
-	requireEventOrder(t, &log, []string{"child-ran"})
+	requireEventOrder(t, &log, []string{"prepared", "child-ran"})
 	select {
 	case <-returned:
 		t.Fatal("external broadcast returned while its receiver was blocked")
@@ -2915,7 +2950,36 @@ func TestExternalBroadcastAndWaitWaitsForReceiverCompletion(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("external broadcast did not return after its receiver completed")
 	}
-	requireEventOrder(t, &log, []string{"child-ran", "receiver-returned"})
+	requireEventOrder(t, &log, []string{"prepared", "child-ran", "receiver-returned"})
+}
+
+func TestRunSyncNestedBroadcastsCompleteWithoutUpdate(t *testing.T) {
+	currentScheduler, game := setupRuntimeEventGame(t)
+	var log eventOrderLog
+	game.OnMsg__1("outer", func() {
+		game.BroadcastAndWait__0("inner")
+		log.add("outer")
+	})
+	game.OnMsg__1("inner", func() { log.add("inner") })
+	game.OnBackdrop__1("scene", func() {
+		game.BroadcastAndWait__0("outer")
+		log.add("backdrop")
+	})
+
+	done := make(chan struct{})
+	go func() {
+		currentScheduler.RunSync(game, func(coroutine.Thread) {
+			game.BroadcastAndWait__0("outer")
+			game.doWhenBackdropChanged("scene", true)
+		})
+		close(done)
+	}()
+	select {
+	case <-done:
+		requireEventOrder(t, &log, []string{"inner", "outer", "inner", "outer", "backdrop"})
+	case <-time.After(time.Second):
+		t.Fatal("RunSync blocked on an extra script round")
+	}
 }
 
 func TestExternalBroadcastOrdersSnapshotBetweenScriptSlices(t *testing.T) {

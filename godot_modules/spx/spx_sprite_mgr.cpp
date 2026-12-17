@@ -101,6 +101,27 @@ bool is_live_sprite(const SpxSprite *p_sprite) {
 	return p_sprite && !p_sprite->is_queued_for_deletion();
 }
 
+real_t round_touch_coordinate(real_t p_value) {
+	// Adding 0.5 first can round the value immediately below 0.5 up to 1.
+	const real_t lower = Math::floor(p_value);
+	return p_value - lower >= 0.5f ? lower + 1 : lower;
+}
+
+bool capture_touch_silhouette(SpxSprite *p_sprite, Snapshot &r_pixels) {
+	if (!SpxPixelQuery::capture_silhouette(p_sprite->get_anim2d(), r_pixels)) {
+		return false;
+	}
+	// Scratch rounds the sprite origin in Y-up coordinates, with ties toward
+	// positive infinity. Shift only the query so the costume offset stays intact.
+	const Vector2 pos = godot_to_spx_vec2(p_sprite->get_global_position());
+	const Vector2 snapped(round_touch_coordinate(pos.x), round_touch_coordinate(pos.y));
+	const Vector2 delta = spx_to_godot_vec2(snapped - pos);
+	r_pixels.bounds.position += delta;
+	// Map each world sample back through the opposite translation.
+	r_pixels.inverse_transform.translate_local(-delta);
+	return true;
+}
+
 // Scene targets contribute their visible pixels, including ghost alpha.
 // A sensing sprite uses its own silhouette even when hidden or ghosted.
 bool capture_scene_target(SpxSprite *p_candidate, SpxSprite *p_self, Snapshot &r_pixels) {
@@ -319,7 +340,7 @@ SpxSpriteMgr::PixelTouchPairs SpxSpriteMgr::_detect_pixel_touches() {
 		candidate.layer = sprite->get_trigger_layer();
 		candidate.mask = sprite->get_trigger_mask();
 		if ((candidate.layer == 0 && candidate.mask == 0) ||
-				!SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), candidate.pixels)) {
+				!capture_touch_silhouette(sprite, candidate.pixels)) {
 			continue;
 		}
 		layers |= candidate.layer;
@@ -1307,7 +1328,7 @@ GdBool SpxSpriteMgr::check_collision_with_sprite(GdObj obj, GdObj obj_b, GdFloat
 
 	Snapshot self_query;
 	Snapshot target_query;
-	return SpxPixelQuery::capture_silhouette(sprite->get_anim2d(), self_query) &&
-			SpxPixelQuery::capture_silhouette(sprite_target->get_anim2d(), target_query) &&
+	return capture_touch_silhouette(sprite, self_query) &&
+			capture_touch_silhouette(sprite_target, target_query) &&
 			check_pixel_collision(self_query, target_query, alpha_threshold, pixel_collision_sampling_step);
 }

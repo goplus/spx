@@ -354,8 +354,12 @@ func (p *scriptEventBindings) doWhenSwipe(direction Direction) {
 
 func (p *scriptEventBindings) doWhenIReceive(msg string, data any, wait bool) {
 	registry := p.scriptEventRegistry
-	context := registry.currentMessageDispatchContext()
-	registry.dispatchGlobal(coreevent.BucketIReceive, scriptEventDispatch{
+	sender := scheduler.Caller()
+	parent := registry.prepareMessageDispatch(sender)
+	context := parent.context
+	waitForRound := wait && parent.receiver != nil && !sender.HasExternalWaiter()
+	frame, round := context.frame, context.round
+	sent := registry.dispatchGlobal(coreevent.BucketIReceive, scriptEventDispatch{
 		mode:      eventBatchMode(wait),
 		matchData: msg,
 		run: func(thread coroutine.Thread, ev *eventSink) {
@@ -376,6 +380,12 @@ func (p *scriptEventBindings) doWhenIReceive(msg string, data any, wait bool) {
 			receiver.run.(func(string, any))(msg, data)
 		},
 	})
+
+	// A receiver runs at most once per round. Resume waiting senders together
+	// in the next round, even when a sibling restarted their receivers.
+	if waitForRound && sent && frame == clock.Frame() && round == scheduler.ScriptRound() {
+		scheduler.YieldLoopFor(sender)
+	}
 }
 
 func (p *scriptEventBindings) doWhenBackdropChanged(name BackdropName, wait bool) {
@@ -390,14 +400,16 @@ func (p *scriptEventBindings) doWhenBackdropChanged(name BackdropName, wait bool
 }
 
 // Event Dispatch
-func (p *scriptEventRegistry) dispatchGlobal(bucket coreevent.Bucket, event scriptEventDispatch) {
+func (p *scriptEventRegistry) dispatchGlobal(bucket coreevent.Bucket, event scriptEventDispatch) (sent bool) {
 	sinks := p.manager.Snapshot(bucket)
 	withEventRegistrationBarrier(p.game, func() {
 		// Registrations are immutable, but live target order changes with scripts.
 		ordered := sinksInTargetOrder(p.game, sinks)
 		matched := matchingEventSinks(ordered, event.matchData)
+		sent = len(matched) != 0
 		dispatchMatchedScriptEventBatch(matched, event)
 	})
+	return sent
 }
 
 func (p *scriptEventRegistry) dispatchTarget(bucket coreevent.Bucket, owner any, event scriptEventDispatch) {
@@ -481,17 +493,15 @@ func (p *scriptEventRegistry) globalSinks(bucket coreevent.Bucket) []eventSink {
 }
 
 // Shared Event State
-func (p *scriptEventRegistry) currentMessageDispatchContext() *messageDispatchContext {
-	thread := scheduler.Caller()
-	if thread == nil {
-		return new(messageDispatchContext)
+
+func (p *scriptEventRegistry) prepareMessageDispatch(sender coroutine.Thread) messageReceiverExecution {
+	if sender != nil {
+		if parent, ok := p.messageExecutions[sender]; ok {
+			parent.context.claimTurn(parent.receiver)
+			return parent
+		}
 	}
-	execution, ok := p.messageExecutions[thread]
-	if !ok {
-		return new(messageDispatchContext)
-	}
-	execution.context.claimTurn(execution.receiver)
-	return execution.context
+	return messageReceiverExecution{context: new(messageDispatchContext)}
 }
 
 // sampleConditions matches predicates within the caller's sampling barrier,

@@ -15,16 +15,19 @@ func (p *Scheduler) RunSync(owner any, call func(Thread)) {
 		return
 	}
 	p.requireCanWait()
+	start := func() Thread {
+		return p.createThread(p.captureAdmissionFor(BatchWaitDone), Task{Owner: owner, Run: call})
+	}
 	if platform.TryCallEngineDirectly(func() {
 		// Keep engine-thread ownership through creation and the pumping wait.
 		// Shutdown may have closed admission after the initial check.
 		if p.admissionClosed() {
 			return
 		}
-		dispatcher := p.Create(owner, call)
+		dispatcher := start()
 		p.waitForSignal(dispatcher.finished.done)
 	}) {
 		return
 	}
-	p.Join(p.Create(owner, call))
+	p.Join(start())
 }

@@ -38,9 +38,10 @@ const (
 type threadImpl struct {
 	Owner any // Strings and Name() provide the diagnostic name.
 
-	manager *Scheduler // Immutable scheduler ownership, including after completion.
-	id      int64
-	name    string
+	manager      *Scheduler // Immutable scheduler ownership, including after completion.
+	id           int64
+	name         string
+	externalWait bool // Set before registration, inherited only by synchronous children.
 
 	// Active handler restarts inherit this position without changing identity.
 	resumeOrder int64
@@ -106,6 +107,12 @@ func (th Thread) String() string {
 // Context returns the thread's cancellation context.
 func (th Thread) Context() context.Context {
 	return th.ctx
+}
+
+// HasExternalWaiter reports whether an external caller is synchronously
+// waiting on this execution chain and may be unable to advance Update.
+func (th Thread) HasExternalWaiter() bool {
+	return th.externalWait
 }
 
 // Stopped reports whether the thread has been requested to stop.

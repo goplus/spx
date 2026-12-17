@@ -52,6 +52,8 @@
 #include "scene/resources/shader.h"
 #include "spx_test_fixtures.h"
 
+#include <cmath>
+
 namespace TestSpxSpriteMgr {
 
 struct GodotErrorCounter {
@@ -1561,6 +1563,28 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing keeps fli
 	manager->get_sprite(other)->get_anim2d()->set_flip_v(true);
 	CHECK_FALSE(manager->check_collision_by_color(self, Color(1, 1, 1), 0.01, 0.99));
 	ERR_PRINT_ON;
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] A rotated subpixel line samples the rounded sprite position") {
+	const Vector2 position(-0.5, -0.5);
+	const GdObj line = manager->create_bare_sprite(position);
+	const GdObj point = manager->create_bare_sprite(Vector2());
+	set_solid(line, Color(1, 0, 0), 700, 2);
+	set_solid(point, Color(1, 0, 0), 1, 1);
+	manager->get_sprite(line)->get_anim2d()->set_scale(Vector2(0.014f, 0.014f));
+	manager->set_rotation(line, Math_PI / 6.0f);
+
+	CHECK(manager->check_collision_with_sprite(line, point, 0.007f, true));
+	CHECK(manager->check_collision_with_sprite(point, line, 0.007f, true));
+	CHECK(Vector2(manager->get_position(line)) == position);
+	const real_t below_negative_half = std::nextafter(real_t(-0.5), real_t(-1));
+	manager->set_position(line, Vector2(below_negative_half, below_negative_half));
+	CHECK_FALSE(manager->check_collision_with_sprite(line, point, 0.007f, true));
+	const real_t below_half = std::nextafter(real_t(0.5), real_t(0));
+	manager->set_position(line, Vector2(below_half, below_half));
+	CHECK(manager->check_collision_with_sprite(line, point, 0.007f, true));
+	manager->set_position(line, Vector2(0.5, 0.5));
+	CHECK_FALSE(manager->check_collision_with_sprite(line, point, 0.007f, true));
 }
 
 TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Integer-grid sensing does not stop a five-pixel laser half a pixel early") {
