@@ -288,9 +288,11 @@ func prepareMonitor(shape coreproject.StageShape) (preparedMonitor, error) {
 		return preparedMonitor{}, err
 	}
 	appearance := monitorAppearance(config)
+	color, explicit := parseMonitorColor(shape, appearance)
 	return preparedMonitor{config: config, style: ui.MonitorStyle{
-		Appearance: appearance, Label: config.Label, FontPreferences: config.FontPreferences, Color: parseMonitorColor(shape, appearance),
-		Dimensions: parseListMonitorDimensions(shape), Slider: parseMonitorSlider(shape),
+		Appearance: appearance, Label: config.Label, FontPreferences: config.FontPreferences, Color: color,
+		UseSceneColor: !explicit && (appearance == ui.MonitorAppearanceDefault || appearance == ui.MonitorAppearanceDefaultLarge),
+		Dimensions:    parseListMonitorDimensions(shape), Slider: parseMonitorSlider(shape),
 	}}, nil
 }
 
@@ -314,17 +316,17 @@ func monitorAppearance(v coreproject.MonitorShape) ui.MonitorAppearance {
 	return ui.MonitorAppearanceDefaultLarge
 }
 
-func parseMonitorColor(v coreproject.StageShape, appearance ui.MonitorAppearance) mathf.Color {
+func parseMonitorColor(v coreproject.StageShape, appearance ui.MonitorAppearance) (mathf.Color, bool) {
 	if color, err := mathf.NewColorAny(coreproject.ShapeValue(v, "color")); err == nil {
-		return color
+		return color, true
 	}
 	switch {
 	case appearance == ui.MonitorAppearanceList:
-		return mathf.NewColorRGBAi(0xff, 0x66, 0x1a, 0xff)
+		return mathf.NewColorRGBAi(0xff, 0x66, 0x1a, 0xff), false
 	case appearance.IsCompatible():
-		return mathf.NewColorRGBAi(0xff, 0x8c, 0x1a, 0xff)
+		return mathf.NewColorRGBAi(0xff, 0x8c, 0x1a, 0xff), false
 	default:
-		return mathf.NewColorRGBAi(0x28, 0x9c, 0xfc, 0xff)
+		return mathf.NewColorRGBAi(0x28, 0x9c, 0xfc, 0xff), false
 	}
 }
 

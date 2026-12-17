@@ -145,6 +145,34 @@ func TestUiSayDelegatesVariantSelectionToGodot(t *testing.T) {
 	}
 }
 
+func TestMonitorIndependentValueColors(t *testing.T) {
+	for appearance, path := range map[MonitorAppearance]string{
+		MonitorAppearanceDefault:      "BG/H/C",
+		MonitorAppearanceDefaultLarge: "ValueOnly",
+	} {
+		t.Run(path, func(t *testing.T) {
+			mgr := setupUILifecycle(t)
+			want := make(map[gdx.Object]mathf.Color)
+			for _, color := range []mathf.Color{
+				mathf.NewColorRGBAi(255, 0, 0, 255),
+				mathf.NewColorRGBAi(0, 255, 0, 255),
+			} {
+				panel := NewUiMonitor(MonitorStyle{Appearance: appearance, Color: color})
+				panel.Render(MonitorValue{Text: "42"})
+				want[panel.GetId()] = color
+			}
+			for id, binding := range mgr.bindings {
+				if binding.path == path && mgr.colors[id] == want[binding.parent] {
+					delete(want, binding.parent)
+				}
+			}
+			if len(want) != 0 {
+				t.Errorf("missing value colors: %v", want)
+			}
+		})
+	}
+}
+
 func TestUiMonitorFactoryInitializesFirstRender(t *testing.T) {
 	for appearance := MonitorAppearanceDefault; appearance < monitorAppearanceCount; appearance++ {
 		t.Run(monitorViewSpecs[appearance].root, func(t *testing.T) {

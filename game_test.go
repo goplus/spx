@@ -3864,6 +3864,47 @@ func TestParseMonitorModes(t *testing.T) {
 	}
 }
 
+func TestPrepareMonitorUseSceneColor(t *testing.T) {
+	blue := mathf.NewColorRGBAi(0x28, 0x9c, 0xfc, 0xff)
+	orange := mathf.NewColorRGBAi(0xff, 0x8c, 0x1a, 0xff)
+	for _, tt := range []struct {
+		name, style string
+		mode        float64
+		scene       bool
+		fallback    mathf.Color
+	}{
+		{"default", "default", 1, true, blue},
+		{"large", "default", 2, true, blue},
+		{"scratch", "scratch", 1, false, orange},
+		{"scratch large", "scratch", 2, false, orange},
+		{"slider", "default", 3, false, orange},
+		{"list", "default", 4, false, mathf.NewColorRGBAi(0xff, 0x66, 0x1a, 0xff)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			shape := coreproject.StageShape{
+				"target": "", "val": "score", "name": "score", "label": "score",
+				"mode": tt.mode, "style": tt.style, "x": 0.0, "y": 0.0, "visible": true,
+			}
+			for _, input := range []string{"", "invalid", "#123456"} {
+				if input != "" {
+					shape["color"] = input
+				}
+				got, err := prepareMonitor(shape)
+				if err != nil {
+					t.Fatal(err)
+				}
+				color, scene := tt.fallback, tt.scene
+				if input == "#123456" {
+					color, scene = mathf.NewColorRGBAi(0x12, 0x34, 0x56, 0xff), false
+				}
+				if got.style.UseSceneColor != scene || got.style.Color != color {
+					t.Errorf("color %q: got %+v, want scene=%v color=%v", input, got.style, scene, color)
+				}
+			}
+		})
+	}
+}
+
 func TestMonitorColorDefaultsAndOverride(t *testing.T) {
 	for _, test := range []struct {
 		appearance ui.MonitorAppearance
@@ -3874,12 +3915,12 @@ func TestMonitorColorDefaultsAndOverride(t *testing.T) {
 		{ui.MonitorAppearanceList, mathf.NewColorRGBAi(0xff, 0x66, 0x1a, 0xff)},
 	} {
 		for _, invalid := range []any{nil, "invalid color"} {
-			if got := parseMonitorColor(coreproject.StageShape{"color": invalid}, test.appearance); got != test.want {
+			if got, explicit := parseMonitorColor(coreproject.StageShape{"color": invalid}, test.appearance); explicit || got != test.want {
 				t.Errorf("appearance %v: color = %v, want %v", test.appearance, got, test.want)
 			}
 		}
 		want := mathf.NewColorRGBAi(0x12, 0x34, 0x56, 0xff)
-		if got := parseMonitorColor(coreproject.StageShape{"color": "#123456"}, test.appearance); got != want {
+		if got, explicit := parseMonitorColor(coreproject.StageShape{"color": "#123456"}, test.appearance); !explicit || got != want {
 			t.Errorf("appearance %v: explicit color = %v, want %v", test.appearance, got, want)
 		}
 	}

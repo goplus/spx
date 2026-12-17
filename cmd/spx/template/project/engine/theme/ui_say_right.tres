@@ -1,6 +1,6 @@
 [gd_resource type="Theme" load_steps=3 format=3 uid="uid://bugg7h7qx37im"]
 
-[ext_resource type="Texture2D" uid="uid://cv6req1xdsfk8" path="res://engine/textures/say/say_right@2x.png" id="1_m22yt"]
+[ext_resource type="Texture2D" uid="uid://cv6req1xdsfk8" path="res://engine/textures/say/say_right@2x.svg" id="1_m22yt"]
 
 [sub_resource type="StyleBoxTexture" id="StyleBoxTexture_7y0yi"]
 texture = ExtResource("1_m22yt")

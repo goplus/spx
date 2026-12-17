@@ -1,8 +1,6 @@
 [gd_scene load_steps=13 format=3 uid="uid://bsaqlmdsvus4d"]
 
 [ext_resource type="Texture2D" uid="uid://dtaph1d474hyg" path="res://engine/textures/monitor/frame_name.png" id="1_y7j7f"]
-[ext_resource type="Texture2D" uid="uid://d1544egog82vl" path="res://engine/textures/monitor/frame_value.png" id="2_rbnwe"]
-
 [ext_resource type="Texture2D" path="res://engine/textures/monitor/slider_thumb.svg" id="3_slider_thumb"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_slider_track"]
@@ -20,15 +18,30 @@ texture_margin_left = 26.0
 texture_margin_top = 2.0
 texture_margin_right = 26.0
 
-[sub_resource type="StyleBoxTexture" id="StyleBoxTexture_c560o"]
-texture = ExtResource("2_rbnwe")
-texture_margin_left = 16.0
-texture_margin_top = 3.0
-texture_margin_right = 16.0
-texture_margin_bottom = 3.0
-expand_margin_top = 2.0
-expand_margin_right = 26.0
-modulate_color = Color(0.996078, 1, 1, 1)
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_default"]
+content_margin_left = 22.0
+content_margin_top = 9.0
+content_margin_right = 9.0
+content_margin_bottom = 9.0
+bg_color = Color(1, 1, 1, 1)
+border_width_left = 3
+border_width_top = 3
+border_width_right = 3
+border_width_bottom = 3
+border_color = Color(0.654902, 0.694118, 0.733333, 1)
+corner_radius_top_left = 22
+corner_radius_top_right = 22
+corner_radius_bottom_right = 22
+corner_radius_bottom_left = 22
+
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_value"]
+content_margin_left = 16.0
+content_margin_right = 16.0
+bg_color = Color(1, 1, 1, 1)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
 
 [sub_resource type="Theme" id="Theme_gvmbf"]
 
@@ -104,36 +117,30 @@ mouse_filter = 0
 offset_right = 100.0
 offset_bottom = 44.0
 scale = Vector2(0.45, 0.45)
-theme_override_styles/panel = SubResource("StyleBoxTexture_5mp4r")
+theme_override_styles/panel = SubResource("StyleBoxFlat_default")
 
 [node name="H" type="HBoxContainer" parent="BG"]
 layout_mode = 2
 mouse_filter = 2
+theme_override_constants/separation = 18
 
 [node name="LabelName" type="Label" parent="BG/H"]
-custom_minimum_size = Vector2(1, 0)
+custom_minimum_size = Vector2(36, 0)
 layout_mode = 2
 mouse_filter = 2
-theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(0.141176, 0.160784, 0.184314, 1)
+theme_override_font_sizes/font_size = 31
 text = "a"
 vertical_alignment = 1
 text_direction = 1
 
-[node name="Space" type="Label" parent="BG/H"]
-custom_minimum_size = Vector2(1, 0)
-layout_mode = 2
-mouse_filter = 2
-theme_override_colors/font_color = Color(0, 0, 0, 1)
-theme_override_font_sizes/font_size = 26
-text = "  "
-vertical_alignment = 1
-text_direction = 1
-
 [node name="C" type="PanelContainer" parent="BG/H"]
-layout_direction = 3
+self_modulate = Color(0, 0.462745, 0.807843, 1)
+custom_minimum_size = Vector2(80, 50)
 layout_mode = 2
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StyleBoxTexture_c560o")
+size_flags_horizontal = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_value")
 
 [node name="H" type="HBoxContainer" parent="BG/H/C"]
 layout_mode = 2
@@ -144,25 +151,17 @@ custom_minimum_size = Vector2(1, 0)
 layout_direction = 2
 layout_mode = 2
 mouse_filter = 2
+size_flags_horizontal = 3
 theme = SubResource("Theme_gvmbf")
-theme_override_colors/font_color = Color(0.129412, 0.623529, 0.988235, 1)
-theme_override_font_sizes/font_size = 26
+theme_override_colors/font_color = Color(1, 1, 1, 1)
+theme_override_font_sizes/font_size = 31
 theme_override_styles/normal = SubResource("StyleBoxEmpty_sbh8w")
 text = "a"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="Space" type="Label" parent="BG/H/C/H"]
-custom_minimum_size = Vector2(1, 0)
-layout_mode = 2
-mouse_filter = 2
-theme_override_font_sizes/font_size = 26
-text = "  "
-horizontal_alignment = 1
-vertical_alignment = 1
-text_direction = 1
-
 [node name="ValueOnly" type="PanelContainer" parent="."]
+self_modulate = Color(0.129412, 0.623529, 0.988235, 1)
 visible = false
 custom_minimum_size = Vector2(111, 54)
 layout_mode = 1
