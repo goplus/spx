@@ -1526,10 +1526,6 @@ gdspx_sprite_create_bare_sprite(pos) {
 		if (_resultPtr) FreeGdObj(_resultPtr);
 	}
 }
-gdspx_sprite_enable_pixel_snap(obj_low,obj_high) {
-	var _call = Module['_gdspx_sprite_enable_pixel_snap'];
-	_call(GdInt64FromParts(obj_low, obj_high));
-}
 gdspx_sprite_clone_sprite(obj_low,obj_high) {
 	var _call = Module['_gdspx_sprite_clone_sprite'];
 	var _resultPtr;
@@ -3514,7 +3510,6 @@ GdspxFuncs.prototype['gdspx_sprite_is_debug_collision_visible'] = GdspxFuncs.pro
 GdspxFuncs.prototype['gdspx_sprite_create_backdrop'] = GdspxFuncs.prototype.gdspx_sprite_create_backdrop;
 GdspxFuncs.prototype['gdspx_sprite_create_sprite'] = GdspxFuncs.prototype.gdspx_sprite_create_sprite;
 GdspxFuncs.prototype['gdspx_sprite_create_bare_sprite'] = GdspxFuncs.prototype.gdspx_sprite_create_bare_sprite;
-GdspxFuncs.prototype['gdspx_sprite_enable_pixel_snap'] = GdspxFuncs.prototype.gdspx_sprite_enable_pixel_snap;
 GdspxFuncs.prototype['gdspx_sprite_clone_sprite'] = GdspxFuncs.prototype.gdspx_sprite_clone_sprite;
 GdspxFuncs.prototype['gdspx_sprite_destroy_sprite'] = GdspxFuncs.prototype.gdspx_sprite_destroy_sprite;
 GdspxFuncs.prototype['gdspx_sprite_is_sprite_alive'] = GdspxFuncs.prototype.gdspx_sprite_is_sprite_alive;

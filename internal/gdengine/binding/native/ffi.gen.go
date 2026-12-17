@@ -192,7 +192,6 @@ type GDExtensionInterface struct {
 	SpxSpriteCreateBackdrop                     GDExtensionSpxSpriteCreateBackdrop
 	SpxSpriteCreateSprite                       GDExtensionSpxSpriteCreateSprite
 	SpxSpriteCreateBareSprite                   GDExtensionSpxSpriteCreateBareSprite
-	SpxSpriteEnablePixelSnap                    GDExtensionSpxSpriteEnablePixelSnap
 	SpxSpriteCloneSprite                        GDExtensionSpxSpriteCloneSprite
 	SpxSpriteDestroySprite                      GDExtensionSpxSpriteDestroySprite
 	SpxSpriteIsSpriteAlive                      GDExtensionSpxSpriteIsSpriteAlive
@@ -538,7 +537,6 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxSpriteCreateBackdrop = (GDExtensionSpxSpriteCreateBackdrop)(resolveCFunc("spx_sprite_create_backdrop"))
 	x.SpxSpriteCreateSprite = (GDExtensionSpxSpriteCreateSprite)(resolveCFunc("spx_sprite_create_sprite"))
 	x.SpxSpriteCreateBareSprite = (GDExtensionSpxSpriteCreateBareSprite)(resolveCFunc("spx_sprite_create_bare_sprite"))
-	x.SpxSpriteEnablePixelSnap = (GDExtensionSpxSpriteEnablePixelSnap)(resolveCFunc("spx_sprite_enable_pixel_snap"))
 	x.SpxSpriteCloneSprite = (GDExtensionSpxSpriteCloneSprite)(resolveCFunc("spx_sprite_clone_sprite"))
 	x.SpxSpriteDestroySprite = (GDExtensionSpxSpriteDestroySprite)(resolveCFunc("spx_sprite_destroy_sprite"))
 	x.SpxSpriteIsSpriteAlive = (GDExtensionSpxSpriteIsSpriteAlive)(resolveCFunc("spx_sprite_is_sprite_alive"))

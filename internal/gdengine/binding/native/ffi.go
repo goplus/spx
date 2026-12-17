@@ -18,11 +18,6 @@ package ffi
 
 /*
 #include "gdextension_spx_interface.h"
-
-static void legacy_enable_pixel_snap(GdObj obj) { (void)obj; }
-static inline GDExtensionSpxSpriteEnablePixelSnap legacy_pixel_snap_function(void) {
-	return legacy_enable_pixel_snap;
-}
 */
 import "C"
 
@@ -54,10 +49,6 @@ func main()
 func gdspx_init(resolver uintptr, _ unsafe.Pointer, configuration unsafe.Pointer) uint8 {
 	resolveCFunc = func(name string) unsafe.Pointer {
 		fn := getProcAddress(resolver, name)
-		// Older runtimes keep continuous rendering until upgraded.
-		if fn == nil && name == "spx_sprite_enable_pixel_snap" {
-			return unsafe.Pointer(C.legacy_pixel_snap_function())
-		}
 		if fn == nil {
 			panic("gdengine: " + name + " is unavailable; update the SPX runtime")
 		}

@@ -41,18 +41,12 @@
 #include "spx_res_mgr.h"
 #include "spx_sprite_render_util.h"
 
-void SpxSprite::enable_pixel_snap() {
-	pixel_snap_enabled = true;
-	set_notify_local_transform(true);
-	_apply_render_position();
-}
-
 void SpxSprite::_apply_render_position() {
 	if (!render_root) {
 		return;
 	}
 	Vector2 pixel_snap_offset;
-	if (pixel_snap_enabled && physics_mode == NO_PHYSICS) {
+	if (physics_mode == NO_PHYSICS) {
 		// Sprite parent coordinates are stage coordinates with Y inverted.
 		const Transform2D xf = get_transform();
 		const Vector2 p = xf.get_origin();

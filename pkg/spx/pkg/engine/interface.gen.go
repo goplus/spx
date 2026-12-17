@@ -238,7 +238,6 @@ type ISpriteMgr interface {
 	CreateBackdrop(path string) Object
 	CreateSprite(path string, pos Vec2) Object
 	CreateBareSprite(pos Vec2) Object
-	EnablePixelSnap(obj Object)
 	CloneSprite(obj Object) Object
 	DestroySprite(obj Object) bool
 	IsSpriteAlive(obj Object) bool

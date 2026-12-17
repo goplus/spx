@@ -39,9 +39,7 @@ void SpxSprite::set_physics_mode(GdInt p_mode) {
 	ERR_FAIL_COND_MSG(p_mode < NO_PHYSICS || p_mode > STATIC, "SpxSprite: invalid physics mode.");
 	physics_mode = static_cast<PhysicsMode>(p_mode);
 	_update_physics_mode();
-	if (pixel_snap_enabled) {
-		_apply_render_position();
-	}
+	_apply_render_position();
 }
 
 GdInt SpxSprite::get_physics_mode() const {

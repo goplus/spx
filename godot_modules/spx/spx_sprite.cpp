@@ -171,6 +171,7 @@ void SpxSprite::_bind_methods() {
 }
 
 SpxSprite::SpxSprite() {
+	set_notify_local_transform(true);
 	_gravity = ProjectSettings::get_singleton()->get_setting("physics/2d/default_gravity", 980.0);
 }
 
@@ -259,9 +260,7 @@ bool SpxSprite::get_sort_bounds(Rect2 &r_bounds) const {
 void SpxSprite::_notification(int p_what) {
 	switch (p_what) {
 		case NOTIFICATION_LOCAL_TRANSFORM_CHANGED:
-			if (pixel_snap_enabled) {
-				_apply_render_position();
-			}
+			_apply_render_position();
 			break;
 		case NOTIFICATION_PHYSICS_PROCESS:
 			_physics_process(get_physics_process_delta_time());

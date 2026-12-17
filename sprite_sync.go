@@ -177,7 +177,6 @@ func (p *SpriteImpl) ensureProxyInitialized() {
 	p.runtimeState.proxy.CallbackAlive = func() bool { return !p.isDestroyed() }
 	p.runtimeState.proxy.MirrorPosition = p.mirrorPosition
 	p.physics().initializeProxy(p.runtimeState.proxy)
-	p.runtimeState.proxy.EnablePixelSnap()
 	p.runtimeState.proxy.SetVisible(p.effectiveProxyVisibility())
 	p.runtimeState.proxy.SetTypeName(p.name)
 	p.applyGraphicEffects(true)

@@ -121,15 +121,12 @@ func TestPhysicsModePositionAcceptsMotionAfterCommit(t *testing.T) {
 type positionInitMgr struct {
 	*spyCloneSpriteMgr
 	initial mathf.Vec2
-	snapped pkgengine.Object
 }
 
 func (m *positionInitMgr) CreateBareSprite(pos mathf.Vec2) pkgengine.Object {
 	m.initial = pos
 	return m.spyCloneSpriteMgr.CreateBareSprite(pos)
 }
-
-func (m *positionInitMgr) EnablePixelSnap(id pkgengine.Object) { m.snapped = id }
 
 func TestProxyPositionInitialization(t *testing.T) {
 	var game Game
@@ -154,9 +151,6 @@ func TestProxyPositionInitialization(t *testing.T) {
 		want := mathf.NewVec2(tt.x, tt.y)
 		if m.initial != want || s.snapshotProxy().transform.Position != want {
 			t.Fatalf("mode %d initial %v, snapshot %v, want %v", tt.mode, m.initial, s.snapshotProxy().transform.Position, want)
-		}
-		if m.snapped != s.runtimeState.proxy.Id || m.snapped == 0 {
-			t.Fatal("SPX proxy did not opt into visual pixel snapping")
 		}
 		requirePosition(t, s, tt.x, tt.y)
 	}

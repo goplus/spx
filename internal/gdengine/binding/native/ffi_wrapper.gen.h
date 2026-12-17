@@ -948,12 +948,6 @@ void cgo_callfn_GDExtensionSpxSpriteCreateBareSprite(const GDExtensionSpxSpriteC
 	}
 	fn(pos, ret_val);
 }
-void cgo_callfn_GDExtensionSpxSpriteEnablePixelSnap(const GDExtensionSpxSpriteEnablePixelSnap fn, GdObj obj) {
-	if (!fn) {
-		return;
-	}
-	fn(obj);
-}
 void cgo_callfn_GDExtensionSpxSpriteCloneSprite(const GDExtensionSpxSpriteCloneSprite fn, GdObj obj, GdObj* ret_val) {
 	if (!fn) {
 		return;

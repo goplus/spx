@@ -1531,7 +1531,6 @@ func (s *spyCloneSpriteMgr) CreateBareSprite(pos mathf.Vec2) pkgengine.Object {
 	return s.nextID
 }
 
-func (s *spyCloneSpriteMgr) EnablePixelSnap(pkgengine.Object)                  {}
 func (s *spyCloneSpriteMgr) SetTypeName(obj pkgengine.Object, typeName string) {}
 
 func (s *spyCloneSpriteMgr) DestroySprite(obj pkgengine.Object) bool {

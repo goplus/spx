@@ -722,11 +722,6 @@ GdInt SpxSpriteMgr::create_sprite(GdString path, GdVec2 pos) {
 	return _create_sprite(path, pos, false);
 }
 
-void SpxSpriteMgr::enable_pixel_snap(GdObj obj) {
-	SPX_REQUIRE_SPRITE_VOID()
-	sprite->enable_pixel_snap();
-}
-
 GdObj SpxSpriteMgr::create_bare_sprite(GdVec2 pos) {
 	return _create_sprite("", pos, false);
 }
@@ -742,9 +737,6 @@ GdInt SpxSpriteMgr::clone_sprite(GdObj obj) {
 	sprite_root->add_child(cloned);
 	_register_sprite(cloned);
 	cloned->on_start();
-	if (sprite->is_pixel_snap_enabled()) {
-		cloned->enable_pixel_snap();
-	}
 	SPX_CALLBACK->func_on_sprite_ready(cloned->get_gid());
 	return cloned->get_gid();
 }

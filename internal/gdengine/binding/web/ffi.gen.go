@@ -196,7 +196,6 @@ type GDExtensionInterface struct {
 	SpxSpriteCreateBackdrop                     js.Value
 	SpxSpriteCreateSprite                       js.Value
 	SpxSpriteCreateBareSprite                   js.Value
-	SpxSpriteEnablePixelSnap                    js.Value
 	SpxSpriteCloneSprite                        js.Value
 	SpxSpriteDestroySprite                      js.Value
 	SpxSpriteIsSpriteAlive                      js.Value
@@ -542,7 +541,6 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxSpriteCreateBackdrop = resolveJSFunc("gdspx_sprite_create_backdrop")
 	x.SpxSpriteCreateSprite = resolveJSFunc("gdspx_sprite_create_sprite")
 	x.SpxSpriteCreateBareSprite = resolveJSFunc("gdspx_sprite_create_bare_sprite")
-	x.SpxSpriteEnablePixelSnap = resolveJSFunc("gdspx_sprite_enable_pixel_snap")
 	x.SpxSpriteCloneSprite = resolveJSFunc("gdspx_sprite_clone_sprite")
 	x.SpxSpriteDestroySprite = resolveJSFunc("gdspx_sprite_destroy_sprite")
 	x.SpxSpriteIsSpriteAlive = resolveJSFunc("gdspx_sprite_is_sprite_alive")

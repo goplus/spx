@@ -1174,6 +1174,12 @@ TEST_CASE("[SceneTree][SPX] Sprite texture bounds and frame offsets follow autho
 	texture.instantiate();
 	texture->set_size(Vector2(8, 6));
 	frames->set_frame("default", 0, texture);
+	CHECK(sprite->get_position() == Vector2(10.25, 20.25));
+	CHECK(sprite->get_rect() == Rect2(6, 17, 8, 6));
+	REQUIRE(sprite->get_sort_bounds(bounds));
+	CHECK(bounds == Rect2(6, 17, 8, 6));
+	// Keep the fractional origin when testing the viewport's own snapping.
+	manager->set_physics_mode(id, SpxSprite::KINEMATIC);
 	CHECK(sprite->get_rect() == Rect2(6.25, 17.25, 8, 6));
 	REQUIRE(sprite->get_sort_bounds(bounds));
 	CHECK(bounds == Rect2(6.25, 17.25, 8, 6));
@@ -1435,8 +1441,12 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Stage edge sensing and 
 	CHECK(physics->check_touched_stage_boundaries(id) == 0);
 	physics->set_collision_system_type(true);
 	manager->set_position(id, Vector2(6.5f, 0));
+	// NoPhysics rounds the center to 7. The continuous center just meets the edge.
+	CHECK(physics->check_touched_stage_boundary(id, BOUND_RIGHT));
+	manager->set_physics_mode(id, SpxSprite::KINEMATIC);
 	CHECK_FALSE(physics->check_touched_stage_boundary(id, BOUND_RIGHT));
 	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_RIGHT);
+	manager->set_physics_mode(id, SpxSprite::NO_PHYSICS);
 	manager->set_position(id, Vector2(7, 7));
 	CHECK(physics->check_touched_stage_boundaries(id) == (BOUND_TOP | BOUND_RIGHT));
 	CHECK(physics->check_nearest_touched_stage_boundary(id) == BOUND_TOP);
@@ -1570,7 +1580,6 @@ TEST_CASE("[SceneTree][SPX] Pixel snapping preserves the render offset across in
 	const Vector2 position(0.25, -0.75);
 	const Vector2 offset(3, 2);
 	sprite->set_position(position);
-	sprite->enable_pixel_snap();
 	sprite->set_render_offset(offset);
 	CHECK_FALSE(sprite->has_node(NodePath("RenderRoot")));
 
@@ -1590,15 +1599,14 @@ TEST_CASE("[SceneTree][SPX] Pixel snapping preserves the render offset across in
 	CHECK(sprite->get_position() == position);
 }
 
-TEST_CASE("[SceneTree][SPX] Pixel snapping only moves the opted-in visual in NoPhysics") {
+TEST_CASE("[SceneTree][SPX] Pixel snapping moves the visual by default in NoPhysics") {
 	TestSpx::EngineScene scene;
 	auto *manager = scene.engine->get_sprite();
 	const GdObj id = manager->create_bare_sprite(Vector2(0.5, -0.5));
 	auto *sprite = manager->get_sprite(id);
 	auto *root = Object::cast_to<Node2D>(sprite->get_node(NodePath("RenderRoot")));
 	REQUIRE(root != nullptr);
-	CHECK(root->get_position() == Vector2());
-	manager->enable_pixel_snap(id);
+	CHECK(sprite->get_position() == Vector2(0.5, 0.5));
 	CHECK(root->get_global_position() == Vector2(1, 0));
 	const Vector2 pivot(3.5, -2.75);
 	manager->set_transform(id, Vector2(-0.5, 0.5), 0.71, Vector2(-2, 0.35), true, pivot);
@@ -1628,32 +1636,26 @@ TEST_CASE("[SceneTree][SPX] Native clones preserve pixel snapping for rendering 
 	auto *source_root = Object::cast_to<Node2D>(sprite->get_node(NodePath("RenderRoot")));
 	REQUIRE(source_root != nullptr);
 
-	for (bool snap : { false, true }) {
-		if (snap) {
-			manager->enable_pixel_snap(source);
-		}
-		const GdObj id = manager->clone_sprite(source);
-		REQUIRE(id != NULL_OBJECT_ID);
-		auto *clone = manager->get_sprite(id);
-		REQUIRE(clone != nullptr);
-		auto *root = Object::cast_to<Node2D>(clone->get_node(NodePath("RenderRoot")));
-		REQUIRE(root != nullptr);
-		CHECK(clone->is_pixel_snap_enabled() == snap);
-		CHECK(clone->get_position() == sprite->get_position());
-		CHECK(root->get_global_position() == source_root->get_global_position());
-		CHECK(root->get_global_position() == (snap ? Vector2() : sprite->get_position()));
-		CHECK(manager->check_collision_with_point(source, Vector2(), true) == snap);
-		CHECK(manager->check_collision_with_point(id, Vector2(), true) == snap);
-		CHECK(manager->check_collision_with_sprite(id, source, 0.007f, true) == snap);
+	const GdObj id = manager->clone_sprite(source);
+	REQUIRE(id != NULL_OBJECT_ID);
+	auto *clone = manager->get_sprite(id);
+	REQUIRE(clone != nullptr);
+	auto *root = Object::cast_to<Node2D>(clone->get_node(NodePath("RenderRoot")));
+	REQUIRE(root != nullptr);
+	CHECK(clone->get_position() == sprite->get_position());
+	CHECK(root->get_global_position() == source_root->get_global_position());
+	CHECK(root->get_global_position() == Vector2());
+	CHECK(manager->check_collision_with_point(source, Vector2(), true));
+	CHECK(manager->check_collision_with_point(id, Vector2(), true));
+	CHECK(manager->check_collision_with_sprite(id, source, 0.007f, true));
 
-		manager->set_position(id, Vector2(0.75, 0));
-		CHECK(root->get_global_position() == (snap ? Vector2(1, 0) : Vector2(0.75, 0)));
-		CHECK(manager->check_collision_with_point(id, Vector2(1, 0), true) == snap);
-		manager->set_physics_mode(id, SpxSprite::DYNAMIC);
-		CHECK(root->get_global_position() == Vector2(0.75, 0));
-		manager->set_physics_mode(id, SpxSprite::NO_PHYSICS);
-		CHECK(root->get_global_position() == (snap ? Vector2(1, 0) : Vector2(0.75, 0)));
-	}
+	manager->set_position(id, Vector2(0.75, 0));
+	CHECK(root->get_global_position() == Vector2(1, 0));
+	CHECK(manager->check_collision_with_point(id, Vector2(1, 0), true));
+	manager->set_physics_mode(id, SpxSprite::DYNAMIC);
+	CHECK(root->get_global_position() == Vector2(0.75, 0));
+	manager->set_physics_mode(id, SpxSprite::NO_PHYSICS);
+	CHECK(root->get_global_position() == Vector2(1, 0));
 }
 
 TEST_CASE("[SceneTree][SPX] Pixel snapping updates sensing immediately without moving shapes") {
@@ -1672,7 +1674,6 @@ TEST_CASE("[SceneTree][SPX] Pixel snapping updates sensing immediately without m
 		sprite->get_anim2d()->set_scale(Vector2(0.25, 0.25));
 		sprite->set_trigger_rect(Vector2(), Vector2(0.75, 0.75));
 		sprite->set_collider_rect(Vector2(), Vector2(0.75, 0.75));
-		manager->enable_pixel_snap(id);
 	}
 	for (float x : { 0.4f, 0.6f, 0.9f, 0.4f }) {
 		manager->set_position(a, Vector2(x, 0));

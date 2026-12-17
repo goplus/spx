@@ -1054,12 +1054,6 @@ func (s *SpriteMgrImpl) CreateBareSprite(pos Vec2) gdx.Object {
 		return binding.target().CreateBareSprite(pos)
 	})
 }
-func (s *SpriteMgrImpl) EnablePixelSnap(obj gdx.Object) {
-	binding := s.resolve()
-	CallInMainThread(func() {
-		binding.target().EnablePixelSnap(obj)
-	})
-}
 func (s *SpriteMgrImpl) CloneSprite(obj gdx.Object) gdx.Object {
 	binding := s.resolve()
 	return CallInMainThreadValue(func() gdx.Object {
