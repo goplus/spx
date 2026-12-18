@@ -14,23 +14,33 @@
  * limitations under the License.
  */
 
-package spxproject
+package spxproject_test
 
 import (
+	"os"
 	"reflect"
 	"testing"
 
 	"github.com/goplus/mod/modfile"
+	_ "github.com/goplus/spx/v4"
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 func TestNewProjectsAreIndependent(t *testing.T) {
-	want := &modfile.Project{
-		Ext:      ".spx",
-		Class:    "Game",
-		Works:    []*modfile.Class{{Ext: ".spx", Class: "SpriteImpl", Embedded: true}},
-		PkgPaths: []string{"github.com/goplus/spx/v4", "math"},
+	data, err := os.ReadFile("../../gox.mod")
+	if err != nil {
+		t.Fatal(err)
 	}
-	base, customized := New(), New()
+	file, err := modfile.Parse("gox.mod", data, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(file.Projects) != 1 {
+		t.Fatalf("gox.mod declares %d projects, want 1", len(file.Projects))
+	}
+	want := file.Projects[0]
+
+	base, customized := spxproject.New(), spxproject.New()
 	if !reflect.DeepEqual(base, want) {
 		t.Fatalf("base project = %+v, want %+v", base, want)
 	}
@@ -41,12 +51,13 @@ func TestNewProjectsAreIndependent(t *testing.T) {
 	customized.Works[0].Embedded = !base.Works[0].Embedded
 	customized.Works[0] = &modfile.Class{Class: "ReplacementSprite"}
 	customized.PkgPaths[0] = "example.com/custom"
+	customized.Pack.Directory = "custom-assets"
 	customized.Import = []*modfile.Import{{Name: "ai", Path: "example.com/ai"}}
 
 	if !reflect.DeepEqual(base, want) {
 		t.Fatalf("customization changed an existing base project: %+v", base)
 	}
-	if fresh := New(); !reflect.DeepEqual(fresh, want) {
+	if fresh := spxproject.New(); !reflect.DeepEqual(fresh, want) {
 		t.Fatalf("customization changed subsequent base projects: %+v", fresh)
 	}
 }
