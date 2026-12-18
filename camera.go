@@ -128,11 +128,12 @@ func (c *cameraImpl) setLimits() {
 	}
 
 	worldLeft, worldTop, worldRight, worldBottom := p.worldBounds()
+	// Godot camera limits use a downward Y axis.
 	world := map[side]int{
 		sideLeft:   worldLeft,
-		sideTop:    worldBottom,
+		sideTop:    -worldTop,
 		sideRight:  worldRight,
-		sideBottom: worldTop,
+		sideBottom: -worldBottom,
 	}
 
 	// Apply camera limits

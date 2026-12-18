@@ -120,8 +120,8 @@ func CalcWorldBounds(data *TscnMapData) (WorldBounds, bool) {
 	minWorldY := (minY - 1) * tileSizeY
 	maxWorldY := maxY * tileSizeY
 	width, height := maxWorldX-minWorldX, maxWorldY-minWorldY
-	// The runtime also adds the width and negates the vertical edges.
-	for _, value := range [...]int64{minWorldX, minWorldY, maxWorldX, -minWorldY, -maxWorldY, width, height} {
+	// Both the SPX edges and the inverted camera limits must fit in an int.
+	for _, value := range [...]int64{minWorldX, minWorldY, maxWorldX, maxWorldY, -minWorldY, -maxWorldY, width, height} {
 		if value < math.MinInt || value > math.MaxInt {
 			return WorldBounds{}, false
 		}
