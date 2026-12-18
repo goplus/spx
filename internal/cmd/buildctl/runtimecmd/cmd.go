@@ -167,9 +167,9 @@ func parseRuntimeExportWebArgs(args []string) (runtimeExportWebConfig, error) {
 
 	fs := flag.NewFlagSet("runtime export-web", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
-	fs.StringVar(&cfg.mode, "mode", cfg.mode, "web mode: normal, worker, minigame, or miniprogram")
+	fs.StringVar(&cfg.mode, "mode", cfg.mode, "web mode: normal, minigame, or miniprogram")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl runtime export-web [--mode normal|worker|minigame|miniprogram]")
+		fmt.Fprintln(osStderr, "Usage: buildctl runtime export-web [--mode normal|minigame|miniprogram]")
 	}
 
 	if err := fs.Parse(args); err != nil {

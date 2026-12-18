@@ -144,7 +144,7 @@ func (cmd *CmdTool) initializeFlags() *bool {
 	f.BoolVar(&cmd.Args.DebugWebService, "debugweb", false, "open debug web service")
 	f.BoolVar(&cmd.Args.FullScreen, "fullscreen", false, "full screen")
 	f.StringVar(&cmd.Args.Build, "build", "normal", "build mode: normal or fast")
-	f.StringVar(&cmd.Args.Mode, "mode", "none", "mode: none, worker, minigame")
+	f.StringVar(&cmd.Args.Mode, "mode", "none", "mode: none, minigame")
 	f.BoolVar(&cmd.Args.Movie, "movie", false, "record movie mode")
 	f.BoolVar(&cmd.Args.Verbose, "v", false, "print verbose information")
 	f.StringVar(&cmd.Args.Output, "o", "", "launcher output path (buildlauncher)")

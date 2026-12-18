@@ -40,7 +40,6 @@ func installLinkHost(t *testing.T) {
 		name   string
 		handle *js.Func
 	}{
-		{"go_wasm_init", &goWasmInitCallbackHandle},
 		{"gdspx_dispatch", &callbackDispatcherHandle},
 		{"gdspx_on_contact_events", &contactEventsHandle},
 	} {

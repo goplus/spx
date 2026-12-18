@@ -4,7 +4,7 @@
 
 SPX Web exports combine the Go WASM runtime, a Godot/Emscripten build, JavaScript glue, and host-page assets. Prepare, build, and export with the same mode to avoid mismatched artifacts.
 
-The build planner currently uses `threads=no` and `proxy_to_pthread=no` for `normal`, `minigame`, and `miniprogram`. Only `worker` enables pthreads and `proxy_to_pthread`.
+All three modes build the engine with `threads=no`.
 
 ## `normal`
 
@@ -15,10 +15,6 @@ make setup-web MODE=normal
 make build-web MODE=normal
 make export-web MODE=normal
 ```
-
-## `worker`
-
-Runs the engine workload through Emscripten `PROXY_TO_PTHREAD` and uses worker-compatible canvas and messaging bridges. Browser APIs that require the main thread must be proxied deliberately. This is not process-level memory or error isolation. Threaded deployment generally requires `SharedArrayBuffer` and cross-origin isolation. See [Web Worker mode](web_worker_mode.md).
 
 ## `minigame`
 
@@ -37,6 +33,6 @@ Normal and supported specialized hosts can integrate deterministic screenshot ca
 - Keep platform-specific code under the corresponding Web template directory.
 - Keep generic runtime behavior out of host adapters.
 - Feature-detect host APIs and report unsupported features clearly.
-- Avoid direct DOM access from worker or mini-game runtime code.
+- Avoid direct DOM access from mini-game runtime code.
 - Preserve generated bridge sections; change their generator or template instead.
 - Test every mode affected by shared Web code.

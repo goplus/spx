@@ -23,7 +23,6 @@ function newRunner(fetch, calls, overrides) {
         LOG_LEVEL_VERBOSE: 1,
         isWasmCompressed: false,
         profiler: { profile: (_, fn) => fn() },
-        WorkerMessageManager: class {},
         GdspxFuncs: class {},
         Engine: class {
             async init() { calls.push('init') }
@@ -149,7 +148,6 @@ test('runner page retries failed initialization and resets a ready engine', asyn
     let resets = 0
     const error = new Error('pack download failed')
     const context = {
-        EnginePackMode: 'normal',
         LOG_LEVEL_NONE: 0,
         document: { getElementById: () => ({}) },
         addEventListener() {},
@@ -199,7 +197,6 @@ test('Godot initialization is shared only by calls on the same engine', async ()
     let releases = 0
     context.Godot = async () => ({
         initFS: async () => { throw fsFailure },
-        getPThread: () => null,
         onExit: () => { releases++ },
     })
     await assert.rejects(first.init(), err => err === fsFailure)
@@ -213,39 +210,37 @@ test('Godot initialization is shared only by calls on the same engine', async ()
     assert.notEqual(first.rtenv, second.rtenv)
 })
 
-test('each failed pack download shuts down its worker pool before module exit', async () => {
+test('each failed pack download shuts down its engine', async () => {
     const cleanup = []
     const context = loadEngine({
         Godot: async () => ({
             async initFS() {},
-            getPThread: () => ({ terminateAllThreads() { cleanup.push('workers') } }),
             onExit: code => cleanup.push(code),
         }),
     })
-    const runner = newRunner(async url => new Response('', {
-        status: url === '/engine.zip' ? 503 : 200,
-    }), [], { EnginePackMode: 'worker', Engine: context.Engine })
+    const runner = newRunner(async url => {
+        if (url === '/engine.zip') return new Response('', { status: 503 })
+        return { url, arrayBuffer: async () => 'engine bytes' }
+    }, [], { Engine: context.Engine })
 
     for (let attempt = 0; attempt < 2; attempt++) {
         await assert.rejects(runner.InitEngine(), /engine\.zip.*503/)
         assert.equal(context.Module, null)
     }
-    assert.deepEqual(cleanup, ['workers', 1, 'workers', 1])
+    assert.deepEqual(cleanup, [1, 1])
 })
 
-test('a failed instantiateWasm hook releases workers created before Godot resolves', async () => {
+test('a failed instantiateWasm hook rejects initialization before Godot resolves', async () => {
     const error = new Error('invalid engine.wasm')
-    let shutdowns = 0
     const context = loadEngine({
         WebAssembly: { instantiate: async () => { throw error } },
         Godot: config => new Promise(resolve => {
-            config.getPThread = () => ({ terminateAllThreads() { shutdowns++ } })
             config.instantiateWasm({}, resolve)
         }),
     })
     const engine = new context.Engine()
     await assert.rejects(engine.init(), err => err === error)
-    assert.equal(shutdowns, 1)
+    assert.equal(engine.initPromise, null)
     assert.equal(engine.rtenv, null)
 })
 

@@ -92,9 +92,9 @@ SPX 使用生成的原生绑定与 Godot 通信。原生执行前需要安装匹
 
 ### 2. Web 平台
 
-Web 产物由 Go WASM、Godot Web 导出和 JavaScript 桥接组成。支持 `normal`、`worker`、`minigame`、`miniprogram` 四种模式，准备、构建和导出时应使用相同模式。
+Web 产物由 Go WASM、Godot Web 导出和 JavaScript 桥接组成。支持 `normal`、`minigame`、`miniprogram` 三种模式，准备、构建和导出时应使用相同模式。
 
-普通模式在浏览器主线程运行宿主集成；worker 模式把引擎放到 worker 中，通过消息处理不能直接访问的浏览器能力。小游戏和小程序模式提供各自的平台适配。
+普通模式在浏览器主线程运行宿主集成。小游戏和小程序模式提供各自的平台适配。
 
 ### 3. Android 平台
 

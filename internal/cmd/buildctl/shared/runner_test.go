@@ -565,9 +565,11 @@ func TestValidateOptionalPlatform(t *testing.T) {
 func TestResolveWebModeContract(t *testing.T) {
 	want := map[string]WebModeSpec{
 		"normal":      {ReleaseTemplate: "web.zip", CacheSuffix: "webpack.zip", ExportCommand: "exportweb", ExportZip: "spx_web.zip"},
-		"worker":      {ReleaseTemplate: "web-worker.zip", CacheSuffix: "webworker.zip", ExportCommand: "exportwebworker", ExportZip: "spx_web_worker.zip", Threaded: true},
 		"minigame":    {ReleaseTemplate: "web-minigame.zip", CacheSuffix: "webminigame.zip", ExportCommand: "exportminigame", ExportZip: "spx_web_minigame.zip"},
 		"miniprogram": {ReleaseTemplate: "web-miniprogram.zip", CacheSuffix: "webminiprogram.zip", ExportCommand: "exportminiprogram", ExportZip: "spx_web_miniprogram.zip"},
+	}
+	if len(webModes) != len(want) {
+		t.Fatalf("web modes = %v, want %v", webModes, want)
 	}
 	for mode, expected := range want {
 		t.Run(mode, func(t *testing.T) {

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Package webffi generates Go, JavaScript, and worker bindings for Web runtimes.
+// Package webffi generates Go and JavaScript bindings for Web runtimes.
 package webffi
 
 import (
@@ -45,9 +45,6 @@ var (
 
 	//go:embed gdspx.js.tmpl
 	engineTemplate string
-
-	//go:embed worker.js.tmpl
-	workerTemplate string
 )
 
 // Generator renders bindings using metadata owned by one generation task.
@@ -68,7 +65,6 @@ func (g *Generator) Generate(codegenDir, spxModulePath string) error {
 		{"GDExtension interface", g.renderFFI, codegenDir},
 		{"manager wrapper", g.renderManager, codegenDir},
 		{"JavaScript engine bridge", g.renderEngineJS, spxModulePath},
-		{"Web worker wrapper", g.renderWorker, codegenDir},
 	}
 	for _, step := range steps {
 		if err := step.render(step.dir); err != nil {
@@ -153,11 +149,6 @@ func (g *Generator) renderEngineJS(spxModulePath string) error {
 	output = trimTrailingWhitespace(output)
 	dstPath := filepath.Join(spxModulePath, "web", "js", "engine", "gdspx.js")
 	return g.Output.AddFile(dstPath, output)
-}
-
-func (g *Generator) renderWorker(codegenDir string) error {
-	return g.Output.RenderFile(nil, workerTemplate, nil,
-		filepath.Join(codegenDir, "../../../cmd/spx/template/platform/webworker/worker.wrap.gen.js"))
 }
 
 func trimTrailingWhitespace(src []byte) []byte {

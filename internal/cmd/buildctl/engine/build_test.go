@@ -601,10 +601,10 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 		optimize            *bool
 	}{
 		{"normal", "normal", "no", nil},
-		{"worker", "worker", "no", nil},
+		{"minigame", "minigame", "no", nil},
 		{"optimized profile", "normal", "yes", nil},
 		{"optimized override", "normal", "no", &optimized},
-		{"fast override", "worker", "yes", &unoptimized},
+		{"fast override", "miniprogram", "yes", &unoptimized},
 		{"sdk failure", "normal", "no", nil},
 		{"build failure", "normal", "no", nil},
 		{"cache failure", "normal", "no", nil},
@@ -638,7 +638,7 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			source := filepath.Join(env.EngineDir, "bin", "godot.web.template_release.wasm32"+plan.WebThreadSuffix+".zip")
+			source := filepath.Join(env.EngineDir, "bin", "godot.web.template_release.wasm32.nothreads.zip")
 			mustWriteFile(t, source, []byte("web template"))
 			mustWriteFile(t, filepath.Join(env.TemplateDir, "web_old.zip"), []byte("stale"))
 			commandEnv := shared.CurrentEnvMap()
@@ -672,10 +672,7 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			wantArgs := []string{sdk, "web_link_optimize=" + tt.profile, "optimize=size", "platform=web", "target=template_release", "threads=" + plan.WebThreads}
-			if tt.mode == "worker" {
-				wantArgs = append(wantArgs, "proxy_to_pthread=true")
-			}
+			wantArgs := []string{sdk, "web_link_optimize=" + tt.profile, "optimize=size", "platform=web", "target=template_release", "threads=no"}
 			if tt.optimize != nil {
 				wantArgs = append(wantArgs, fmt.Sprintf("web_link_optimize=%t", *tt.optimize))
 			}

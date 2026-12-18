@@ -67,7 +67,7 @@ git diff --check
 Also complete at least these checks:
 
 - Build with `tests=yes` at the final locked Godot SHA and run the Godot callback/module tests.
-- Smoke-test the native editor and runtime demos plus Web normal, worker, minigame, and miniprogram modes.
+- Smoke-test the native editor and runtime demos plus Web normal, minigame, and miniprogram modes.
 - Regress live/offline capture, audio, SVG/complex fonts, and perform Android/iOS device smoke tests.
 - If Windows releases require ANGLE, ensure an ANGLE download failure fails the build instead of silently downgrading it.
 

@@ -266,11 +266,11 @@ func parseWorkflowRunDemoArgs(args []string) (workflowRunDemoConfig, error) {
 	fs := flag.NewFlagSet("workflow run-demo", flag.ContinueOnError)
 	fs.SetOutput(osStderr)
 	fs.IntVar(&cfg.demoIndex, "demo-index", 0, "1-based index under tutorial/")
-	fs.StringVar(&cfg.mode, "mode", cfg.mode, "demo mode: editor, run, runnative, rune, web, or web-worker")
-	fs.IntVar(&cfg.port, "port", cfg.port, "web server port used by web demo modes")
+	fs.StringVar(&cfg.mode, "mode", cfg.mode, "demo mode: editor, run, runnative, rune, or web")
+	fs.IntVar(&cfg.port, "port", cfg.port, "server port for the web demo")
 	fs.StringVar(&cfg.movie, "movie", cfg.movie, "movie flag passed through to spx native/editor modes")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web|web-worker] [--port 8106] [--movie false]")
+		fmt.Fprintln(osStderr, "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web] [--port 8106] [--movie false]")
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -284,7 +284,7 @@ func parseWorkflowRunDemoArgs(args []string) (workflowRunDemoConfig, error) {
 		return workflowRunDemoConfig{}, errors.New("--demo-index must be greater than 0")
 	}
 	switch cfg.mode {
-	case "editor", "run", "runnative", "rune", "web", "web-worker":
+	case "editor", "run", "runnative", "rune", "web":
 	default:
 		return workflowRunDemoConfig{}, fmt.Errorf("unsupported demo mode: %s", cfg.mode)
 	}
@@ -397,12 +397,6 @@ func runDemoWorkflow(cfg workflowRunDemoConfig, runner shared.WorkflowRunner) er
 			return err
 		}
 		return runner.RunCommand(demo, "spx", "runweb", fmt.Sprintf("-serveraddr=:%d", cfg.port))
-	case "web-worker":
-		fmt.Fprintf(os.Stdout, "Running web worker mode: demo #%d: %s\n", cfg.demoIndex, demo)
-		if err := runtimecmd.BuildWasmRuntime(runtimecmd.BuildWasmConfig{}, runner); err != nil {
-			return err
-		}
-		return runner.RunCommand(demo, "spx", "runwebworker", fmt.Sprintf("-serveraddr=:%d", cfg.port))
 	default:
 		return fmt.Errorf("unsupported demo mode: %s", cfg.mode)
 	}

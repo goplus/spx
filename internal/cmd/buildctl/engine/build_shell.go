@@ -38,10 +38,7 @@ type BuildShellPlan struct {
 	TemplateSConsCommands []string
 	TemplatePostDir       string
 	TemplatePostCommands  []string
-	WebThreads            string
-	WebProxyToPThread     bool
 	WebLinkOptimize       *bool
-	WebThreadSuffix       string
 	WebCachedTemplateZip  string
 }
 
@@ -52,9 +49,9 @@ func ParseEnvExportEngineBuildShellArgs(args []string) (BuildConfig, error) {
 	fs.SetOutput(osStderr)
 	fs.StringVar(&cfg.Target, "target", "", "engine build target: editor or template")
 	fs.StringVar(&cfg.Platform, "platform", "", "build platform: android, ios, web, linux, windows, or macos")
-	fs.StringVar(&cfg.Mode, "mode", "", "web mode: normal, worker, minigame, or miniprogram")
+	fs.StringVar(&cfg.Mode, "mode", "", "web mode: normal, minigame, or miniprogram")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl env export-engine-build-shell --target editor|template [--platform android|ios|web|linux|windows|macos] [--mode normal|worker|minigame|miniprogram]")
+		fmt.Fprintln(osStderr, "Usage: buildctl env export-engine-build-shell --target editor|template [--platform android|ios|web|linux|windows|macos] [--mode normal|minigame|miniprogram]")
 	}
 
 	if err := fs.Parse(args); err != nil {
@@ -109,13 +106,8 @@ func (p BuildShellPlan) ShellExports() string {
 		lines = append(lines, "export ENGINE_BUILD_TEMPLATE_POST_DIR="+shared.ShellQuote(p.TemplatePostDir))
 	}
 	lines = appendIndexedShellExports(lines, "ENGINE_BUILD_TEMPLATE_POST_COMMAND", p.TemplatePostCommands)
-	if p.WebThreads != "" {
-		lines = append(lines,
-			"export ENGINE_BUILD_WEB_THREADS="+shared.ShellQuote(p.WebThreads),
-			"export ENGINE_BUILD_WEB_THREAD_SUFFIX="+shared.ShellQuote(p.WebThreadSuffix),
-			"export ENGINE_BUILD_WEB_CACHED_TEMPLATE_ZIP="+shared.ShellQuote(p.WebCachedTemplateZip),
-			"export ENGINE_BUILD_WEB_PROXY_TO_PTHREAD="+shared.ShellQuote(strconv.FormatBool(p.WebProxyToPThread)),
-		)
+	if p.WebCachedTemplateZip != "" {
+		lines = append(lines, "export ENGINE_BUILD_WEB_CACHED_TEMPLATE_ZIP="+shared.ShellQuote(p.WebCachedTemplateZip))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -158,20 +150,10 @@ func resolveEngineBuildShellPlan(env buildEnvironment, cfg BuildConfig) (BuildSh
 			plan.TemplateDestination = templateDestination
 		}
 		if effectivePlatform == "web" {
-			plan.WebLinkOptimize = cfg.WebLinkOptimize
-			mode := cfg.Mode
-			if mode == "" {
-				mode = "normal"
-			}
-			spec, err := shared.ResolveWebMode(mode)
-			if err != nil {
+			if _, err := normalizePlatformMode(effectivePlatform, cfg.Mode); err != nil {
 				return BuildShellPlan{}, err
 			}
-			plan.WebThreads, plan.WebThreadSuffix = "no", ".nothreads"
-			plan.WebProxyToPThread = spec.Threaded
-			if spec.Threaded {
-				plan.WebThreads, plan.WebThreadSuffix = "yes", ""
-			}
+			plan.WebLinkOptimize = cfg.WebLinkOptimize
 			plan.WebCachedTemplateZip = filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspx%s_webpack.zip", env.Version))
 		}
 		if effectivePlatform == "ios" {

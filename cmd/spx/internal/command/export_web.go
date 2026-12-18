@@ -32,7 +32,6 @@ import (
 
 const (
 	webNormalMode       = "normal"
-	webWorkerMode       = "worker"
 	webMinigameMode     = "minigame"
 	webMiniprogramMode  = "miniprogram"
 	webPlatformTemplate = "template/platform/web"
@@ -58,27 +57,6 @@ func (cmd *CmdTool) ExportTemplateWeb() error {
 // ExportWeb exports the project for the standard web runtime.
 func (cmd *CmdTool) ExportWeb() error {
 	return cmd.exportWebMode(webNormalMode)
-}
-
-// ExportWebWorker exports the project for the worker-based web runtime.
-func (cmd *CmdTool) ExportWebWorker() error {
-	return cmd.exportWebMode(webWorkerMode)
-}
-
-func (cmd *CmdTool) prepareWebWorker() error {
-	extDir := filepath.Join(cmd.WebDir, "__"+webWorkerMode)
-	defer func() {
-		_ = os.RemoveAll(extDir)
-	}()
-	if err := cmd.copyWebOverlay(webWorkerMode, extDir); err != nil {
-		return err
-	}
-
-	insertCode, err := cmd.readWebWorkerBundle(extDir)
-	if err != nil {
-		return err
-	}
-	return cmd.patchWebWorkerEngine(insertCode)
 }
 
 // ExportMinigame exports the project for the minigame runtime.
@@ -159,10 +137,7 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 	if err := cmd.writeWebLogicAssets(mode); err != nil {
 		return err
 	}
-	switch mode {
-	case webWorkerMode:
-		return cmd.prepareWebWorker()
-	case webMinigameMode:
+	if mode == webMinigameMode {
 		return cmd.prepareMinigame()
 	}
 	if err := cmd.copyWebOverlay(mode, cmd.WebDir); err != nil {
@@ -204,58 +179,6 @@ func (cmd *CmdTool) writeWebLogicAssets(mode string) error {
 		}
 	} else if err := os.Remove(wasmDstPath + ".br"); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("failed to remove stale compressed wasm at %s: %w", wasmDstPath+".br", err)
-	}
-	return nil
-}
-
-func (cmd *CmdTool) readWebWorkerBundle(extDir string) (string, error) {
-	if err := os.Rename(filepath.Join(cmd.WebDir, "go.wasm.exec.js"), filepath.Join(extDir, "go.wasm.exec.js")); err != nil {
-		return "", fmt.Errorf("failed to move go.wasm.exec.js: %w", err)
-	}
-
-	entries, err := os.ReadDir(extDir)
-	if err != nil {
-		return "", fmt.Errorf("failed to read worker extension directory: %w", err)
-	}
-
-	var bundle strings.Builder
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".js") {
-			continue
-		}
-
-		jsFile := filepath.Join(extDir, entry.Name())
-		content, err := os.ReadFile(jsFile)
-		if err != nil {
-			return "", err
-		}
-		bundle.WriteString("\n\n\n")
-		bundle.Write(content)
-	}
-	return bundle.String(), nil
-}
-
-func (cmd *CmdTool) patchWebWorkerEngine(insertCode string) error {
-	enginePath := filepath.Join(cmd.WebDir, "engine.js")
-	engineBytes, err := os.ReadFile(enginePath)
-	if err != nil {
-		return fmt.Errorf("failed to read engine.js: %w", err)
-	}
-	engineStr := string(engineBytes)
-
-	keyStr := "{if(initializedJS){checkMailbox()}}"
-	if !strings.Contains(engineStr, keyStr) {
-		return fmt.Errorf("engine.js missing worker hook anchor: %s", keyStr)
-	}
-	engineStr = strings.ReplaceAll(engineStr, keyStr, keyStr+"else if(e.data._gameRunnerMessageId) {handleGameRunnerMessage(e.data);}")
-
-	keyStr = ";throw ex}}self.onmessage=handleMessage}"
-	if !strings.Contains(engineStr, keyStr) {
-		return fmt.Errorf("engine.js missing worker bundle anchor: %s", keyStr)
-	}
-	engineStr = strings.ReplaceAll(engineStr, keyStr, keyStr+insertCode)
-	if err := os.WriteFile(enginePath, []byte(engineStr), 0o644); err != nil {
-		return fmt.Errorf("failed to write engine.js: %w", err)
 	}
 	return nil
 }
@@ -372,7 +295,7 @@ func (cmd *CmdTool) moveFilesByPattern(srcDir, dstDir, pattern string) error {
 
 // mergeJSFiles merges JavaScript files.
 func (cmd *CmdTool) mergeJSFiles(jsDir string, isCompressed bool) (err error) {
-	jsFiles := []string{"header.js", "engine.js", "go.wasm.exec.js", "worker.message.manager.js", "game.js"}
+	jsFiles := []string{"header.js", "engine.js", "go.wasm.exec.js", "game.js"}
 	outputFile := filepath.Join(jsDir, "engine_new.js")
 
 	output, err := os.Create(outputFile)

@@ -43,9 +43,7 @@ SPX 命令工具提供以下几类命令：
 | --- | --- |
 | `buildweb` | 构建 WebAssembly (WASM) |
 | `runweb` | 启动 Web 服务器运行项目 |
-| `runwebworker` | 启动 Web Worker 版本 |
 | `exportweb` | 导出 Web 包 |
-| `exportwebworker` | 导出 Web Worker 包 |
 | `exporttemplateweb` | 导出 Web 模板包 |
 | `stopweb` | 停止 Web 服务器 |
 
@@ -215,17 +213,9 @@ spx runweb
 spx runweb --debugweb
 ```
 
-#### `runwebworker`
-
-构建并启动 Web Worker 版本。浏览器部署通常需要满足 `SharedArrayBuffer` 的跨源隔离要求，具体限制见[Web Worker 文档](../engine/web_worker_mode.md)。
-
-```bash
-spx runwebworker
-```
-
 #### `exportweb`
 
-四种 Web 导出模式都会在临时目录中完成打包，成功后发布到 `project/.builds/web`。打包失败时可以继续使用上一次导出的版本。源码目录中的模块文件和其他平台的构建产物会保留。
+三种 Web 导出模式都会在临时目录中完成打包，成功后发布到 `project/.builds/web`。打包失败时可以继续使用上一次导出的版本。源码目录中的模块文件和其他平台的构建产物会保留。
 
 ```bash
 spx exportweb
@@ -237,14 +227,6 @@ spx exportweb
 
 ```bash
 spx stopweb
-```
-
-#### `exportwebworker`
-
-导出 Web Worker 包。
-
-```bash
-spx exportwebworker
 ```
 
 #### `exporttemplateweb`
@@ -325,7 +307,7 @@ SPX 命令工具支持以下通用参数，可以与各种命令组合使用：
 | `--debugweb` | 开启 Web 调试服务 |
 | `--fullscreen` | 全屏模式 |
 | `--build <模式>` | 小游戏构建模式：`normal` 或 `fast`，默认 `normal` |
-| `--mode <模式>` | Web 构建模式：`none`、`worker` 或 `minigame`，默认 `none` |
+| `--mode <模式>` | Web 构建模式可选 `none`（默认）或 `minigame` |
 | `--movie` | 录制运行画面 |
 | `-v` | 输出详细日志 |
 

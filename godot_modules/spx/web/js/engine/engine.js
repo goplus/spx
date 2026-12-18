@@ -177,16 +177,9 @@ const Engine = (function () {
 			},
 
 			discardStartup: function (pendingModule) {
-				// Emscripten can create workers on the module argument before Godot resolves.
-				const runtime = this.rtenv;
-				const module = runtime || pendingModule;
-				try {
-					const threads = module?.['getPThread']?.();
-					threads?.['terminateAllThreads']?.();
-				} finally {
-					clearModule(this, runtime);
-					module?.['onExit']?.(1);
-				}
+				const module = this.rtenv || pendingModule;
+				clearModule(this, this.rtenv);
+				module?.['onExit']?.(1);
 			},
 
 			/**
@@ -207,9 +200,6 @@ const Engine = (function () {
 			 */
 			preloadFile: function (file, path) {
 				return preloader.preload(file, path, this.config.fileSizes[file]);
-			},
-			getPThread:function () {
-				return this.rtenv['getPThread']()
 			},
 			unpackEngineData:async function (dir, pckName, pckData) {
 				let datas = []
@@ -412,7 +402,6 @@ const Engine = (function () {
 		Engine.prototype['init'] = Engine.prototype.init;
 		Engine.prototype['discardStartup'] = Engine.prototype.discardStartup;
 		Engine.prototype['preloadFile'] = Engine.prototype.preloadFile;
-		Engine.prototype['getPThread'] = Engine.prototype.getPThread;
 		Engine.prototype['unpackEngineData'] = Engine.prototype.unpackEngineData;
 		Engine.prototype['updateAssetsData'] = Engine.prototype.updateAssetsData;
 		Engine.prototype['deleteAssetsData'] = Engine.prototype.deleteAssetsData;

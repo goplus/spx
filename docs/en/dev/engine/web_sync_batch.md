@@ -71,4 +71,4 @@ invalid batch, so checking before submission prevents false acknowledgments.
 
 ## Priorities
 
-Optimize measured hot paths first. Preserve semantics, ordering, and diagnostics before reducing bridge calls. Add representative Web benchmarks and test normal and worker modes when changing synchronization behavior.
+Optimize measured hot paths first. Preserve semantics, ordering, and diagnostics before reducing bridge calls. Add representative Web benchmarks and test the affected Web modes when changing synchronization behavior.

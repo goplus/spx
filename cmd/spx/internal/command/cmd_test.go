@@ -68,7 +68,7 @@ func TestExtraArgsString(t *testing.T) {
 		},
 		{
 			"build flags stay in CLI",
-			[]string{"--path=", "-arch", "arm64", "-tags", "custom_tag", "-target", "board", "-build", "fast", "-mode", "worker", "-o", "launcher", "-install", "-onlys", "-onlyc", "-movie"},
+			[]string{"--path=", "-arch", "arm64", "-tags", "custom_tag", "-target", "board", "-build", "fast", "-mode", "minigame", "-o", "launcher", "-install", "-onlys", "-onlyc", "-movie"},
 			nil,
 		},
 	} {

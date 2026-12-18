@@ -180,7 +180,6 @@ func TestParseRuntimeExportWebArgsDefault(t *testing.T) {
 func TestRuntimeExportWebSequence(t *testing.T) {
 	for _, tt := range []struct{ mode, command, output string }{
 		{"normal", "exportweb", "spx_web.zip"},
-		{"worker", "exportwebworker", "spx_web_worker.zip"},
 		{"minigame", "exportminigame", "spx_web_minigame.zip"},
 		{"miniprogram", "exportminiprogram", "spx_web_miniprogram.zip"},
 	} {
@@ -580,7 +579,7 @@ func TestFindExportedPack(t *testing.T) {
 }
 
 func TestRuntimeWebTemplateModes(t *testing.T) {
-	for _, mode := range []string{"normal", "worker", "minigame", "miniprogram"} {
+	for _, mode := range []string{"normal", "minigame", "miniprogram"} {
 		t.Run(mode, func(t *testing.T) {
 			runner := newRuntimeFixtureRunner(t)
 			dst := filepath.Join(os.Getenv("GOPATH"), "bin", "gdspxrt"+release.DefaultRuntimeLock().RuntimeVersion+"_web"+mode)
@@ -926,7 +925,7 @@ func simulateRuntimeCommandOutputs(workdir string, name string, args ...string) 
 			{"webi/engine.pck", "engine-pack"},
 			{"webi/engine.js", "console.log('engine');\n"},
 		}
-	case "exportweb", "exportwebworker", "exportminigame", "exportminiprogram":
+	case "exportweb", "exportminigame", "exportminiprogram":
 		files = []outputFile{
 			{"web/index.html", "<html></html>"},
 			{"web/subdir/game.js", "console.log('game');\n"},

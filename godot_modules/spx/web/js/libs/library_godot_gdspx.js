@@ -2,7 +2,6 @@
 const GodotGdspx = {
 	$GodotGdspx__deps: ['$GodotRuntime', '$GodotFS', '$GodotDisplayScreen'],
 	$GodotGdspx__postset: [
-		'Module["getPThread"] = GodotGdspx.getPThread;',
 		'Module["deleteDirFS"] = GodotGdspx.removeDir;',
 		'Module["deleteDirRecursive"] = GodotGdspx.removeDirRecursive;',
 		'Module["copyToAdapter"] = GodotGdspx.copyToAdapter;',
@@ -24,10 +23,6 @@ const GodotGdspx = {
 		gameDatas: null,
 		gameDataCallback: null,
 		requestReset: function () {},
-
-		getPThread: function () {
-			return typeof PThread !== 'undefined' ? PThread : null;
-		},
 
 		updateGameDatas: function (path, files) {
 			GodotGdspx.gameDatas = { path: path, files: files };
@@ -226,14 +221,9 @@ const GodotGdspx = {
 
 	// godot gdspx extensions
 	godot_js_spx_on_engine_start__sig: 'v',
-	godot_js_spx_on_engine_start: async function () {
+	godot_js_spx_on_engine_start: function () {
 		GodotGdspx.setContactSessionActive(true);
 		globalThis['FFI'] = null;
-		if (typeof self['initExtensionWasm'] === 'function') {
-			await self['initExtensionWasm']();
-			return;
-		}
-		GodotRuntime.error('Missing self.initExtensionWasm for gdspx web callbacks.');
 	},
 
 	godot_js_spx_on_engine_update__sig: 'vf',

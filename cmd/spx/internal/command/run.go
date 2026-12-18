@@ -61,15 +61,7 @@ func (cmd *CmdTool) RunInterpreted(pargs ...string) error {
 }
 
 func (cmd *CmdTool) RunWeb() error {
-	return runWebCommand(func() error {
-		return cmd.installRepoWebRuntime(webNormalMode)
-	}, cmd.ExportWeb, cmd.runWebServer)
-}
-
-func (cmd *CmdTool) RunWebWorker() error {
-	return runWebCommand(func() error {
-		return cmd.installRepoWebRuntime(webWorkerMode)
-	}, cmd.ExportWebWorker, cmd.runWebServer)
+	return runWebCommand(cmd.installRepoWebRuntime, cmd.ExportWeb, cmd.runWebServer)
 }
 
 func (cmd *CmdTool) StopWeb() error {
@@ -247,8 +239,8 @@ func (cmd *CmdTool) stopOrphanedWebServerByPort(processes webServerProcesses) er
 	return nil
 }
 
-func (cmd *CmdTool) installRepoWebRuntime(mode string) error {
-	if cmd.hasInstalledWebRuntimeAssets(mode) {
+func (cmd *CmdTool) installRepoWebRuntime() error {
+	if cmd.hasInstalledWebRuntimeAssets() {
 		return nil
 	}
 	spxRoot := cmd.findSpxRoot()
@@ -259,11 +251,11 @@ func (cmd *CmdTool) installRepoWebRuntime(mode string) error {
 	return util.ExecCommand(util.CommandOptions{}, "bash", scriptPath, "--web")
 }
 
-func (cmd *CmdTool) hasInstalledWebRuntimeAssets(mode string) bool {
+func (cmd *CmdTool) hasInstalledWebRuntimeAssets() bool {
 	requiredPaths := []string{
 		filepath.Join(cmd.GoBinPath, "ispx"),
 		filepath.Join(cmd.GoBinPath, "ispx.wasm"),
-		filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode),
+		filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+webNormalMode),
 	}
 	for _, requiredPath := range requiredPaths {
 		if !util.IsFileExist(requiredPath) {

@@ -373,24 +373,23 @@ func TestDispatcherPreservesCallbackPayloads(t *testing.T) {
 
 func TestWebSessionStartupAndUnlink(t *testing.T) {
 	installLinkHost(t)
-	previousCallbacks, previousHandshake := callbacks, workerHandshakeComplete
+	previousCallbacks := callbacks
 	previousSnapshot, previousGeneration := inputSnap, actionGeneration
 	previousBool, previousAxis, previousContact := actionBool, actionAxis, contactEventGeneration
 	previousKeys := keyDown
 	keyDown = map[int64]bool{}
 	actionBool, actionAxis = map[string]bool{}, map[string]float64{}
 	t.Cleanup(func() {
-		callbacks, workerHandshakeComplete = previousCallbacks, previousHandshake
+		callbacks = previousCallbacks
 		inputSnap, actionGeneration = previousSnapshot, previousGeneration
 		actionBool, actionAxis, contactEventGeneration = previousBool, previousAxis, previousContact
 		keyDown = previousKeys
 	})
-	for _, worker := range []bool{false, true} {
+	for range 2 {
 		starts := 0
 		BindCallbacks(engine.CallbackInfo{CoreCallbackInfo: engine.CoreCallbackInfo{OnEngineStart: func() { starts++ }}})
-		workerHandshakeComplete = worker
 		session := Link()
-		for _, name := range []string{"go_wasm_init", "gdspx_dispatch", "gdspx_on_contact_events"} {
+		for _, name := range []string{"gdspx_dispatch", "gdspx_on_contact_events"} {
 			if js.Global().Get(name).Type() != js.TypeFunction {
 				t.Fatalf("Link did not register %s", name)
 			}
@@ -417,12 +416,8 @@ func TestWebSessionStartupAndUnlink(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatal("session did not signal readiness")
 		}
-		want := 0
-		if !worker {
-			want = 1
-		}
-		if starts != want {
-			t.Fatalf("worker=%v: start calls=%d, want %d", worker, starts, want)
+		if starts != 1 {
+			t.Fatalf("start calls=%d, want 1", starts)
 		}
 		select {
 		case <-done:
@@ -430,13 +425,6 @@ func TestWebSessionStartupAndUnlink(t *testing.T) {
 		default:
 		}
 		finish()
-		if workerHandshakeComplete {
-			t.Fatal("unlink retained worker handshake state")
-		}
-	}
-	goWasmInit(js.Undefined(), nil)
-	if !workerHandshakeComplete {
-		t.Fatal("worker initialization did not record the handshake")
 	}
 }
 

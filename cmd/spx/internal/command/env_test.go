@@ -307,13 +307,11 @@ func TestShouldReimport(t *testing.T) {
 		{name: "skips buildweb", cmdName: "buildweb", want: false},
 		{name: "reimports web template export", cmdName: "exporttemplateweb", want: true},
 		{name: "skips exportweb", cmdName: "exportweb", want: false},
-		{name: "skips exportwebworker", cmdName: "exportwebworker", want: false},
 		{name: "skips exportminigame", cmdName: "exportminigame", want: false},
 		{name: "skips exportminiprogram", cmdName: "exportminiprogram", want: false},
 		{name: "skips native runtime", cmdName: "runnative", want: false},
 		{name: "skips interpreted runtime", cmdName: "run", want: false},
 		{name: "skips web runtime", cmdName: "runweb", want: false},
-		{name: "skips worker runtime", cmdName: "runwebworker", want: false},
 		{name: "skips when cache exists", cmdName: "exporttemplateweb", cacheExists: true, want: false},
 	}
 

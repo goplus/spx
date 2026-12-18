@@ -191,11 +191,7 @@ func buildEngineTemplate(buildEnv buildEnvironment, commandEnv map[string]string
 			return fmt.Errorf("resolve Emscripten build environment: %w", err)
 		}
 		commandEnv = mergeStringMaps(commandEnv, emsdkExports)
-		webArgs := []string{"platform=web", "target=template_release"}
-		webArgs = append(webArgs, "threads="+plan.WebThreads)
-		if plan.WebProxyToPThread {
-			webArgs = append(webArgs, "proxy_to_pthread=true")
-		}
+		webArgs := []string{"platform=web", "target=template_release", "threads=no"}
 		if plan.WebLinkOptimize != nil {
 			webArgs = append(webArgs, fmt.Sprintf("web_link_optimize=%t", *plan.WebLinkOptimize))
 		}
@@ -204,7 +200,7 @@ func buildEngineTemplate(buildEnv buildEnvironment, commandEnv map[string]string
 		if err := runLockedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, sconsCommand, webArgs...); err != nil {
 			return err
 		}
-		srcZip := filepath.Join(buildEnv.EngineDir, "bin", "godot.web.template_release.wasm32"+plan.WebThreadSuffix+".zip")
+		srcZip := filepath.Join(buildEnv.EngineDir, "bin", "godot.web.template_release.wasm32.nothreads.zip")
 		if err := waitForNonEmptyFile(srcZip, 5*time.Second); err != nil {
 			return err
 		}

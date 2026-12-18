@@ -80,18 +80,9 @@ func TestBuildShellPlanShellExportsRoundTrip(t *testing.T) {
 			},
 		},
 		{
-			name: "web-normal",
-			plan: BuildShellPlan{Target: "template", Platform: "web", WebThreads: "no", WebThreadSuffix: ".nothreads", WebCachedTemplateZip: quoted},
-			want: map[string]string{
-				"WEB_THREADS": "no", "WEB_THREAD_SUFFIX": ".nothreads", "WEB_CACHED_TEMPLATE_ZIP": quoted, "WEB_PROXY_TO_PTHREAD": "false",
-			},
-		},
-		{
-			name: "web-worker",
-			plan: BuildShellPlan{Target: "template", Platform: "web", WebThreads: "yes", WebProxyToPThread: true, WebCachedTemplateZip: quoted},
-			want: map[string]string{
-				"WEB_THREADS": "yes", "WEB_THREAD_SUFFIX": "", "WEB_CACHED_TEMPLATE_ZIP": quoted, "WEB_PROXY_TO_PTHREAD": "true",
-			},
+			name: "web",
+			plan: BuildShellPlan{Target: "template", Platform: "web", WebCachedTemplateZip: quoted},
+			want: map[string]string{"WEB_CACHED_TEMPLATE_ZIP": quoted},
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,7 +98,7 @@ func TestBuildShellPlanShellExportsRoundTrip(t *testing.T) {
 				"TEMPLATE_SCONS_PLATFORM", "TEMPLATE_SOURCE", "TEMPLATE_DESTINATION", "TEMPLATE_POST_DIR",
 				"TEMPLATE_SCONS_COMMAND_COUNT", "TEMPLATE_SCONS_COMMAND_0", "TEMPLATE_SCONS_COMMAND_1", "TEMPLATE_SCONS_COMMAND_2", "TEMPLATE_SCONS_COMMAND_3",
 				"TEMPLATE_POST_COMMAND_COUNT", "TEMPLATE_POST_COMMAND_0", "TEMPLATE_POST_COMMAND_1", "TEMPLATE_POST_COMMAND_2", "TEMPLATE_POST_COMMAND_3",
-				"WEB_THREADS", "WEB_THREAD_SUFFIX", "WEB_CACHED_TEMPLATE_ZIP", "WEB_PROXY_TO_PTHREAD",
+				"WEB_CACHED_TEMPLATE_ZIP",
 			}
 			var probe strings.Builder
 			for _, key := range keys {
@@ -197,7 +188,7 @@ func TestParseEnvExportEngineBuildShellArgs(t *testing.T) {
 		{name: "host editor", args: []string{"--target", "editor"}, want: BuildConfig{Target: "editor"}},
 		{name: "desktop template", args: []string{"--target", "template", "--platform", "macos"}, want: BuildConfig{Target: "template", Platform: "macos"}},
 		{name: "web default", args: []string{"--target", "template", "--platform", "web"}, want: BuildConfig{Target: "template", Platform: "web", Mode: "normal"}},
-		{name: "web editor explicit mode", args: []string{"--target", "editor", "--platform", "web", "--mode", "worker"}, want: BuildConfig{Target: "editor", Platform: "web", Mode: "worker"}},
+		{name: "web editor explicit mode", args: []string{"--target", "editor", "--platform", "web", "--mode", "minigame"}, want: BuildConfig{Target: "editor", Platform: "web", Mode: "minigame"}},
 		{name: "missing target before platform", args: []string{"--platform", "invalid", "--mode", "invalid"}, message: "unsupported build target: "},
 		{name: "target before platform", args: []string{"--target", "invalid", "--platform", "invalid", "--mode", "invalid"}, message: "unsupported build target: invalid"},
 		{name: "platform before mode", args: []string{"--target", "template", "--platform", "invalid", "--mode", "invalid"}, message: "unsupported platform: invalid"},
@@ -230,7 +221,7 @@ func TestResolveEngineBuildShellPlanTreatsWebEditorAsTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve Web editor build plan: %v", err)
 	}
-	if plan.Target != "template" || plan.WebThreads != "no" {
+	if plan.Target != "template" || plan.WebCachedTemplateZip == "" {
 		t.Fatalf("Web editor build plan = %#v, want normal template plan", plan)
 	}
 }
@@ -246,7 +237,7 @@ func TestResolveEngineBuildShellPlanTreatsEnvironmentWebEditorAsTemplate(t *test
 	if err != nil {
 		t.Fatalf("resolve environment-selected Web editor build plan: %v", err)
 	}
-	if plan.Target != "template" || plan.Platform != "web" || plan.WebThreads != "no" {
+	if plan.Target != "template" || plan.Platform != "web" || plan.WebCachedTemplateZip == "" {
 		t.Fatalf("environment-selected Web editor build plan = %#v, want normal Web template plan", plan)
 	}
 }
@@ -352,26 +343,14 @@ func TestResolveEngineBuildShellPlanEditorUsesHostArtifactNames(t *testing.T) {
 	}
 }
 
-func TestWebBuildModeDefaultsAndThreading(t *testing.T) {
-	for _, tt := range []struct {
-		mode, threads, suffix string
-		proxy                 bool
-	}{
-		{"", "no", ".nothreads", false},
-		{"normal", "no", ".nothreads", false},
-		{"worker", "yes", "", true},
-		{"minigame", "no", ".nothreads", false},
-		{"miniprogram", "no", ".nothreads", false},
-	} {
-		t.Run(tt.mode, func(t *testing.T) {
+func TestWebBuildModesShareCachedTemplate(t *testing.T) {
+	for _, mode := range []string{"", "normal", "minigame", "miniprogram"} {
+		t.Run(mode, func(t *testing.T) {
 			plan, err := resolveEngineBuildShellPlan(buildEnvironment{GoPath: "go", Version: "test"}, BuildConfig{
-				Target: "template", Platform: "web", Mode: tt.mode,
+				Target: "template", Platform: "web", Mode: mode,
 			})
 			if err != nil {
 				t.Fatal(err)
-			}
-			if plan.WebThreads != tt.threads || plan.WebProxyToPThread != tt.proxy || plan.WebThreadSuffix != tt.suffix {
-				t.Fatalf("unexpected threading: %#v", plan)
 			}
 			if want := filepath.Join("go", "bin", "gdspxtest_webpack.zip"); plan.WebCachedTemplateZip != want {
 				t.Fatalf("cached template = %q, want %q", plan.WebCachedTemplateZip, want)
