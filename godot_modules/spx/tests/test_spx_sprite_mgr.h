@@ -1534,6 +1534,85 @@ TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Color sensing ignores t
 	ERR_PRINT_ON;
 }
 
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Pixel and alpha sensing clip opaque overlap to the stage") {
+	set_stage_limits(-10, 10, -10, 10);
+	const GdObj a = manager->create_bare_sprite(Vector2());
+	const GdObj b = manager->create_bare_sprite(Vector2());
+	set_solid(a, Color(1, 0, 0));
+	set_solid(b, Color(0, 1, 0));
+	auto check_at = [&](Vector2 p_center, bool p_expected) {
+		manager->set_position(a, p_center);
+		manager->set_position(b, p_center);
+		CHECK(manager->check_collision_with_sprite(a, b, 0.5, true) == p_expected);
+		CHECK(manager->check_collision_by_alpha(a, 0.5) == p_expected);
+	};
+	check_at(Vector2(), true);
+	// An 8x8 costume centered at 14 still samples the endpoint at 10.
+	for (Vector2 axis : { Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1) }) {
+		check_at(axis * 14, true);
+		check_at(axis * 15, false);
+	}
+
+	// Both bounds straddle the right edge. Only the opaque strip moves.
+	for (int column : { 6, 0 }) {
+		Ref<Image> strip = Image::create_empty(8, 8, false, Image::FORMAT_RGBA8);
+		strip->fill(Color(0, 0, 0, 0));
+		strip->fill_rect(Rect2i(column, 0, 2, 8), Color(0, 1, 0));
+		set_texture(b, SpxImageTexture::create_from_image(strip));
+		check_at(Vector2(10, 0), column == 0);
+	}
+	set_stage_limits(0, 0, 0, 0);
+	check_at(Vector2(30, 0), true);
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Pixel sensing follows world limits beyond the camera view") {
+	set_stage_limits(-100000, 100000, -100000, 100000);
+	const Rect2 view = scene.engine->get_camera()->get_global_camera_rect();
+	const int x = (int)Math::ceil(view.get_end().x) + 32;
+	REQUIRE(x + 4 < 100000);
+	const GdObj a = manager->create_bare_sprite(Vector2(x, 0));
+	const GdObj b = manager->create_bare_sprite(Vector2(x, 0));
+	set_solid(a, Color(1, 0, 0));
+	set_solid(b, Color(0, 1, 0));
+	CHECK(manager->check_collision_with_sprite(a, b, 0.5, true));
+	CHECK(manager->check_collision_by_alpha(a, 0.5));
+}
+
+TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Stage clipping preserves the overlap grid for serial and tiled pixel sensing") {
+	manager->set_pixel_collision_sampling_step(4);
+	const GdObj a = manager->create_bare_sprite(Vector2(128, -128));
+	const GdObj b = manager->create_bare_sprite(Vector2(128, -128));
+	set_solid(a, Color(1, 0, 0), 256, 256);
+	manager->get_sprite(b)->get_anim2d()->set_texture_filter(CanvasItem::TEXTURE_FILTER_NEAREST);
+	// The overlap starts at (0, 0). Integer samples 196 and 198 map to texels
+	// 195 and 197 respectively. Only 196 lies on the original step-four grid.
+	for (int texel : { 195, 197 }) {
+		Ref<Image> image = Image::create_empty(256, 256, false, Image::FORMAT_RGBA8);
+		image->fill(Color(0, 0, 0, 0));
+		image->set_pixel(texel, texel, Color(0, 1, 0));
+		set_texture(b, SpxImageTexture::create_from_image(image));
+		// One tile, then four tiles with the same target in the last tile.
+		for (int start : { 130, 2 }) {
+			set_stage_limits(start, 256, start, 256);
+			CHECK(manager->check_collision_with_sprite(a, b, 0.5, true) == (texel == 195));
+			CHECK(manager->check_collision_by_alpha(a, 0.5) == (texel == 195));
+		}
+	}
+
+	// The sprites overlap, but the entire overlap lies outside the stage.
+	set_solid(b, Color(0, 1, 0), 256, 256);
+	set_stage_limits(300, 400, 300, 400);
+	CHECK_FALSE(manager->check_collision_with_sprite(a, b, 0.5, true));
+	CHECK_FALSE(manager->check_collision_by_alpha(a, 0.5));
+
+	// No overlap-grid point survives. Color sensing still starts at the clipped corner.
+	set_stage_limits(2, 3, 2, 3);
+	CHECK_FALSE(manager->check_collision_with_sprite(a, b, 0.5, true));
+	ERR_PRINT_OFF;
+	CHECK(manager->check_collision_by_color(a, Color(0, 1, 0), 0.01, 0.5));
+	ERR_PRINT_ON;
+}
+
 TEST_CASE_FIXTURE(PixelSensingFixture, "[SceneTree][SPX] Large scaled costumes can exceed the worker tile count") {
 	const GdObj a = manager->create_bare_sprite(Vector2());
 	const GdObj b = manager->create_bare_sprite(Vector2());
@@ -1841,6 +1920,20 @@ struct PixelTouchFixture : PixelSensingFixture {
 	}
 };
 
+TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Stage clipping leaves trigger and body geometry outside the stage intact") {
+	set_stage_limits(-10, 10, -10, 10);
+	const GdObj a = solid_sprite(Vector2(30, 0));
+	const GdObj b = solid_sprite(Vector2(32, 0));
+	for (GdObj id : { a, b }) {
+		manager->set_trigger_rect(id, Vector2(), Vector2(8, 8));
+		manager->set_collider_rect(id, Vector2(), Vector2(8, 8));
+	}
+	scene.engine->get_physics()->set_collision_system_type(false);
+	CHECK(manager->check_collision_with_sprite(a, b, 0.5, false));
+	CHECK(manager->check_collision(a, b, false, false));
+	CHECK_FALSE(manager->check_collision_with_sprite(a, b, 0.5, true));
+}
+
 TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel event candidates use visuals and directed notification filters") {
 	auto *physics = scene.engine->get_physics();
 	CHECK(physics->is_collision_by_pixel);
@@ -1888,6 +1981,22 @@ TEST_CASE_FIXTURE(PixelTouchFixture, "[SceneTree][SPX] Pixel event candidates us
 	manager->on_trigger_exit(a, b);
 	update();
 	CHECK(exits.is_empty());
+	CHECK(enters.size() == 1);
+
+	// Keep the pair overlapping while both sprites leave and reenter the stage.
+	clear_events();
+	set_stage_limits(-10, 10, -10, 10);
+	manager->set_position(a, Vector2(20, 0));
+	manager->set_position(b, Vector2(22, 0));
+	update();
+	update();
+	CHECK(exits.size() == 1);
+	CHECK(enters.is_empty());
+	manager->set_position(a, Vector2());
+	manager->set_position(b, Vector2(2, 0));
+	update();
+	update();
+	CHECK(exits.size() == 1);
 	CHECK(enters.size() == 1);
 
 	clear_events();
