@@ -27,15 +27,11 @@ class GameRunner {
         this.recordingOnGameStart = config.recordingOnGameStart || false
         this.autoDownloadRecordedVideo = config.autoDownloadRecordedVideo || false
         this.taskTail = Promise.resolve();
-        this.workerMode = EnginePackMode == "worker"
         this.minigameMode = EnginePackMode == "minigame"
-        this.miniprogramMode = EnginePackMode == "miniprogram"
-        this.normalMode = !this.workerMode && !this.minigameMode && !this.miniprogramMode
+        this.normalMode = EnginePackMode == "normal"
         this.go = null
 
         profiler.enabled = this.useProfiler;
-
-        this.workerMessageManager = new globalThis.WorkerMessageManager();
 
         this.pendingStops = 0;
         this.gameLifecycle = null;
@@ -160,10 +156,6 @@ class GameRunner {
         }
     }
 
-    callWorkerFunction(name, ...args) {
-        this.workerMessageManager.callWorkerFunction(name, ...args)
-    }
-
     enqueue(task) {
         const result = this.taskTail.then(() => task());
         this.taskTail = result;
@@ -193,7 +185,7 @@ class GameRunner {
         }
 
         const engineReady = profiler.profile('loadEngineWasm', () => this.loadEngineWasm());
-        const logicReady = !this.workerMode && !this.minigameMode && !this.go
+        const logicReady = !this.minigameMode && !this.go
             ? this.fetchAsset(this.wasmURL('ispx.wasm')) : null;
         const packReady = this.fetchAsset(this.assetURLs[this.packName]).then(response => response.arrayBuffer());
         // Handle early rejections until these downloads are awaited.
@@ -230,7 +222,7 @@ class GameRunner {
                 engine.unpackEngineData(this.persistentPath, this.packName, data)));
 
             this.onProgress(0.7);
-            await profiler.profile('initRuntime', () => this.initRuntime(engine));
+            await profiler.profile('initRuntime', () => this.initRuntime());
 
             this.onProgress(0.8);
             await profiler.profile('engine.start', () => engine.start({ args, canvas: this.canvas }));
@@ -257,7 +249,6 @@ class GameRunner {
     }
 
     bindRuntimeCallbacks() {
-        window.go_wasm_init = function () { }
         window.gdspx_dispatch = function () { }
         const callbacks = new GdspxFuncs();
         const names = Object.getOwnPropertyNames(Object.getPrototypeOf(callbacks));
@@ -272,18 +263,12 @@ class GameRunner {
         if (this.minigameMode) {
             GameGlobal.engine = engine;
             godotSdk.set_engine(engine);
-        } else if (this.workerMode) {
-            return;
         } else {
             await this.startLogicWasm(logicReady);
         }
-        self.initExtensionWasm = function () { }
     }
 
-    async initRuntime(engine) {
-        if (this.workerMode) {
-            this.workerMessageManager.bindMainThreadCallbacks(engine)
-        }
+    async initRuntime() {
         if (this.minigameMode) {
             globalThis.FFI = self;
             await this.startLogicWasm();
@@ -339,12 +324,8 @@ class GameRunner {
                 nonAssetFiles[path] = new Uint8Array(file.content);
             }
         }
-        if (!this.workerMode) {
-            const result = window.ispx_build(nonAssetFiles);
-            if (result instanceof Error) throw result;
-        } else {
-            this.nonAssetFiles = nonAssetFiles;
-        }
+        const result = window.ispx_build(nonAssetFiles);
+        if (result instanceof Error) throw result;
     }
 
     async startGame(inputSession) {
@@ -369,17 +350,11 @@ class GameRunner {
     }
 
     async runProject(engine, inputSession) {
-        if (this.workerMode) {
-            const threads = engine.getPThread()
-            this.workerMessageManager.setPThreads(threads)
-            this.workerMessageManager.callWorkerProjectDataUpdate(this.nonAssetFiles, this.assetURLs)
-        } else {
-            Module = engine.rtenv;
-            globalThis.FFI = self;
-            const result = window.ispx_start(inputSession);
-            if (result instanceof Error) throw result;
-            await this.waitInputSessionStarted(inputSession)
-        }
+        Module = engine.rtenv;
+        globalThis.FFI = self;
+        const result = window.ispx_start(inputSession);
+        if (result instanceof Error) throw result;
+        await this.waitInputSessionStarted(inputSession)
     }
 
     async stopGame(finishRecording, beforeStop = null) {

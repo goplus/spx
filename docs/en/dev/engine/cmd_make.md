@@ -56,7 +56,7 @@ Use `setup` and `setup-web` when prebuilt locked assets are sufficient. Use `dev
 | `DEMO_INDEX` | `3` | Tutorial selected by demo commands. |
 | `PORT` | `8106` | Port used by Web demo commands. |
 
-Valid `MODE` values are `normal`, `worker`, `minigame`, and `miniprogram`. Keep the same mode through setup, build, run, and export steps so the Web template and runtime match.
+Valid `MODE` values are `normal`, `minigame`, and `miniprogram`. Keep the same mode through setup, build, run, and export steps so the Web template and runtime match.
 
 `GODOT_SRC` and `SPX_MODULE_SRC` may be absolute or relative paths. Relative paths are resolved from the SPX repository root. Prefer an absolute `GODOT_SRC` when using a Godot checkout outside this repository. Normally leave `SPX_MODULE_SRC` at its default so the repository-owned external module and its build profile remain the single module source.
 
@@ -90,8 +90,8 @@ spx run --path tutorial/00-Hello
 ### Web development
 
 ```sh
-make setup-web MODE=worker
-make runwebworker DEMO_INDEX=2
+make setup-web MODE=normal
+make runweb DEMO_INDEX=2
 ```
 
 Local builds and ordinary CI inherit `web_link_optimize=no` from `godot_modules/spx/spx_scons_profile.json`, using fast linking by default. Enable full optimization when measuring artifact size, loading speed, or runtime performance:
@@ -144,14 +144,14 @@ Direct `buildctl` calls are intended for CI, build-system maintenance, and debug
 make buildctl
 
 ./.bin/buildctl setup host --published-runtime
-./.bin/buildctl setup web --mode worker
+./.bin/buildctl setup web --mode normal
 ./.bin/buildctl setup full --mode normal
 ./.bin/buildctl doctor
 
 ./.bin/buildctl build dev --mode normal
 ./.bin/buildctl build editor
 ./.bin/buildctl build desktop
-./.bin/buildctl build web --mode worker
+./.bin/buildctl build web --mode normal
 ./.bin/buildctl build android
 ./.bin/buildctl build ios
 ```
@@ -167,7 +167,6 @@ make run DEMO_INDEX=2
 make runnative DEMO_INDEX=2
 make rune DEMO_INDEX=2
 make runweb DEMO_INDEX=2 PORT=8106
-make runwebworker DEMO_INDEX=2 PORT=8106
 
 make export-pack
 make export-web MODE=normal

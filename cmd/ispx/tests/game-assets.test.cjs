@@ -36,7 +36,6 @@ function newRunner() {
         Features: {},
         EnginePackMode: 'normal',
         LOG_LEVEL_VERBOSE: 1,
-        WorkerMessageManager: class {},
         FS: fs,
         GodotFS: { ENOENT: 44 },
         GodotRuntime: { error() {} },

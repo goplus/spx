@@ -555,7 +555,6 @@ func TestDownloadWebModeAssetNames(t *testing.T) {
 	for _, tt := range []struct{ mode, release, cached string }{
 		{"", "web.zip", "gdspxtest_webpack.zip"},
 		{"normal", "web.zip", "gdspxtest_webpack.zip"},
-		{"worker", "web-worker.zip", "gdspxtest_webworker.zip"},
 		{"minigame", "web-minigame.zip", "gdspxtest_webminigame.zip"},
 		{"miniprogram", "web-miniprogram.zip", "gdspxtest_webminiprogram.zip"},
 	} {

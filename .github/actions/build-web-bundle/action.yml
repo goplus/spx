@@ -2,7 +2,7 @@ name: Build Web bundle
 description: Prepare Web assets and export the official base-profile bundle.
 inputs:
   web-mode:
-    description: 'Web runtime mode: normal, worker, minigame, or miniprogram'
+    description: 'Web runtime mode: normal, minigame, or miniprogram'
     required: false
     default: 'normal'
   engine-asset-dir:

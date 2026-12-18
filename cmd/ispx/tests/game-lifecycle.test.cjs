@@ -21,7 +21,6 @@ function newRunner(overrides = {}) {
         EnginePackMode: 'normal',
         LOG_LEVEL_VERBOSE: 1,
         profiler: {},
-        WorkerMessageManager: class {},
         ...overrides,
     }
     context.window = context

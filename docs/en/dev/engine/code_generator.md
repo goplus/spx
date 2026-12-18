@@ -16,7 +16,7 @@ make generate
 1. Collect marked public methods from the SPX manager headers.
 2. Prepare and preprocess the source C interface header in memory, then parse its AST.
 3. Derive names, types, static call targets, and array directions from the declarations.
-4. Render native Go, engine-facing, C++, Web JavaScript, and worker templates.
+4. Render native Go, engine-facing, C++, and Web JavaScript templates.
 5. Format and validate all generated files in a shared output plan.
 6. Commit the completed plan, then compile the affected targets as a separate validation step.
 
@@ -46,8 +46,7 @@ Generated output includes:
 - Web/WASM bridge methods;
 - engine implementation and synchronization wrappers;
 - exported Go API adapters;
-- Godot C++ and injected JavaScript glue;
-- Web Worker wrappers.
+- Godot C++ and injected JavaScript glue.
 
 Files containing `.gen.` in their names and generator-owned bridge sections must not be edited manually.
 
@@ -131,7 +130,7 @@ Unsupported array types require generated conversion code. Prefer conversion at 
 
 ## 7. Troubleshooting
 
-If a method is missing, confirm that its declaration is exported and discovered. If it is absent from the parsed model, inspect AST collection and build constraints. If module output is unchanged, verify `SPX_MODULE_SRC`. If only Web fails, compare the generated ABI signature, JavaScript marshalling, and worker wrapper with the native path.
+If a method is missing, confirm that its declaration is exported and discovered. If it is absent from the parsed model, inspect AST collection and build constraints. If module output is unchanged, verify `SPX_MODULE_SRC`. If only Web fails, compare the generated ABI signature and JavaScript marshalling with the native path.
 
 For stale generated files, check the selected SPX module directory and regenerate before debugging hand-written callers. Binding generation uses `SPX_MODULE_SRC` independently of the Godot checkout and Web build mode.
 

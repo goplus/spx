@@ -123,7 +123,7 @@ class AssemblyTest(unittest.TestCase):
         for name in products:
             self.write(f"artifacts/products/{name}", f"contents of {name}")
         self.run_assembly()
-        self.assertEqual(Path("output").read_text(), "product_count=5\n")
+        self.assertEqual(Path("output").read_text(), "product_count=4\n")
         self.assertEqual(Path("dist/product/SHA256SUMS").read_text(), self.checksums(Path("dist/product")))
         self.assertEqual(Path("dist/runtime/SHA256SUMS").read_text(), self.checksums(Path("dist/runtime")))
         generation, = [args for args in self.calls if "--output" in args]

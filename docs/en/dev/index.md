@@ -22,7 +22,6 @@ This directory contains development documentation for SPX users and engine contr
 - [Coordinate systems and the Godot boundary](engine/coordinate_system.md)
 - [Physics API design](engine/physic_api.md)
 - [Web platform modes](engine/web.md)
-- [Web Worker mode](engine/web_worker_mode.md)
 - [Web batch synchronization](engine/web_sync_batch.md)
 - [Web capture integration](engine/web_capture.md)
 - [Input recording and replay](engine/input_replay.md)

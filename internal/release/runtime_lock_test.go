@@ -51,8 +51,8 @@ func TestDefaultRuntimeLock(t *testing.T) {
 	if !slices.IsSorted(lock.RequiredAssets) {
 		t.Fatalf("required assets are not sorted: %v", lock.RequiredAssets)
 	}
-	if len(lock.RequiredAssets) != 18 {
-		t.Fatalf("required asset count = %d, want 18", len(lock.RequiredAssets))
+	if len(lock.RequiredAssets) != 17 {
+		t.Fatalf("required asset count = %d, want 17", len(lock.RequiredAssets))
 	}
 	if !slices.Contains(lock.RequiredAssets, RuntimeAssetZipName) {
 		t.Fatalf("required assets do not include %q", RuntimeAssetZipName)

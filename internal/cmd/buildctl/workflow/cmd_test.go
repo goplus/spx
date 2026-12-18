@@ -162,7 +162,7 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 		{BuildConfig{Target: "unknown"}, "unsupported build target: unknown"},
 		{BuildConfig{Target: "dev", Mode: "unknown"}, "unsupported web-mode: unknown"},
 		{BuildConfig{Target: "web", Mode: "unknown"}, "unsupported web-mode: unknown"},
-		{BuildConfig{Target: "editor", Mode: "worker"}, "--mode is only supported by build dev and build web"},
+		{BuildConfig{Target: "editor", Mode: "minigame"}, "--mode is only supported by build dev and build web"},
 		{BuildConfig{Target: "desktop", Mode: "normal"}, "--mode is only supported by build dev and build web"},
 		{BuildConfig{Target: "android", WebLinkOptimize: &unoptimized}, "--web-link-optimize is only supported by build dev and build web"},
 		{BuildConfig{Target: "ios", WebLinkOptimize: &optimized}, "--web-link-optimize is only supported by build dev and build web"},
@@ -180,11 +180,11 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 }
 
 func TestParseWorkflowRunDemoArgs(t *testing.T) {
-	cfg, err := parseWorkflowRunDemoArgs([]string{"--demo-index", "2", "--mode", "web-worker", "--port", "8123", "--movie", "true"})
+	cfg, err := parseWorkflowRunDemoArgs([]string{"--demo-index", "2", "--mode", "web", "--port", "8123", "--movie", "true"})
 	if err != nil {
 		t.Fatalf("parseWorkflowRunDemoArgs returned error: %v", err)
 	}
-	if cfg.demoIndex != 2 || cfg.mode != "web-worker" || cfg.port != 8123 || cfg.movie != "true" {
+	if cfg.demoIndex != 2 || cfg.mode != "web" || cfg.port != 8123 || cfg.movie != "true" {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 }
@@ -272,41 +272,30 @@ func TestRunDemoWorkflowNative(t *testing.T) {
 }
 
 func TestRunDemoWorkflowWeb(t *testing.T) {
-	for _, tt := range []struct {
-		mode, command string
-		port          int
-		serverArg     string
-	}{
-		{"web-worker", "runwebworker", 8123, "-serveraddr=:8123"},
-		{"web", "runweb", 8105, "-serveraddr=:8105"},
-	} {
-		t.Run(tt.mode, func(t *testing.T) {
-			runner := &recordingRunner{demos: []string{"tutorial/00-Hello"}}
-			err := runDemoWorkflow(workflowRunDemoConfig{
-				demoIndex: 1,
-				mode:      tt.mode,
-				movie:     "false",
-				port:      tt.port,
-			}, runner)
-			if err != nil {
-				t.Fatalf("runDemoWorkflow returned error: %v", err)
-			}
-			expectedScripts := []recordedCall{
-				{script: "cmd/spx/install.sh", args: []string{"--web", "--no-embed-runtime"}},
-			}
-			if !reflect.DeepEqual(runner.calls, expectedScripts) {
-				t.Fatalf("unexpected script calls: %#v", runner.calls)
-			}
-			expectedCommands := []recordedCommand{
-				{dir: "tutorial/00-Hello", name: "spx", args: []string{tt.command, tt.serverArg}},
-			}
-			if !reflect.DeepEqual(runner.commands, expectedCommands) {
-				t.Fatalf("unexpected commands: %#v", runner.commands)
-			}
-			if runner.stopCalls != 0 {
-				t.Fatalf("unexpected stopCalls: %d", runner.stopCalls)
-			}
-		})
+	runner := &recordingRunner{demos: []string{"tutorial/00-Hello"}}
+	err := runDemoWorkflow(workflowRunDemoConfig{
+		demoIndex: 1,
+		mode:      "web",
+		movie:     "false",
+		port:      8105,
+	}, runner)
+	if err != nil {
+		t.Fatalf("runDemoWorkflow returned error: %v", err)
+	}
+	expectedScripts := []recordedCall{
+		{script: "cmd/spx/install.sh", args: []string{"--web", "--no-embed-runtime"}},
+	}
+	if !reflect.DeepEqual(runner.calls, expectedScripts) {
+		t.Fatalf("unexpected script calls: %#v", runner.calls)
+	}
+	expectedCommands := []recordedCommand{
+		{dir: "tutorial/00-Hello", name: "spx", args: []string{"runweb", "-serveraddr=:8105"}},
+	}
+	if !reflect.DeepEqual(runner.commands, expectedCommands) {
+		t.Fatalf("unexpected commands: %#v", runner.commands)
+	}
+	if runner.stopCalls != 0 {
+		t.Fatalf("unexpected stopCalls: %d", runner.stopCalls)
 	}
 }
 
@@ -389,9 +378,9 @@ func TestWorkflowEntryPointCommands(t *testing.T) {
 
 func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 	failure := errors.New("fixture failure")
-	for _, mode := range []string{"editor", "rune", "unknown", "web-worker"} {
+	for _, mode := range []string{"editor", "rune", "unknown", "web"} {
 		runner := &recordingRunner{demos: []string{"tutorial/first"}}
-		if mode == "web-worker" {
+		if mode == "web" {
 			runner.scriptErr = failure
 		}
 		err := runDemoWorkflow(workflowRunDemoConfig{demoIndex: 1, mode: mode, movie: "true"}, runner)
@@ -400,7 +389,7 @@ func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), "unsupported demo mode") {
 				t.Fatalf("unknown mode = %v", err)
 			}
-		case "web-worker":
+		case "web":
 			if !errors.Is(err, failure) || len(runner.commands) != 0 {
 				t.Fatalf("web failure = %v, commands = %v", err, runner.commands)
 			}

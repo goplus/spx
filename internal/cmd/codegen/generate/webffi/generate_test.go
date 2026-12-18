@@ -94,19 +94,6 @@ typedef struct {
 	require.True(t, os.IsNotExist(err), "invalid ABI published a partial dispatcher")
 }
 
-func TestWorkerExposesOnlyCallbackDispatcher(t *testing.T) {
-	root := t.TempDir()
-	generation := &Generator{Output: &common.OutputPlan{}}
-	require.NoError(t, generation.renderWorker(filepath.Join(root, "internal", "cmd", "codegen")))
-	require.NoError(t, generation.Output.Commit())
-	body, err := os.ReadFile(filepath.Join(root, "cmd", "spx", "template", "platform", "webworker", "worker.wrap.gen.js"))
-	require.NoError(t, err)
-	source := string(body)
-	require.Contains(t, source, `goBridge.getGoFunction("gdspx_dispatch")`)
-	require.Equal(t, 1, strings.Count(source, "goBridge.getGoFunction("))
-	require.NotContains(t, source, "gdspx_on_")
-}
-
 func TestJSFunctionArgsFlattensGdObj(t *testing.T) {
 	function := &clang.TypedefFunction{
 		Name: "GDExtensionSpxPhysicsCheckTouchedStageBoundaries",
@@ -460,7 +447,6 @@ func TestRepositoryWebBridgeKeepsCrossCompilationABIStable(t *testing.T) {
 	library := read("godot_modules", "spx", "web", "js", "libs", "library_godot_gdspx.js")
 	require.Contains(t, library, "globalThis['FFI']")
 	require.Contains(t, library, "globalThis['GdspxFlushDeferredFrees']()")
-	require.Contains(t, library, "self['initExtensionWasm']()")
 	require.NotContains(t, library, "FFI.gdspx_dispatch")
 
 	audioLibrary := read("godot_modules", "spx", "web", "js", "libs", "library_godot_audio.js")

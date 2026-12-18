@@ -37,7 +37,7 @@ import (
 
 func TestSetupWebBundleInstallsOnce(t *testing.T) {
 	for _, source := range []string{"same-run", "published"} {
-		for _, mode := range []string{"normal", "worker", "minigame", "miniprogram"} {
+		for _, mode := range []string{"normal", "minigame", "miniprogram"} {
 			t.Run(source+"/"+mode, func(t *testing.T) {
 				root, assets := newWebBundleFixture(t)
 				requests := serveWebBundleAssets(t, assets)

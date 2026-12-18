@@ -106,7 +106,7 @@ func TestValidateBuildLauncherArgs(t *testing.T) {
 		{name: "tags", args: ExtraArgs{Tags: "custom_tag"}},
 		{name: "servermode", args: ExtraArgs{ServerMode: true}},
 		{name: "build", args: ExtraArgs{Build: "fast"}},
-		{name: "mode", args: ExtraArgs{Mode: "worker"}},
+		{name: "mode", args: ExtraArgs{Mode: "minigame"}},
 		{name: "target", args: ExtraArgs{Target: "web"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {

@@ -60,7 +60,7 @@ func parseSetupCommandArgs(args []string) (setupConfig, error) {
 	cfg := setupConfig{target: args[0]}
 	fs := flag.NewFlagSet("setup "+cfg.target, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfg.mode, "mode", "", "Web mode: normal, worker, minigame, or miniprogram")
+	fs.StringVar(&cfg.mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
 	fs.StringVar(&cfg.assetDir, "asset-dir", "", "Read engine assets from a local workflow artifact directory")
 	fs.BoolVar(&cfg.publishedRuntime, "published-runtime", false, "Install the locked runtime pack from its published release")
 	fs.BoolVar(&cfg.exportBundle, "export-bundle", false, "Export the Web bundle after preparing Web assets")
@@ -102,8 +102,8 @@ func parseSetupCommandArgs(args []string) (setupConfig, error) {
 }
 
 func printSetupCommandUsage() {
-	fmt.Fprintln(os.Stderr, "Usage: buildctl setup <host|web|full> [--mode normal|worker|minigame|miniprogram] [--asset-dir path] [--published-runtime]")
-	fmt.Fprintln(os.Stderr, "       buildctl setup web [--mode normal|worker|minigame|miniprogram] [--asset-dir path] --export-bundle")
+	fmt.Fprintln(os.Stderr, "Usage: buildctl setup <host|web|full> [--mode normal|minigame|miniprogram] [--asset-dir path] [--published-runtime]")
+	fmt.Fprintln(os.Stderr, "       buildctl setup web [--mode normal|minigame|miniprogram] [--asset-dir path] --export-bundle")
 }
 
 func runBuild(args []string) error {
@@ -136,7 +136,7 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 	cfg := workflow.BuildConfig{Target: args[0]}
 	fs := flag.NewFlagSet("build "+cfg.Target, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
-	fs.StringVar(&cfg.Mode, "mode", "", "Web mode: normal, worker, minigame, or miniprogram")
+	fs.StringVar(&cfg.Mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
 	webLinkOptimize := fs.Bool("web-link-optimize", true, "override the module profile's Web link optimization (true for release optimization)")
 	fs.Usage = printBuildCommandUsage
 	if err := fs.Parse(args[1:]); err != nil {
@@ -156,7 +156,7 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 }
 
 func printBuildCommandUsage() {
-	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|worker|minigame|miniprogram] [--web-link-optimize]")
+	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|minigame|miniprogram] [--web-link-optimize]")
 }
 
 func runDoctor(args []string) error {

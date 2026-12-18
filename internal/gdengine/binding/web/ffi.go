@@ -21,7 +21,6 @@ package webffi
 import (
 	"syscall/js"
 
-	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
 
@@ -30,11 +29,7 @@ type LinkSession struct {
 }
 
 var (
-	callbacks engine.CallbackInfo
-
-	// Set by the worker's go_wasm_init handshake.
-	workerHandshakeComplete  bool
-	goWasmInitCallbackHandle js.Func
+	callbacks                engine.CallbackInfo
 	callbackDispatcherHandle js.Func
 	contactEventsHandle      js.Func
 )
@@ -46,17 +41,13 @@ func Link() *LinkSession {
 }
 
 func (s *LinkSession) Run(ready func()) {
-	if !workerHandshakeComplete {
-		// Non-worker startup needs an explicit start event.
-		gdspxDispatch(js.Value{}, []js.Value{jsEventOnEngineStart})
-	}
+	gdspxDispatch(js.Value{}, []js.Value{jsEventOnEngineStart})
 	ready()
 	<-s.exit
 }
 
 func (s *LinkSession) Unlink() {
 	close(s.exit)
-	workerHandshakeComplete = false
 }
 
 func BindCallbacks(info engine.CallbackInfo) {
@@ -73,7 +64,6 @@ func resolveJSFunc(funcName string) js.Value {
 }
 
 func registerWebGlobals() {
-	registerWebCallback("go_wasm_init", &goWasmInitCallbackHandle, goWasmInit)
 	registerWebCallback("gdspx_dispatch", &callbackDispatcherHandle, gdspxDispatch)
 	registerWebCallback("gdspx_on_contact_events", &contactEventsHandle, gdspxContactEvents)
 }
@@ -83,11 +73,4 @@ func registerWebCallback(name string, handle *js.Func, callback func(js.Value, [
 		*handle = js.FuncOf(callback)
 		js.Global().Set(name, *handle)
 	}
-}
-
-// goWasmInit is only called in worker mode.
-func goWasmInit(this js.Value, args []js.Value) any {
-	spxlog.Info("WASM initialized")
-	workerHandshakeComplete = true
-	return js.ValueOf(nil)
 }

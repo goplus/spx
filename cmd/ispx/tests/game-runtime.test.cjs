@@ -11,16 +11,13 @@ function newRunner(mode) {
     const calls = []
     const downloads = []
     const progress = []
-    const threads = {}
     const exports = {}
     const goImports = {}
-    const extension = () => {}
     const runtime = {
         _gdspx_ext_request_restart() { calls.push('restart') },
         _gdspx_audio_create_audio() {},
     }
     function checkBindings() {
-        assert.equal(typeof context.go_wasm_init, 'function')
         assert.equal(typeof context.gdspx_dispatch, 'function')
         assert.equal(typeof context.gdspx_audio_create_audio, 'function')
     }
@@ -30,7 +27,6 @@ function newRunner(mode) {
         isWasmCompressed: true,
         profiler: { profile: (_, fn) => fn(), mark() {}, measure() {} },
         GameGlobal: {},
-        initExtensionWasm: extension,
         godotSdk: {
             set_engine(engine) {
                 checkBindings()
@@ -50,7 +46,6 @@ function newRunner(mode) {
             }
             async init() {
                 checkBindings()
-                assert.equal(context.initExtensionWasm === extension, mode === 'worker')
                 calls.push('engine.init')
             }
             async unpackEngineData(directory, name, data) {
@@ -66,25 +61,6 @@ function newRunner(mode) {
             }
             updateAssetsData() {}
             deleteAssetsData() {}
-            getPThread() {
-                calls.push('threads')
-                return threads
-            }
-        },
-        WorkerMessageManager: class {
-            bindMainThreadCallbacks(engine) {
-                assert.equal(engine.rtenv, runtime)
-                calls.push('callbacks')
-            }
-            setPThreads(value) {
-                assert.equal(value, threads)
-                calls.push('bindThreads')
-            }
-            callWorkerProjectDataUpdate(files, urls) {
-                assert.equal(files, runner.nonAssetFiles)
-                assert.equal(urls, runner.assetURLs)
-                calls.push('project.update')
-            }
         },
         Go: class {
             constructor() {
@@ -139,7 +115,6 @@ function newRunner(mode) {
             'engine.zip': '/engine.zip',
         },
     })
-    runner.nonAssetFiles = {}
     return { runner, context, calls, downloads, progress }
 }
 
@@ -156,32 +131,25 @@ test('forwards XGo sources alongside SPX scripts and JSON to the interpreter', (
     assert.deepEqual(Buffer.from(inputs['helper.xgo']), source.content)
 })
 
-for (const mode of ['normal', 'miniprogram', 'worker', 'minigame']) {
+for (const mode of ['normal', 'miniprogram', 'minigame']) {
     test(`preserves runtime bootstrap and project startup in ${mode} mode`, async () => {
         const { runner, context, calls, downloads, progress } = newRunner(mode)
         await runner.InitEngine()
-        const prepare = mode === 'minigame' ? ['sdk']
-            : mode === 'worker' ? [] : ['logic.load', 'logic.run']
-        const initialize = mode === 'minigame' ? ['logic.load', 'logic.run']
-            : mode === 'worker' ? ['callbacks'] : []
+        const prepare = mode === 'minigame' ? ['sdk'] : ['logic.load', 'logic.run']
+        const initialize = mode === 'minigame' ? ['logic.load', 'logic.run'] : []
         assert.deepEqual(calls, [
             'engine.create', ...prepare, 'engine.init', 'engine.unpack', ...initialize, 'engine.start',
         ])
-        const wasm = mode === 'minigame' ? [] : ['/engine.wasm.br']
-        if (mode === 'normal' || mode === 'miniprogram') wasm.push('/ispx.wasm.br')
+        const wasm = mode === 'minigame' ? [] : ['/engine.wasm.br', '/ispx.wasm.br']
         assert.deepEqual(downloads, [...wasm, '/engine.zip'])
         assert.deepEqual(progress, [0.5, 0.5, 0.6, 0.7, 0.8, 1])
 
         calls.length = 0
         await runner.InitGame({})
         await runner.StartGame()
-        const startup = mode === 'worker' ? ['threads', 'bindThreads', 'project.update']
-            : ['project.start']
-        assert.deepEqual(calls, [...(mode === 'worker' ? [] : ['project.build']), 'restart', ...startup, 'focus'])
-        if (mode !== 'worker') {
-            const createAudio = context.gdspx_audio_create_audio
-            assert.deepEqual({ ...createAudio() }, { low: 0, high: 0 })
-        }
+        assert.deepEqual(calls, ['project.build', 'restart', 'project.start', 'focus'])
+        const createAudio = context.gdspx_audio_create_audio
+        assert.deepEqual({ ...createAudio() }, { low: 0, high: 0 })
     })
 }
 

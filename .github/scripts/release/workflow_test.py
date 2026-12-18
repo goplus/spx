@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 
+from plan import PLATFORM_ASSETS
 from test_support import (WORKFLOWS, action_steps, job_condition, job_needs,
                           load_workflow, named_step, run_command, run_shell, step_script,
                           write_executable)
@@ -139,7 +140,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         download, = action_steps(job, "actions/download-artifact")
         # Minimatch excludes coverage, diagnostics and assembled outputs from retries.
         self.assertEqual(download["with"], {
-            "pattern": "{runtime-*,web-release,web-worker-release,web-minigame-release,web-miniprogram-release,spx-standalone-*}",
+            "pattern": "{runtime-!(web-*),runtime-web-{threads,minigame,miniprogram},web-release,web-minigame-release,web-miniprogram-release,spx-standalone-*}",
             "path": "artifacts",
         })
         self.assertEqual(step_script(job, "Assemble immutable asset sets"),
@@ -171,6 +172,15 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(set(interface["secrets"]), set(call["secrets"]))
         self.assertEqual(interface["secrets"]["SPXBENCH_API_TOKEN"]["required"], "true")
         self.assertEqual(self.suite_job["permissions"], {"contents": "read", "actions": "read"})
+
+    def test_web_packages_match_the_release_plan_and_locked_templates(self):
+        package = load_workflow(WORKFLOWS / "package_web.yml")["jobs"]["package-web"]
+        entries = package["strategy"]["matrix"]["include"]
+        lock = json.loads((WORKFLOWS.parent.parent / "internal/release/runtime.lock.json").read_text())
+        self.assertCountEqual([entry["zip_file"] for entry in entries], PLATFORM_ASSETS["web"])
+        for entry in entries:
+            template = entry["runtime_artifact"].removeprefix("runtime-") + ".zip"
+            self.assertIn(template, lock["required_assets"])
 
     def test_candidate_validation_downloads_only_the_normal_web_archive(self):
         job = self.suite_job
@@ -211,7 +221,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_resolves_exactly_one_live_release_artifact_from_current_run(self):
         script = step_script(self.suite_job, "Resolve release Web artifact")
         live = {"name": "web-release", "expired": False, "id": 23}
-        other = {**live, "name": "web-worker-release"}
+        other = {**live, "name": "web-minigame-release"}
         expired = {**live, "expired": True}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
