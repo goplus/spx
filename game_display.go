@@ -215,12 +215,13 @@ func (p *Game) worldSize() (int, int) {
 	return p.displayState.WorldWidth, p.displayState.WorldHeight
 }
 
+// worldBounds returns the world edges in SPX coordinates, with Y increasing upward.
 func (p *Game) worldBounds() (left, top, right, bottom int) {
 	worldW, worldH := p.worldSize()
 	left = p.displayState.MinWorldX
 	right = left + worldW
-	top = -p.displayState.MinWorldY
-	bottom = top - worldH
+	bottom = p.displayState.MinWorldY
+	top = bottom + worldH
 	return
 }
 

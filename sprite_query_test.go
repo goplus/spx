@@ -105,6 +105,34 @@ func TestTouchingSpriteSyncsDirtyTransformImmediately(t *testing.T) {
 	}
 }
 
+func TestTouchingAfterMoveOnOffsetTilemap(t *testing.T) {
+	game, _, _, path := newPenCanvasTilemapTestGame(t)
+	game.LoadTilemap(path)
+	mgr := newTouchingSyncSpriteMgr()
+	installTouchingSyncSpriteMgr(t, mgr)
+
+	// The map spans Y = 32..80 in SPX and -80..-32 in Godot.
+	receiver := newTouchingQuerySprite("receiver", 0, 0, 1)
+	target := newTouchingQuerySprite("target", 0, 0, 2)
+	for _, sprite := range []*touchingQuerySprite{receiver, target} {
+		sprite.g = game
+		sprite.visualObject.initWithSize(8, 8)
+		sprite.transform().direction = 90
+		sprite.SetXYpos(100, 56)
+	}
+	if !receiver.Touching__0(target) || !mgr.lastUsePixels {
+		t.Fatal("expected a pixel collision between the overlapping sprites")
+	}
+	if want := mathf.NewVec2(100, 56); mgr.positions[1] != want || mgr.positions[2] != want {
+		t.Fatalf("positions at query = %v and %v, want both at %v", mgr.positions[1], mgr.positions[2], want)
+	}
+
+	receiver.SetYpos(0)
+	requirePosition(t, &receiver.SpriteImpl, 100, 32)
+	receiver.SetYpos(100)
+	requirePosition(t, &receiver.SpriteImpl, 100, 80)
+}
+
 func TestTouchingModeIsIndependentOfPhysics(t *testing.T) {
 	for _, physics := range []bool{false, true} {
 		for _, byShape := range []bool{false, true} {

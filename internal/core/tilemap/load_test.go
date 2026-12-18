@@ -262,6 +262,7 @@ func TestCalcWorldBoundsIntegerEdges(t *testing.T) {
 		{"ordinary negative", -2, 1, -1, 2, 32, 16, [4]int64{-64, -32, 128, 64}, 32},
 		{"upper x edge", math.MaxInt32, math.MaxInt32, 0, 0, 1, 1, [4]int64{math.MaxInt32, -1, 1, 1}, 64},
 		{"lower y edge", 0, 0, math.MinInt32, math.MinInt32, 1, 1, [4]int64{0, -2147483649, 1, 1}, 64},
+		{"upper y edge", 0, 0, 1 << 30, 1 << 30, 1, 2, [4]int64{0, math.MaxInt32 - 1, 1, 2}, 64},
 		{"top negation", 0, 0, math.MinInt32 + 1, math.MinInt32 + 1, 1, 1, [4]int64{0, math.MinInt32, 1, 1}, 64},
 		{"wide span", math.MinInt32, math.MaxInt32, 0, 0, 1, 1, [4]int64{math.MinInt32, -1, 4294967296, 1}, 64},
 		{"negative tile size", math.MinInt32, math.MinInt32, math.MaxInt32, math.MaxInt32, -1, -1, [4]int64{2147483648, -2147483646, -1, -1}, 64},
