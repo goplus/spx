@@ -343,6 +343,8 @@ type GDExtensionInterface struct {
 	SpxUiSetTextMaxWidth                        GDExtensionSpxUiSetTextMaxWidth
 	SpxUiSetSayBubbleText                       GDExtensionSpxUiSetSayBubbleText
 	SpxUiSetListItems                           GDExtensionSpxUiSetListItems
+	SpxUiSetListState                           GDExtensionSpxUiSetListState
+	SpxUiTakeListOperations                     GDExtensionSpxUiTakeListOperations
 	SpxUiSetRange                               GDExtensionSpxUiSetRange
 	SpxUiGetRangeValue                          GDExtensionSpxUiGetRangeValue
 	SpxUiGetText                                GDExtensionSpxUiGetText
@@ -688,6 +690,8 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxUiSetTextMaxWidth = (GDExtensionSpxUiSetTextMaxWidth)(resolveCFunc("spx_ui_set_text_max_width"))
 	x.SpxUiSetSayBubbleText = (GDExtensionSpxUiSetSayBubbleText)(resolveCFunc("spx_ui_set_say_bubble_text"))
 	x.SpxUiSetListItems = (GDExtensionSpxUiSetListItems)(resolveCFunc("spx_ui_set_list_items"))
+	x.SpxUiSetListState = (GDExtensionSpxUiSetListState)(resolveCFunc("spx_ui_set_list_state"))
+	x.SpxUiTakeListOperations = (GDExtensionSpxUiTakeListOperations)(resolveCFunc("spx_ui_take_list_operations"))
 	x.SpxUiSetRange = (GDExtensionSpxUiSetRange)(resolveCFunc("spx_ui_set_range"))
 	x.SpxUiGetRangeValue = (GDExtensionSpxUiGetRangeValue)(resolveCFunc("spx_ui_get_range_value"))
 	x.SpxUiGetText = (GDExtensionSpxUiGetText)(resolveCFunc("spx_ui_get_text"))

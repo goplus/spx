@@ -87,6 +87,13 @@ static void reset_callbacks(void) {
 static int count_registrations(void) { return registration_count; }
 static int has_registration(void) { return registration_nonnull; }
 
+static void take_list_operations(GdObj obj, GdBool finish, GdString *out) {
+	*out = NULL;
+	if (obj == 0x1122334455667788LL && finish) {
+		*out = track_string(strdup("[{\"op\":\"set\",\"index\":0,\"text\":\"测试\"}]"));
+	}
+}
+
 static void is_main_thread(GdBool *result) { *result = 1; }
 static void clear_collider_shape(GdObj object, GdBool is_trigger) {}
 
@@ -116,6 +123,7 @@ static GDExtensionInterfaceFunctionPtr resolve_builtin(const char *name) {
 #define RESOLVE(symbol, fn) if (strcmp(name, symbol) == 0) return (GDExtensionInterfaceFunctionPtr)fn
 	RESOLVE("spx_global_register_callbacks", register_callbacks);
 	RESOLVE("spx_global_free_string", release_string);
+	RESOLVE("spx_ui_take_list_operations", take_list_operations);
 	RESOLVE("spx_platform_is_main_thread", is_main_thread);
 	RESOLVE("spx_sprite_clear_collider_shape", clear_collider_shape);
 #undef RESOLVE

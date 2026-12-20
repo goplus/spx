@@ -138,6 +138,11 @@ SpxListFooter::~SpxListFooter()
 {
 }
 
+void SpxListFooter::set_editable(bool p_editable)
+{
+    mData->add_button->set_disabled(!p_editable);
+}
+
 void SpxListFooter::set_length(int p_length)
 {
     mData->length_label->set_text(

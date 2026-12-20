@@ -1627,6 +1627,18 @@ func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color)
 	arg3 := JSFromGdColor(color)
 	API.SpxUiSetListItems.Invoke(arg0Low, arg0High, arg1, arg2, arg3)
 }
+func (u *uiMgr) SetListState(obj Object, label string, items Array, color Color, editable bool) {
+	arg0Low, arg0High := JSSplitGdObj(obj)
+	arg1 := JSFromGdString(label)
+	arg2 := JSFromGdArray(items)
+	arg3 := JSFromGdColor(color)
+	API.SpxUiSetListState.Invoke(arg0Low, arg0High, arg1, arg2, arg3, editable)
+}
+func (u *uiMgr) TakeListOperations(obj Object, finish_edit bool) string {
+	arg0Low, arg0High := JSSplitGdObj(obj)
+	_result := API.SpxUiTakeListOperations.Invoke(arg0Low, arg0High, finish_edit)
+	return JSToGdString(_result)
+}
 func (u *uiMgr) SetRange(obj Object, minimum float64, maximum float64, step float64, value float64) {
 	arg0Low, arg0High := JSSplitGdObj(obj)
 	API.SpxUiSetRange.Invoke(arg0Low, arg0High, float32(minimum), float32(maximum), float32(step), float32(value))

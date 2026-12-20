@@ -634,7 +634,7 @@ func (p *monitorRenderSpy) SetSize(id engine.Object, size mathf.Vec2) {
 	p.size[id] = mathf.NewVec2(width, 0)
 }
 
-func (p *monitorRenderSpy) SetListItems(id engine.Object, name string, items engine.Array, color mathf.Color) {
+func (p *monitorRenderSpy) SetListState(id engine.Object, name string, items engine.Array, color mathf.Color, editable bool) {
 	p.listCalls++
 	p.items[id] = slices.Clone(items.([]string))
 	p.text[id] = name

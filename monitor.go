@@ -51,6 +51,7 @@ type Monitor struct {
 	val         string
 	eval        func() ui.MonitorValue
 	updateInput func() bool
+	listInput   *listMonitorInput
 	pos         mathf.Vec2
 	visible     bool
 	panel       monitorPanel
@@ -77,6 +78,7 @@ type preparedMonitor struct {
 type monitorBinding struct {
 	read  func() ui.MonitorValue
 	write func(float64) bool
+	list  func() *scratch.List
 }
 
 func (p *Game) GetTargetProperty(target string, name PropertyName) Value {
@@ -224,6 +226,9 @@ func (p *Monitor) onUpdate(delta float64) {
 		}
 	}
 	p.panel.SetVisible(visible)
+	if !visible && p.listInput != nil {
+		p.listInput.finish()
+	}
 	p.isDirty = false
 }
 
@@ -271,6 +276,12 @@ func newMonitor(g reflect.Value, prepared preparedMonitor) (*Monitor, error) {
 		target: v.Target, val: v.Val, eval: binding.read, name: v.Name, size: v.Size,
 		visible: v.Visible, pos: mathf.NewVec2(v.X, v.Y), panel: panel,
 		isDirty: true, // Initial dirty state to ensure first render.
+	}
+	if binding.list != nil {
+		input := &listMonitorInput{source: binding.list, panel: panel}
+		monitor.listInput = input
+		monitor.eval = input.evaluate
+		monitor.updateInput = func() bool { return input.consume(false) }
 	}
 	if binding.write != nil {
 		monitor.updateInput = func() bool {
@@ -364,6 +375,17 @@ func bindMonitor(g reflect.Value, targetName, val string, appearance ui.MonitorA
 	binding := monitorBinding{read: buildMonitorEval(target, from, val, appearance)}
 	if binding.read == nil {
 		return monitorBinding{}, syscall.ENOENT
+	}
+	if appearance == ui.MonitorAppearanceList {
+		field := coreproject.ResolveWritableField(target, strings.TrimPrefix(val, getVarPrefix), from)
+		if field.IsValid() {
+			switch field.Type() {
+			case reflect.TypeFor[scratch.List]():
+				binding.list = func() *scratch.List { return field.Addr().Interface().(*scratch.List) }
+			case reflect.TypeFor[*scratch.List]():
+				binding.list = func() *scratch.List { return field.Interface().(*scratch.List) }
+			}
+		}
 	}
 	if appearance == ui.MonitorAppearanceSlider {
 		binding.write = coreproject.ResolveMemberNumberSetter(target, strings.TrimPrefix(val, getVarPrefix), from)

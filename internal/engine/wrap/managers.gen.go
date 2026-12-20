@@ -1966,6 +1966,18 @@ func (u *UiMgrImpl) SetListItems(obj gdx.Object, label string, items gdx.Array, 
 		binding.target().SetListItems(obj, label, items, color)
 	})
 }
+func (u *UiMgrImpl) SetListState(obj gdx.Object, label string, items gdx.Array, color Color, editable bool) {
+	binding := u.resolve()
+	CallInMainThread(func() {
+		binding.target().SetListState(obj, label, items, color, editable)
+	})
+}
+func (u *UiMgrImpl) TakeListOperations(obj gdx.Object, finish_edit bool) string {
+	binding := u.resolve()
+	return CallInMainThreadValue(func() string {
+		return binding.target().TakeListOperations(obj, finish_edit)
+	})
+}
 func (u *UiMgrImpl) SetRange(obj gdx.Object, minimum float64, maximum float64, step float64, value float64) {
 	binding := u.resolve()
 	CallInMainThread(func() {

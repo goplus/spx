@@ -306,3 +306,18 @@ func TestNativeCallbacksForwardValuesAndAllowMissingHandlers(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeListOperationResult(t *testing.T) {
+	bindNativeBuiltinFixture(t)
+	api.resolveAPIFunctions()
+	id := ToGdObj(0x1122334455667788)
+	if got := ToString(CallUiTakeListOperations(id, ToGdBool(true))); got != `[{"op":"set","index":0,"text":"测试"}]` {
+		t.Fatalf("unexpected batch %q", got)
+	}
+	if got := ToString(CallUiTakeListOperations(id, ToGdBool(false))); got != "" {
+		t.Fatalf("empty queue returned %q", got)
+	}
+	if nativefixture.ReleaseCount() != 1 || nativefixture.HasOutstandingAllocation() {
+		t.Fatal("list result must be freed exactly once")
+	}
+}

@@ -30,6 +30,8 @@
 
 #include "spx_ui_mgr.h"
 #include "spx_abi.h"
+#include "core/io/json.h"
+#include "core/string/string_builder.h"
 
 #include "scene/main/canvas_layer.h"
 #include "scene/resources/packed_scene.h"
@@ -77,6 +79,7 @@ void SpxUiMgr::_clear_nodes(bool emit_destroyed, bool queue_controls) {
 		nodes.push_back(entry.value);
 	}
 	id_objects.clear();
+	list_queues.clear();
 
 	for (SpxUi *node : nodes) {
 		if (node == nullptr) {
@@ -134,6 +137,10 @@ void SpxUiMgr::on_spx_ui_destroyed(GdObj p_gid, ObjectID p_binding_id) {
 		return;
 	}
 
+	const Array *pending = list_queues.getptr(p_gid);
+	if (pending && pending->is_empty()) {
+		list_queues.erase(p_gid);
+	}
 	if (id_objects.erase(p_gid)) {
 		SPX_CALLBACK->func_on_ui_destroyed(p_gid);
 	}
@@ -175,6 +182,9 @@ SpxUi *SpxUiMgr::on_create_node(Control *control, GdInt type, bool is_attach) {
 		return nullptr;
 	}
 	id_objects[node->get_gid()] = node;
+	if (auto *monitor = Object::cast_to<SpxListMonitor>(control)) {
+		list_queues.insert(node->get_gid(), monitor->pending_operations(false));
+	}
 	SPX_CALLBACK->func_on_ui_ready(node->get_gid());
 	return node;
 }
@@ -353,9 +363,7 @@ void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text,
 			speech_sequence);
 }
 
-void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {
-	SPX_REQUIRE_UI_VOID();
-	auto monitor = Object::cast_to<SpxListMonitor>(node->get_control());
+static void update_list(SpxListMonitor *monitor, GdString label, GdArray items, GdColor color, bool reset, bool editable) {
 	ERR_FAIL_NULL(monitor);
 	PackedStringArray values;
 	if (items != nullptr) {
@@ -366,7 +374,87 @@ void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor 
 			values.set(i, SpxStr(*SpxAbi::get_array<GdString>(items, i)));
 		}
 	}
-	monitor->set_items(SpxStr(label), values, color);
+	if (reset) {
+		monitor->set_list_state(SpxStr(label), values, color, editable);
+	} else {
+		monitor->set_items(SpxStr(label), values, color);
+	}
+}
+
+void SpxUiMgr::set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {
+	SPX_REQUIRE_UI_VOID();
+	update_list(Object::cast_to<SpxListMonitor>(node->get_control()), label, items, color, false, false);
+}
+
+void SpxUiMgr::set_list_state(GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable) {
+	SPX_REQUIRE_UI_VOID();
+	update_list(Object::cast_to<SpxListMonitor>(node->get_control()), label, items, color, true, editable);
+}
+
+GdString SpxUiMgr::take_list_operations(GdObj obj, GdBool finish_edit) {
+	ERR_FAIL_COND_V(!Thread::is_main_thread(), nullptr);
+	// On reset the editor is still live. On shutdown the scene may have
+	// already exited, leaving only the operations committed during tree exit.
+	if (finish_edit) {
+		SpxUi *node = get_node(obj);
+		if (node) {
+			if (auto *monitor = Object::cast_to<SpxListMonitor>(node->get_control())) {
+				monitor->pending_operations(true);
+			}
+		}
+	}
+	return drain_list_operations(obj, SpxAbi::to_return_cstr);
+}
+
+// Godot emits \v and some unescaped C0 characters which Go's JSON decoder
+// rejects. Skip complete escape pairs so literal backslashes stay literal.
+static String stringify_list_operations(const Array &operations) {
+	const String json = JSON::stringify(operations);
+	StringBuilder out;
+	int start = 0;
+	for (int i = 0; i < json.length(); ++i) {
+		const int pos = i;
+		char32_t c = json[i];
+		if (c == '\\') {
+			if (json[++i] != 'v') {
+				continue;
+			}
+			c = '\v';
+		} else if (c >= 0x20) {
+			continue;
+		}
+		out += json.substr(start, pos - start);
+		out += "\\u";
+		out += String::num_int64(c, 16).lpad(4, "0");
+		start = i + 1;
+	}
+	if (start == 0) {
+		return json;
+	}
+	out += json.substr(start);
+	return out.as_string();
+}
+
+GdString SpxUiMgr::drain_list_operations(GdObj obj, GdString (*copy_payload)(const String &)) {
+	Array *pending = list_queues.getptr(obj);
+	if (!pending || pending->is_empty()) {
+		return nullptr;
+	}
+	String payload = stringify_list_operations(*pending);
+#ifdef WEB_ENABLED
+	// An invalid batch requests a full refresh instead of a silent Web truncation.
+	if (payload.utf8().length() >= 256 * 1024 * 1024) {
+		return SpxReturnStr(String("!"));
+	}
+#endif
+	GdString result = copy_payload(payload);
+	if (result) {
+		pending->clear();
+		if (!get_node(obj)) {
+			list_queues.erase(obj);
+		}
+	}
+	return result;
 }
 
 // Range updates from game state must not emit user-input signals.

@@ -1854,6 +1854,18 @@ void cgo_callfn_GDExtensionSpxUiSetListItems(const GDExtensionSpxUiSetListItems 
 	}
 	fn(obj, label, items, color);
 }
+void cgo_callfn_GDExtensionSpxUiSetListState(const GDExtensionSpxUiSetListState fn, GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, label, items, color, editable);
+}
+void cgo_callfn_GDExtensionSpxUiTakeListOperations(const GDExtensionSpxUiTakeListOperations fn, GdObj obj, GdBool finish_edit, GdString* ret_val) {
+	if (!fn) {
+		return;
+	}
+	fn(obj, finish_edit, ret_val);
+}
 void cgo_callfn_GDExtensionSpxUiSetRange(const GDExtensionSpxUiSetRange fn, GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value) {
 	if (!fn) {
 		return;

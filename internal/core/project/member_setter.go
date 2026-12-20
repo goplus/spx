@@ -22,11 +22,21 @@ import (
 	"strconv"
 )
 
+// ResolveWritableField uses the same field scope as ResolveMemberValueEval,
+// but never treats a getter result as a writable variable.
+func ResolveWritableField(target reflect.Value, name string, from int) reflect.Value {
+	field := getValueRef(target, name, from)
+	if !field.IsValid() || !field.CanSet() {
+		return reflect.Value{}
+	}
+	return field
+}
+
 // ResolveMemberNumberSetter binds writable variables, never reporter methods.
 // Static Go field types are preserved; an any variable receives a float64.
 func ResolveMemberNumberSetter(target reflect.Value, name string, from int) func(float64) bool {
-	field := getValueRef(target, name, from)
-	if !field.IsValid() || !field.CanSet() {
+	field := ResolveWritableField(target, name, from)
+	if !field.IsValid() {
 		return nil
 	}
 	switch field.Kind() {

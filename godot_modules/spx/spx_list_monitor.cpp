@@ -146,6 +146,18 @@ void SpxListMonitor::set_items(const String &p_label, const PackedStringArray &p
     mData->body->set_items(p_items, p_color);
 }
 
+void SpxListMonitor::set_list_state(const String &p_label, const PackedStringArray &p_items, const Color &p_color, bool p_editable)
+{
+    mData->header->set_text(p_label);
+    mData->footer->set_editable(p_editable);
+    mData->body->reset_items(p_items, p_color, p_editable);
+}
+
+Array SpxListMonitor::pending_operations(bool p_finish_edit)
+{
+    return mData->body->pending_operations(p_finish_edit);
+}
+
 void SpxListMonitor::on_length_changed(int p_length)
 {
     mData->footer->set_length(p_length);

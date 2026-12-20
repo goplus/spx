@@ -57,6 +57,7 @@ func (p *Game) OnEngineStart() {
 }
 
 func (p *Game) OnEngineDestroy() {
+	p.finishListInputs()
 	p.lifecycle.reset()
 	p.dialogState.AskPanel = nil
 	p.discardPenCommands()
@@ -64,6 +65,7 @@ func (p *Game) OnEngineDestroy() {
 }
 
 func (p *Game) OnEngineReset() {
+	p.finishListInputs()
 	p.reset()
 }
 

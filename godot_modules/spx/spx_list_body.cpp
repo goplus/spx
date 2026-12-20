@@ -22,6 +22,23 @@ public:
     Color row_color = Color(1, 0.4, 0.1);
     SpxListItem *editing = nullptr;
 
+    bool editable = true;
+    bool synchronized = false;
+    Array pending;
+
+    void record(const String &op, int index, const String &text = String())
+    {
+        if (!synchronized)
+        {
+            return;
+        }
+        Dictionary change;
+        change["op"] = op;
+        change["index"] = index;
+        change["text"] = text;
+        pending.push_back(change);
+    }
+
     void finish_edit(bool commit)
     {
         if (!editing)
@@ -34,7 +51,12 @@ public:
         const int index = row->get_item_index();
         if (commit && index >= 0 && index < items.size())
         {
-            items.set(index, row->get_edit_text());
+            const String text = row->get_edit_text();
+            if (items[index] != text)
+            {
+                record("set", index, text);
+                items.set(index, text);
+            }
             row->bind_item(index, items[index]);
             row->set_selected(index == selected_index);
         }
@@ -44,7 +66,7 @@ public:
         }
     }
 
-    int last_first_index = -1;
+    int last_first_index = 0;
 
     float index_width = 30.0f;
 
@@ -140,20 +162,19 @@ public:
 
         layout_rows(required);
 
-        refresh_rows();
+        refresh_rows(required);
 
         empty_label->set_visible(items.is_empty());
     }
 
-    void refresh_rows()
+    void refresh_rows(int required)
     {
-        const int required = calculate_pool_size();
         const int first_index = get_first_visible_index();
 
         // 绑定活跃节点
         for (int i = 0; i < required; ++i)
         {
-            bind_row(i, first_index + i);
+            bind_row(i, first_index + i, required);
         }
 
         // 隐藏空闲节点
@@ -254,7 +275,7 @@ public:
 
         for (int i = 0; i < required; ++i)
         {
-            auto row = get_row(i);
+            auto row = get_row(i, required);
 
             row->set_position(Vector2(
                 0,
@@ -317,35 +338,25 @@ public:
                    SpxListItem::ROW_HEIGHT;
     }
 
-    SpxListItem *get_row(int logical_index) const
+    // Both callers iterate [0, active_count) using the same layout snapshot.
+    SpxListItem *get_row(int logical_index, int active_count) const
     {
-        const int active_count =
-            calculate_pool_size();
-
-        if (active_count <= 0 ||
-            logical_index < 0 ||
-            logical_index >= active_count)
-        {
-            return nullptr;
-        }
-
         const int physical_index =
             (head + logical_index) % active_count;
 
         return rows[physical_index];
     }
 
-    void bind_row(int logical_index, int data_index)
+    void bind_row(int logical_index, int data_index, int active_count)
     {
-        auto row = get_row(logical_index);
+        auto row = get_row(logical_index, active_count);
 
-        if (!row || row == editing)
+        if (row == editing)
         {
             return;
         }
 
-        if (data_index < 0 ||
-            data_index >= items.size())
+        if (data_index >= items.size())
         {
             row->unbind_item();
             return;
@@ -377,13 +388,12 @@ public:
 
         const int delta = first_index - last_first_index;
 
-        // 情况一：大距离跳转或绑定状态无效
-        if (last_first_index < 0 ||
-            Math::abs(delta) >= required)
+        // Layout always refreshes the initial bindings before scrolling.
+        if (Math::abs(delta) >= required)
         {
             head = 0;
 
-            refresh_rows();
+            refresh_rows(required);
             layout_rows(required);
             return;
         }
@@ -409,7 +419,7 @@ public:
             for (int i = required - delta;
                  i < required; ++i)
             {
-                bind_row(i, first_index + i);
+                bind_row(i, first_index + i, required);
             }
         }
         else
@@ -417,7 +427,7 @@ public:
             // 向上滚动
             for (int i = 0; i < -delta; ++i)
             {
-                bind_row(i, first_index + i);
+                bind_row(i, first_index + i, required);
             }
         }
 
@@ -472,7 +482,11 @@ void SpxListBody::_bind_methods()
 
 void SpxListBody::_notification(int p_what)
 {
-    if (p_what == NOTIFICATION_RESIZED)
+    if (p_what == NOTIFICATION_EXIT_TREE)
+    {
+        mData->finish_edit(true);
+    }
+    else if (p_what == NOTIFICATION_RESIZED)
     {
         mData->update_layout();
     }
@@ -618,9 +632,38 @@ void SpxListBody::set_items(const PackedStringArray &p_items, const Color &p_col
         mData->items.size());
 }
 
+void SpxListBody::reset_items(const PackedStringArray &p_items, const Color &p_color, bool p_editable)
+{
+    // A source replacement can have exactly the same display strings.
+    mData->finish_edit(false);
+    mData->pending.clear();
+    mData->synchronized = true;
+    mData->editable = p_editable;
+    mData->selected_index = -1;
+    for (auto row : mData->rows)
+    {
+        row->set_selected(false);
+    }
+    set_items(p_items, p_color);
+}
+
+Array SpxListBody::pending_operations(bool p_finish_edit)
+{
+    if (p_finish_edit)
+    {
+        mData->finish_edit(true);
+    }
+    return mData->pending;
+}
+
 void SpxListBody::append_item(const String &p_text)
 {
+    if (!mData->editable)
+    {
+        return;
+    }
     mData->finish_edit(true);
+    mData->record("append", mData->items.size(), p_text);
     mData->items.push_back(p_text);
 
     mData->selected_index = -1;
@@ -642,7 +685,7 @@ void SpxListBody::append_item(const String &p_text)
 
 void SpxListBody::on_item_select_requested(int p_index)
 {
-    if (p_index < 0 || p_index >= mData->items.size())
+    if (!mData->editable || p_index < 0 || p_index >= mData->items.size())
     {
         return;
     }
@@ -668,13 +711,14 @@ void SpxListBody::on_item_select_requested(int p_index)
 
 void SpxListBody::on_item_delete_requested(int p_index)
 {
-    if (p_index < 0 ||
+    if (!mData->editable || p_index < 0 ||
         p_index >= mData->items.size())
     {
         return;
     }
 
     mData->finish_edit(mData->selected_index != p_index);
+    mData->record("delete", p_index);
     mData->items.remove_at(p_index);
     if (mData->selected_index == p_index)
     {

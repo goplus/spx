@@ -15,6 +15,7 @@ public:
     SpxListFooter();
     ~SpxListFooter();
 
+    void set_editable(bool p_editable);
     void set_length(int p_length);
 
 protected:

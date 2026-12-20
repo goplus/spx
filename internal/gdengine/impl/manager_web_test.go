@@ -312,3 +312,27 @@ func catchWebManagerPanic(call func()) (value any) {
 	call()
 	return nil
 }
+
+func TestWebListOperations(t *testing.T) {
+	const payload = `[{"op":"set","index":0,"text":"测试🙂"}]`
+	previous := webffi.API.SpxUiTakeListOperations
+	read := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) != 3 || args[0].Int() != 0x55667788 || args[1].Int() != 0x11223344 {
+			t.Fatal("list operation read lost its object ID")
+		}
+		if args[2].Bool() {
+			return payload
+		}
+		return ""
+	})
+	webffi.API.SpxUiTakeListOperations = read.Value
+	defer func() {
+		webffi.API.SpxUiTakeListOperations = previous
+		read.Release()
+	}()
+	mgr := new(uiMgr)
+	const id = 0x1122334455667788
+	if mgr.TakeListOperations(id, true) != payload || mgr.TakeListOperations(id, false) != "" {
+		t.Fatal("unexpected list operations")
+	}
+}

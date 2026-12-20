@@ -31,6 +31,7 @@
 #ifndef TEST_SPX_UI_MGR_H
 #define TEST_SPX_UI_MGR_H
 
+#include "core/io/json.h"
 #include "../spx_list_monitor.h"
 #include "../spx_list_body.h"
 #include "../spx_list_item.h"
@@ -46,6 +47,8 @@
 #include "scene/resources/theme.h"
 #include "spx_test_data.h"
 #include "spx_test_fixtures.h"
+
+#include <thread>
 
 namespace TestSpxUiMgr {
 
@@ -397,6 +400,286 @@ static void list_delete(SpxListItem *row) {
 	list_mouse(Object::cast_to<Control>(row->get_child(1)->get_child(1)));
 }
 
+struct ListQueueAccess {
+	static GdString fail_copy(SpxUiMgr *ui, GdObj id) {
+		return ui->drain_list_operations(id, [](const String &) -> GdString { return nullptr; });
+	}
+};
+
+TEST_CASE("[SceneTree][SPX] List monitor preserves the batch after rejected or failed reads") {
+	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
+	auto *ui = scene.engine->get_ui();
+	auto *monitor = memnew(SpxListMonitor);
+	auto *wrapper = ui->on_create_node(monitor, (int)ESpxUiType::Control);
+	REQUIRE(wrapper);
+	const GdObj id = wrapper->get_gid();
+	ui->set_list_state(id, "items", nullptr, Color(), true);
+	auto *body = Object::cast_to<SpxListBody>(monitor->get_child(0)->get_child(1));
+	body->append_item("retry");
+
+	GdString rejected = nullptr;
+	ERR_PRINT_OFF;
+	std::thread worker([&]() { rejected = ui->take_list_operations(id, true); });
+	worker.join();
+	ERR_PRINT_ON;
+	CHECK(rejected == nullptr);
+	CHECK(ListQueueAccess::fail_copy(ui, id) == nullptr);
+	auto raw = ui->take_list_operations(id, true);
+	REQUIRE(raw);
+	if (raw) {
+		Array batch = JSON::parse_string(SpxStr(raw));
+		SpxAbi::free_return_cstr(raw);
+		REQUIRE(batch.size() == 1);
+		Dictionary op = batch[0];
+		CHECK(String(op["text"]) == "retry");
+	}
+	memdelete(monitor);
+	CHECK(ui->get_node(id) == nullptr);
+	CHECK(ui->take_list_operations(id, false) == nullptr);
+}
+
+class ListItem : public SpxListItem {
+public:
+	using SpxListItem::gui_input;
+	using SpxListItem::on_editor_input;
+};
+
+TEST_CASE("[SceneTree][SPX] List item ignores late input and preserves an active draft") {
+	TestSpx::EngineScene scene;
+	auto *row = memnew(ListItem);
+	SIGNAL_WATCH(row, "select_requested");
+	SIGNAL_WATCH(row, "delete_requested");
+	SIGNAL_WATCH(row, "finish_requested");
+	auto *editor = list_editor(row);
+	Ref<InputEventMouseButton> mouse;
+	mouse.instantiate();
+	mouse->set_pressed(true);
+	mouse->set_button_index(MouseButton::LEFT);
+	row->unbind_item();
+	row->gui_input(mouse);
+	row->on_delete_pressed();
+	row->begin_edit();
+	CHECK_FALSE(editor->is_visible());
+
+	row->bind_item(0, "initial");
+	mouse->set_button_index(MouseButton::RIGHT);
+	row->gui_input(mouse);
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_keycode(Key::ESCAPE);
+	key->set_pressed(true);
+	row->gui_input(key);
+	row->on_editor_input(key);
+	row->begin_edit();
+	editor->set_text("draft");
+	row->begin_edit();
+	key->set_pressed(false);
+	row->on_editor_input(key);
+	row->on_editor_input(mouse);
+	CHECK(editor->is_visible());
+	CHECK(row->get_edit_text() == "draft");
+	SIGNAL_CHECK_FALSE("select_requested");
+	SIGNAL_CHECK_FALSE("delete_requested");
+	SIGNAL_CHECK_FALSE("finish_requested");
+	SIGNAL_UNWATCH(row, "select_requested");
+	SIGNAL_UNWATCH(row, "delete_requested");
+	SIGNAL_UNWATCH(row, "finish_requested");
+	memdelete(row);
+}
+
+class ListBody : public SpxListBody {
+public:
+	using SpxListBody::input;
+};
+
+TEST_CASE("[SceneTree][SPX] List monitor validates requests and tracks selection across deletion") {
+	TestSpx::EngineScene scene;
+	auto *body = memnew(ListBody);
+	scene.root->add_child(body);
+	body->set_size(Size2(200, 96));
+	PackedStringArray items;
+	for (int i = 0; i < 12; ++i) {
+		items.push_back(itos(i));
+	}
+	body->reset_items(items, Color(), true);
+	auto *row = list_row(body, 2);
+	REQUIRE(row);
+	for (int index : { -1, 12 }) {
+		row->emit_signal("select_requested", index);
+		row->emit_signal("delete_requested", index);
+	}
+	row->emit_signal("finish_requested", 2, true);
+	row->emit_signal("select_requested", 11);
+	CHECK_FALSE(row->is_selected());
+	row->emit_signal("select_requested", 2);
+	list_editor(row)->set_text("draft");
+	row->emit_signal("select_requested", 2);
+	row->emit_signal("finish_requested", 1, true);
+	CHECK(list_editor(row)->is_visible());
+	CHECK(body->pending_operations(false).is_empty());
+	row->emit_signal("delete_requested", 0);
+	CHECK(list_row(body, 1)->is_selected());
+	row->emit_signal("delete_requested", 3);
+	CHECK(list_row(body, 1)->is_selected());
+	Array ops = body->pending_operations(false);
+	REQUIRE(ops.size() == 3);
+	Dictionary edit = ops[0];
+	CHECK(String(edit["text"]) == "draft");
+	CHECK(int(edit["index"]) == 2);
+
+	Ref<InputEventMouseButton> click;
+	click.instantiate();
+	click->set_button_index(MouseButton::LEFT);
+	click->set_pressed(true);
+	click->set_position(Vector2(-20, -20));
+	body->hide();
+	body->input(click);
+	CHECK(list_row(body, 1)->is_selected());
+	body->show();
+	body->input(click);
+	CHECK_FALSE(list_row(body, 1)->is_selected());
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor discards commits from invalidated bindings") {
+	TestSpx::EngineScene scene;
+	auto *body = memnew(SpxListBody);
+	scene.root->add_child(body);
+	body->set_size(Size2(200, 96));
+	PackedStringArray items;
+	items.push_back("original");
+	body->reset_items(items, Color(), true);
+	auto *row = list_row(body, 0);
+	REQUIRE(row);
+	row->emit_signal("select_requested", 0);
+	row->unbind_item();
+	CHECK(body->pending_operations(true).is_empty());
+	row->bind_item(0, "original");
+	row->emit_signal("select_requested", 0);
+	row->bind_item(1, "stale");
+	CHECK(body->pending_operations(true).is_empty());
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor trims a large pool and handles partial row scrolling") {
+	TestSpx::EngineScene scene;
+	auto *body = memnew(SpxListBody);
+	scene.root->add_child(body);
+	auto *scroll = Object::cast_to<VScrollBar>(body->get_child(1));
+	REQUIRE(scroll);
+	scroll->emit_signal("value_changed", 0.0);
+	body->set_size(Size2(200, 960));
+	PackedStringArray items;
+	for (int i = 0; i < 80; ++i) {
+		items.push_back(itos(i));
+	}
+	body->reset_items(items, Color(), true);
+	auto *first = list_row(body, 0);
+	REQUIRE(first);
+	scroll->set_value(7);
+	CHECK(list_row(body, 0) == first);
+	CHECK(first->get_parent_control()->get_position().y == -7);
+	first->emit_signal("select_requested", 0);
+	list_editor(first)->set_text("before resize");
+	// A layout pass can follow a silent scrollbar adjustment.
+	scroll->set_value_no_signal(48);
+	body->set_size(Size2(200, 96));
+	CHECK(body->find_children("*", "SpxListItem", true, false).size() == 30);
+	CHECK(list_row(body, 0) == nullptr);
+	CHECK(list_row(body, 2) != nullptr);
+	CHECK(body->pending_operations(false).size() == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor drains user changes in order and resets stale drafts") {
+	TestSpx::EngineScene scene;
+	auto *ui = scene.engine->get_ui();
+	auto *root = memnew(Control);
+	auto *monitor = memnew(SpxListMonitor);
+	monitor->set_name("ScratchList");
+	root->add_child(monitor);
+	auto *wrapper = ui->on_create_node(root, (int)ESpxUiType::Control);
+	REQUIRE(wrapper);
+	const GdObj id = ui->bind_node(wrapper->get_gid(), "ScratchList");
+	REQUIRE(id != 0);
+	monitor->set_size(Size2(220, 160));
+	MessageQueue::get_singleton()->flush();
+	auto *body = Object::cast_to<SpxListBody>(monitor->get_child(0)->get_child(1));
+	REQUIRE(body);
+	GdString values[] = { "1", "two" };
+	GdArrayInfo items = { 2, GD_ARRAY_TYPE_STRING, values };
+	ui->set_list_state(id, "items", &items, Color(), true);
+	auto *first = list_row(body, 0);
+	REQUIRE(first);
+	first->emit_signal("select_requested", 0);
+	CHECK(ui->take_list_operations(id, true) == nullptr);
+	first->emit_signal("select_requested", 0);
+	list_editor(first)->set_text("ignored");
+	ui->set_list_state(id, "items", &items, Color(), true);
+	CHECK_FALSE(list_editor(first)->is_visible());
+	CHECK_FALSE(first->is_selected());
+	CHECK(ui->take_list_operations(id, true) == nullptr);
+	body->append_item("");
+	const String text = String::utf8("测试🙂\"\\v\\u001b\\\v\x1b\x1f\t");
+	list_editor(list_row(body, 2))->set_text(text);
+	first->emit_signal("select_requested", 0);
+	first->on_delete_pressed();
+	auto raw = ui->take_list_operations(id, false);
+	REQUIRE(raw);
+	if (!raw) { return; }
+	const String payload = SpxStr(raw);
+	// A literal backslash-v must survive next to a real vertical tab.
+	CHECK(payload.contains(R"(\\v\\u001b\\\u000b\u001b\u001f\t)"));
+	Array batch = JSON::parse_string(payload);
+	SpxAbi::free_return_cstr(raw);
+	REQUIRE(batch.size() == 3);
+	if (batch.size() != 3) { return; }
+	Dictionary add = batch[0], edit = batch[1], remove = batch[2];
+	CHECK(String(add["op"]) == "append");
+	CHECK(int(add["index"]) == 2);
+	CHECK(String(edit["op"]) == "set");
+	CHECK(int(edit["index"]) == 2);
+	CHECK(String(edit["text"]) == text);
+	CHECK(String(remove["op"]) == "delete");
+	CHECK(int(remove["index"]) == 0);
+	CHECK(ui->take_list_operations(id, false) == nullptr);
+	body->append_item("");
+	ui->set_list_state(id, "items", &items, Color(), false);
+	first->emit_signal("select_requested", 0);
+	body->append_item("");
+	first->on_delete_pressed();
+	CHECK_FALSE(first->is_selected());
+	CHECK(list_row(body, 1) != nullptr);
+	CHECK(list_row(body, 2) == nullptr);
+	CHECK(ui->take_list_operations(id, true) == nullptr);
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor retains the last draft until Go drains a destroyed node") {
+	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
+	auto *ui = scene.engine->get_ui();
+	auto *monitor = memnew(SpxListMonitor);
+	auto *wrapper = ui->on_create_node(monitor, (int)ESpxUiType::Control);
+	REQUIRE(wrapper);
+	const GdObj id = wrapper->get_gid();
+	monitor->set_size(Size2(220, 160));
+	MessageQueue::get_singleton()->flush();
+	ui->set_list_state(id, "items", nullptr, Color(), true);
+	auto *body = Object::cast_to<SpxListBody>(monitor->get_child(0)->get_child(1));
+	body->append_item("");
+	auto *editor = list_editor(list_row(body, 0));
+	editor->set_text("last draft");
+	memdelete(monitor);
+	CHECK(ui->get_node(id) == nullptr);
+	auto raw = ui->take_list_operations(id, true);
+	REQUIRE(raw);
+	if (!raw) { return; }
+	Array batch = JSON::parse_string(SpxStr(raw));
+	SpxAbi::free_return_cstr(raw);
+	REQUIRE(batch.size() == 2);
+	if (batch.size() == 2) {
+		Dictionary last = batch[1];
+		CHECK(String(last["text"]) == "last draft");
+	}
+	CHECK(ui->take_list_operations(id, true) == nullptr);
+}
+
 TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its controls") {
 	TestSpx::EngineScene scene;
 	auto *monitor = memnew(SpxListMonitor);
@@ -412,6 +695,7 @@ TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its cont
 	auto *length = Object::cast_to<Label>(footer->get_child(1));
 	REQUIRE(body);
 	REQUIRE(length);
+	monitor->set_list_state("items", PackedStringArray(), Color(), true);
 	auto add = [&]() { list_mouse(Object::cast_to<Control>(footer->get_child(0))); };
 	auto press = [&](Key code) {
 		Ref<InputEventKey> key;
@@ -431,6 +715,9 @@ TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its cont
 	REQUIRE(editor->has_focus());
 	editor->set_text("one");
 	press(Key::ENTER);
+	Array pending = monitor->pending_operations(false);
+	CHECK(pending.size() == 2); // Append and submit, without a duplicate blur.
+	pending.clear();
 	CHECK_FALSE(editor->is_visible());
 	CHECK(first->is_selected());
 	auto *remove = Object::cast_to<Control>(first->get_child(1)->get_child(1));
@@ -451,8 +738,11 @@ TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its cont
 	CHECK_FALSE(remove->is_visible());
 	list_mouse(first);
 	CHECK(editor->get_text() == "edited");
+	CHECK(pending.size() == 1);
+	pending.clear();
 	editor->set_text("discard");
 	press(Key::ESCAPE);
+	CHECK(pending.is_empty());
 	CHECK_FALSE(editor->is_visible());
 	list_mouse(first);
 	CHECK(editor->get_text() == "edited");
@@ -912,6 +1202,8 @@ TEST_CASE("[SceneTree][SPX] Stale UI handles cannot mutate surviving controls") 
 	ui->set_flip(stale, true, true);
 	ui->set_range(stale, 0, 100, 1, 50);
 	ui->set_list_items(stale, "items", nullptr, Color());
+	ui->set_list_state(stale, "items", nullptr, Color(), true);
+	CHECK(ui->take_list_operations(live, true) == nullptr);
 	CHECK(ui->get_type(stale) == 0);
 	CHECK(ui->get_text(stale) == nullptr);
 	CHECK(ui->get_texture(stale) == nullptr);

@@ -263,7 +263,7 @@ func TestMeasureShapeKeepsLabelInLogicalUnits(t *testing.T) {
 	}
 }
 
-func (m *uiLifecycleMgr) SetListItems(id gdx.Object, label string, items gdx.Array, color mathf.Color) {
+func (m *uiLifecycleMgr) SetListState(id gdx.Object, label string, items gdx.Array, color mathf.Color, editable bool) {
 	m.SetText(id, label)
 	m.SetColor(id, color)
 }
