@@ -32,6 +32,10 @@
 #define TEST_SPX_UI_MGR_H
 
 #include "../spx_list_monitor.h"
+#include "../spx_list_body.h"
+#include "../spx_list_item.h"
+#include "scene/gui/line_edit.h"
+#include "scene/resources/style_box_flat.h"
 #include "../spx_res_mgr.h"
 #include "../spx_say_bubble.h"
 #include "../spx_ui_mgr.h"
@@ -356,6 +360,256 @@ TEST_CASE("[SceneTree][SPX] UI binding preserves an authored child and rejects i
 	CHECK(ui->bind_node(parent_id, "Choice") == NULL_OBJECT_ID);
 }
 
+static SpxListItem *list_row(SpxListBody *body, int index) {
+	auto rows = body->find_children("*", "SpxListItem", true, false);
+	for (int i = 0; i < rows.size(); ++i) {
+		auto *row = Object::cast_to<SpxListItem>((Object *)rows[i]);
+		if (row->get_item_index() == index) {
+			return row;
+		}
+	}
+	return nullptr;
+}
+
+static LineEdit *list_editor(SpxListItem *row) {
+	return Object::cast_to<LineEdit>(row->get_child(1)->get_child(2));
+}
+
+static void list_mouse(Control *target, MouseButton button = MouseButton::LEFT) {
+	const Vector2 position = target->get_global_transform_with_canvas().xform(target->get_size() / 2);
+	auto *hit = target->get_viewport()->gui_find_control(position);
+	CHECK_MESSAGE(hit == target, target->get_path(), " hit ", hit ? hit->get_path() : NodePath());
+	for (bool pressed : { true, false }) {
+		Ref<InputEventMouseButton> event;
+		event.instantiate();
+		event->set_position(position);
+		event->set_global_position(position);
+		event->set_button_index(button);
+		event->set_pressed(pressed);
+		if (pressed && button == MouseButton::LEFT) {
+			event->set_button_mask(MouseButtonMask::LEFT);
+		}
+		target->get_viewport()->push_input(event, true);
+	}
+}
+
+static void list_delete(SpxListItem *row) {
+	list_mouse(Object::cast_to<Control>(row->get_child(1)->get_child(1)));
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its controls") {
+	TestSpx::EngineScene scene;
+	auto *monitor = memnew(SpxListMonitor);
+	auto *viewport = memnew(SubViewport);
+	viewport->set_size(Size2i(480, 360));
+	scene.root->add_child(viewport);
+	viewport->add_child(monitor);
+	monitor->set_size(Size2(220, 160));
+	MessageQueue::get_singleton()->flush();
+	auto *layout = monitor->get_child(0);
+	auto *body = Object::cast_to<SpxListBody>(layout->get_child(1));
+	auto *footer = layout->get_child(2);
+	auto *length = Object::cast_to<Label>(footer->get_child(1));
+	REQUIRE(body);
+	REQUIRE(length);
+	auto add = [&]() { list_mouse(Object::cast_to<Control>(footer->get_child(0))); };
+	auto press = [&](Key code) {
+		Ref<InputEventKey> key;
+		key.instantiate();
+		key->set_keycode(code);
+		key->set_pressed(true);
+		monitor->get_viewport()->push_input(key, true);
+	};
+	add();
+	auto *first = list_row(body, 0);
+	REQUIRE(first);
+	if (!first) { return; }
+	CHECK(first->is_selected());
+	CHECK(length->get_text() == "length: 1");
+	auto *editor = list_editor(first);
+	REQUIRE(editor);
+	REQUIRE(editor->has_focus());
+	editor->set_text("one");
+	press(Key::ENTER);
+	CHECK_FALSE(editor->is_visible());
+	CHECK(first->is_selected());
+	auto *remove = Object::cast_to<Control>(first->get_child(1)->get_child(1));
+	auto *blank = Object::cast_to<Control>(body->get_child(0));
+	CHECK(remove->is_visible());
+	list_mouse(blank);
+	CHECK_FALSE(first->is_selected());
+	CHECK_FALSE(remove->is_visible());
+	list_mouse(first);
+	CHECK(editor->get_text() == "one");
+	editor->set_text("edited");
+	list_mouse(editor);
+	CHECK(editor->has_focus());
+	CHECK(first->is_selected());
+	list_mouse(blank);
+	CHECK_FALSE(editor->is_visible());
+	CHECK_FALSE(first->is_selected());
+	CHECK_FALSE(remove->is_visible());
+	list_mouse(first);
+	CHECK(editor->get_text() == "edited");
+	editor->set_text("discard");
+	press(Key::ESCAPE);
+	CHECK_FALSE(editor->is_visible());
+	list_mouse(first);
+	CHECK(editor->get_text() == "edited");
+	editor->set_text("saved");
+	editor->release_focus();
+	CHECK_FALSE(editor->is_visible());
+	add();
+	auto *second = list_row(body, 1);
+	REQUIRE(second);
+	CHECK_FALSE(first->is_selected());
+	CHECK(list_editor(second)->has_focus());
+	list_editor(second)->set_text("two");
+	add();
+	REQUIRE(list_row(body, 2));
+	list_delete(list_row(body, 2));
+	CHECK(length->get_text() == "length: 2");
+	CHECK_FALSE(second->is_selected());
+	list_mouse(first);
+	CHECK(editor->get_text() == "saved");
+	list_delete(first);
+	CHECK(length->get_text() == "length: 1");
+	REQUIRE(list_row(body, 0));
+	CHECK(Object::cast_to<Label>(list_row(body, 0)->get_child(0))->get_text() == "1");
+	list_row(body, 0)->emit_signal("select_requested", 0);
+	CHECK(list_editor(list_row(body, 0))->get_text() == "two");
+	list_delete(list_row(body, 0));
+	CHECK(length->get_text() == "length: 0");
+	CHECK(list_row(body, 0) == nullptr);
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor keeps the focused editor during resize and wheel input") {
+	TestSpx::EngineScene scene;
+	auto *body = memnew(SpxListBody);
+	auto *viewport = memnew(SubViewport);
+	viewport->set_size(Size2i(480, 360));
+	scene.root->add_child(viewport);
+	viewport->add_child(body);
+	body->set_size(Size2(220, 120));
+	PackedStringArray items;
+	for (int i = 0; i < 50; ++i) {
+		items.push_back(itos(i));
+	}
+	items.set(0, "one\r\ntwo\nthree\rfour");
+	body->set_items(items);
+	auto *scroll = Object::cast_to<VScrollBar>(body->get_child(1));
+	REQUIRE(scroll);
+	auto *first = list_row(body, 0);
+	REQUIRE(first);
+	list_mouse(first);
+	auto *editor = list_editor(first);
+	REQUIRE(editor->has_focus());
+	CHECK(editor->get_text() == "onetwothreefour");
+	auto *outside = memnew(LineEdit);
+	viewport->add_child(outside);
+	outside->set_position(Vector2(300, 20));
+	outside->set_size(Size2(100, 32));
+	list_mouse(outside);
+	CHECK(outside->has_focus());
+	CHECK_FALSE(editor->is_visible());
+	CHECK_FALSE(first->is_selected());
+	list_mouse(first);
+	// Identical data should preserve the reopened editor after an unmodified blur.
+	body->set_items(items);
+	CHECK(first->is_selected());
+	CHECK(editor->has_focus());
+	editor->set_text("ONEtwothreefour");
+	auto *other = list_row(body, 3);
+	REQUIRE(other);
+	list_mouse(other);
+	CHECK_FALSE(editor->is_visible());
+	auto *active = list_editor(other);
+	REQUIRE(active->has_focus());
+	active->set_text("draft");
+	active->set_caret_column(2);
+	list_mouse(active, MouseButton::WHEEL_DOWN);
+	REQUIRE(scroll->get_value() == 72);
+	for (auto size : { Size2(260, 120), Size2(260, 72), Size2(210, 192) }) {
+		body->set_size(size);
+		MessageQueue::get_singleton()->flush();
+		CHECK(list_row(body, 3) == other);
+		CHECK(active->has_focus());
+		CHECK(active->get_caret_column() == 2);
+		CHECK(active->get_text() == "draft");
+	}
+	list_mouse(active, MouseButton::WHEEL_DOWN);
+	CHECK(scroll->get_value() == 144);
+	CHECK_FALSE(active->is_visible());
+	scroll->set_value(0);
+	list_mouse(list_row(body, 0));
+	CHECK(list_editor(list_row(body, 0))->get_text() == "ONEtwothreefour");
+	list_mouse(list_row(body, 3));
+	CHECK(list_editor(list_row(body, 3))->get_text() == "draft");
+	list_editor(list_row(body, 3))->set_text("shrunk");
+	body->set_size(Size2(220, 48));
+	CHECK(list_row(body, 3) == nullptr);
+	body->set_size(Size2(220, 120));
+	list_mouse(list_row(body, 3));
+	CHECK(list_editor(list_row(body, 3))->get_text() == "shrunk");
+
+	scroll->set_value(scroll->get_max());
+	auto *last = list_row(body, 49);
+	REQUIRE(last);
+	list_mouse(last);
+	list_editor(last)->set_text("last");
+	body->set_size(Size2(220, 240));
+	CHECK(scroll->get_value() == 960);
+	CHECK(list_row(body, 49) == last);
+	CHECK(list_editor(last)->has_focus());
+	CHECK(list_editor(last)->get_text() == "last");
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor preserves drafts and color across ring reuse") {
+	TestSpx::EngineScene scene;
+	auto *body = memnew(SpxListBody);
+	scene.root->add_child(body);
+	body->set_size(Size2(200, 96));
+	PackedStringArray items;
+	for (int i = 0; i < 25; ++i) {
+		items.push_back(itos(i));
+	}
+	body->set_items(items);
+	auto *scroll = Object::cast_to<VScrollBar>(body->get_child(1));
+	REQUIRE(scroll);
+	auto *row = list_row(body, 1);
+	REQUIRE(row);
+	row->emit_signal("select_requested", 1);
+	auto *editor = list_editor(row);
+	editor->set_text("draft");
+	const Color green(0, 1, 0);
+	body->set_items(items, green);
+	body->set_items(items, green);
+	scroll->set_value(24);
+	CHECK(editor->is_visible());
+	CHECK(editor->get_text() == "draft");
+	scroll->set_value(48);
+	CHECK_FALSE(editor->is_visible());
+	CHECK(row->get_item_index() == 6);
+	CHECK_FALSE(row->is_selected());
+	auto *panel = Object::cast_to<Control>(row->get_child(1));
+	Ref<StyleBoxFlat> style = panel->get_theme_stylebox("panel");
+	REQUIRE(style.is_valid());
+	CHECK(style->get_bg_color() == green);
+	row->emit_signal("select_requested", 6);
+	CHECK(editor->get_text() == "6");
+	scroll->set_value(0);
+	REQUIRE(list_row(body, 1));
+	list_row(body, 1)->emit_signal("select_requested", 1);
+	CHECK(list_editor(list_row(body, 1))->get_text() == "draft");
+	body->append_item("");
+	CHECK(scroll->get_value() == scroll->get_max() - scroll->get_page());
+	REQUIRE(list_row(body, 25));
+	CHECK(list_editor(list_row(body, 25))->has_focus());
+	list_row(body, 25)->on_delete_pressed();
+	CHECK(scroll->get_max() == 600);
+	CHECK(scroll->get_value() == 504);
+}
+
 class ListMonitor : public SpxListMonitor {
 public:
 	using SpxListMonitor::gui_input;
@@ -368,37 +622,50 @@ TEST_CASE("[SceneTree][SPX] List monitor scrolls long lists and clears stale con
 	SpxUi *wrapper = ui->on_create_node(monitor, (int)ESpxUiType::Control);
 	REQUIRE(wrapper != nullptr);
 	monitor->set_size(Size2(200, 144));
-	auto *scroll = Object::cast_to<VScrollBar>(monitor->get_node(NodePath("ScrollBar")));
-	REQUIRE(scroll != nullptr);
+	auto bars = monitor->find_children("*", "VScrollBar", true, false);
+	REQUIRE(bars.size() == 1);
+	if (bars.size() != 1) {
+		return;
+	}
+	VScrollBar *scroll = Object::cast_to<VScrollBar>((Object *)bars[0]);
+	auto *body = scroll ? Object::cast_to<SpxListBody>(scroll->get_parent()) : nullptr;
+	REQUIRE(body != nullptr);
+	if (!body) {
+		return;
+	}
 	ui->set_list_items(wrapper->get_gid(), "", nullptr, Color());
-	CHECK(scroll->get_position().y == 22);
+	MessageQueue::get_singleton()->flush();
+	const float header_height = body->get_position().y;
+	CHECK(header_height >= 22);
 	GdString values[10] = { "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten" };
 	GdArrayInfo array = {};
 	array.type = GD_ARRAY_TYPE_STRING;
 	array.size = 10;
 	array.data = values;
 	ui->set_list_items(wrapper->get_gid(), "items", &array, Color(1, 0, 0));
+	MessageQueue::get_singleton()->flush();
 	CHECK(scroll->is_visible());
 	CHECK(scroll->get_max() == 240);
-	CHECK(scroll->get_page() == 100);
+	const double page = scroll->get_page();
+	CHECK(page == body->get_size().y);
+	CHECK(page > 0);
 	monitor->set_size(Size2(100, 144));
-	ui->set_list_items(wrapper->get_gid(), "items discovered", &array, Color(1, 0, 0));
-	CHECK(scroll->get_position().y > 22);
-	CHECK(scroll->get_page() < 100);
-	monitor->set_size(Size2(100, 80));
 	ui->set_list_items(wrapper->get_gid(), "items discovered in a long list", &array, Color(1, 0, 0));
-	CHECK(scroll->get_page() > 0);
-	CHECK(scroll->get_page() < scroll->get_combined_minimum_size().y);
-	CHECK_FALSE(scroll->is_visible());
-	monitor->set_size(Size2(100, 86));
-	CHECK(Math::is_equal_approx(scroll->get_page(), double(scroll->get_combined_minimum_size().y)));
-	CHECK_FALSE(scroll->is_visible());
-	monitor->set_size(Size2(100, 44));
-	CHECK(scroll->get_page() == 0);
-	CHECK_FALSE(scroll->is_visible());
+	MessageQueue::get_singleton()->flush();
+	CHECK(body->get_position().y > header_height);
+	CHECK(scroll->get_page() < page);
+	// The headless theme can give the scrollbar a zero minimum height.
+	scroll->set_custom_minimum_size(Size2(0, 20));
+	const float min_height = scroll->get_combined_minimum_size().y;
+	for (float height : { min_height - 1, min_height, 0.0f }) {
+		body->set_size(Size2(100, height));
+		CHECK(scroll->get_page() == height);
+		CHECK_FALSE(scroll->is_visible());
+	}
 	monitor->set_size(Size2(200, 144));
 	ui->set_list_items(wrapper->get_gid(), "items", &array, Color(1, 0, 0));
 	ui->set_list_items(wrapper->get_gid(), "items", &array, Color(1, 0, 0));
+	MessageQueue::get_singleton()->flush();
 	// Malformed bridge arrays must leave the current list intact.
 	for (GdArrayInfo invalid : { GdArrayInfo{ 10, GD_ARRAY_TYPE_INT64, values },
 				 GdArrayInfo{ -1, GD_ARRAY_TYPE_STRING, values },
@@ -414,26 +681,26 @@ TEST_CASE("[SceneTree][SPX] List monitor scrolls long lists and clears stale con
 	wheel.instantiate();
 	wheel->set_button_index(MouseButton::WHEEL_DOWN);
 	wheel->set_pressed(true);
-	monitor->gui_input(wheel);
+	body->gui_input(wheel);
 	CHECK(scroll->get_value() == 72);
 	wheel->set_pressed(false);
-	monitor->gui_input(wheel);
+	body->gui_input(wheel);
 	wheel->set_button_index(MouseButton::LEFT);
 	wheel->set_pressed(true);
-	monitor->gui_input(wheel);
+	body->gui_input(wheel);
 	MessageQueue::get_singleton()->flush();
 	wheel->set_button_index(MouseButton::WHEEL_UP);
-	monitor->gui_input(wheel);
+	body->gui_input(wheel);
 	CHECK(scroll->get_value() == 0);
 	Ref<InputEventPanGesture> pan;
 	pan.instantiate();
 	pan->set_delta(Vector2(0, 1));
-	monitor->gui_input(pan);
+	body->gui_input(pan);
 	CHECK(scroll->get_value() == 24);
 	Ref<InputEventScreenDrag> drag;
 	drag.instantiate();
 	drag->set_relative(Vector2(0, 8));
-	monitor->gui_input(drag);
+	body->gui_input(drag);
 	CHECK(scroll->get_value() == 16);
 	GdArrayInfo empty = {};
 	empty.type = GD_ARRAY_TYPE_STRING;

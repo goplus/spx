@@ -1,170 +1,157 @@
-/**************************************************************************/
-/*  spx_list_monitor.cpp                                                  */
-/**************************************************************************/
-/*                         This file is part of:                          */
-/*                             GODOT ENGINE                               */
-/*                        https://godotengine.org                         */
-/**************************************************************************/
-/* Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). */
-/* Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.                  */
-/*                                                                        */
-/* Permission is hereby granted, free of charge, to any person obtaining  */
-/* a copy of this software and associated documentation files (the        */
-/* "Software"), to deal in the Software without restriction, including    */
-/* without limitation the rights to use, copy, modify, merge, publish,    */
-/* distribute, sublicense, and/or sell copies of the Software, and to     */
-/* permit persons to whom the Software is furnished to do so, subject to  */
-/* the following conditions:                                              */
-/*                                                                        */
-/* The above copyright notice and this permission notice shall be         */
-/* included in all copies or substantial portions of the Software.        */
-/*                                                                        */
-/* THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,        */
-/* EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF     */
-/* MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. */
-/* IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY   */
-/* CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,   */
-/* TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE      */
-/* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
-/**************************************************************************/
-
 #include "spx_list_monitor.h"
+#include "spx_list_body.h"
+#include "spx_list_footer.h"
+#include "scene/gui/label.h"
+#include "scene/resources/style_box_flat.h"
+#include "scene/gui/box_container.h"
 
-#include "scene/resources/text_line.h"
+class SpxListMonitor::Internal
+{
+public:
+    SpxListMonitor *mHost = nullptr;
 
-void SpxListMonitor::update_title() {
-	title->clear();
-	title->set_width(MAX(0.0, get_size().x - 8));
-	if (!label.is_empty()) {
-		title->add_string(label, get_theme_font("font", "Label"), FONT_SIZE);
-	}
-	title_height = BAR_HEIGHT;
-	if (title->get_line_count() > 1) {
-		title_height += Math::ceil(title->get_size().y - title->get_line_size(0).y);
-	}
+    Label *header = nullptr;
+    SpxListBody *body = nullptr;
+    SpxListFooter *footer = nullptr;
+
+    Ref<StyleBoxFlat> panel_style;
+    VBoxContainer *layout = nullptr;
+
+    Internal(SpxListMonitor *p_host)
+        : mHost(p_host)
+    {
+    }
+
+    void buildUI()
+    {
+        layout = memnew(VBoxContainer);
+
+        mHost->add_child(layout);
+
+        layout->add_theme_constant_override(
+            "separation", 0);
+
+        mHost->add_theme_constant_override(
+            "separation", 0);
+
+        // Header
+        header = memnew(Label);
+        header->set_autowrap_mode(
+            TextServer::AUTOWRAP_WORD_SMART);
+
+        layout->add_child(header);
+
+        header->set_custom_minimum_size(
+            Vector2(0, 22));
+
+        header->set_horizontal_alignment(
+            HORIZONTAL_ALIGNMENT_CENTER);
+
+        header->set_vertical_alignment(
+            VERTICAL_ALIGNMENT_CENTER);
+
+        header->add_theme_font_size_override(
+            "font_size", 12);
+
+        Ref<StyleBoxFlat> header_style;
+        header_style.instantiate();
+
+        header_style->set_content_margin(SIDE_LEFT, 4);
+        header_style->set_content_margin(SIDE_RIGHT, 4);
+        header_style->set_content_margin(SIDE_TOP, 3);
+        header_style->set_content_margin(SIDE_BOTTOM, 3);
+
+        header_style->set_bg_color(Color(1, 1, 1));
+
+        header_style->set_corner_radius(
+            CORNER_TOP_LEFT, 4);
+
+        header_style->set_corner_radius(
+            CORNER_TOP_RIGHT, 4);
+
+        // 底部分隔线
+        header_style->set_border_width(
+            SIDE_BOTTOM, 1);
+
+        header_style->set_border_color(
+            Color(0, 0, 0, 0.15));
+
+        header->add_theme_style_override(
+            "normal", header_style);
+
+        header->add_theme_color_override(
+            "font_color",
+            Color(0.341176, 0.368627, 0.458824));
+
+        // Body
+        body = memnew(SpxListBody);
+        layout->add_child(body);
+
+        body->set_v_size_flags(
+            Control::SIZE_EXPAND_FILL);
+
+        // Footer
+        footer = memnew(SpxListFooter);
+        layout->add_child(footer);
+    }
+
+    void buildStyle()
+    {
+        panel_style.instantiate();
+
+        panel_style->set_bg_color(
+            Color(0.898039, 0.941176, 1));
+
+        panel_style->set_border_width_all(1);
+
+        panel_style->set_border_color(
+            Color(0, 0, 0, 0.15));
+
+        panel_style->set_corner_radius_all(4);
+
+        // 为边框预留内部布局空间
+        panel_style->set_content_margin_all(1);
+
+        mHost->add_theme_style_override(
+            "panel", panel_style);
+    }
+};
+
+void SpxListMonitor::_bind_methods()
+{
 }
 
-void SpxListMonitor::update_scroll() {
-	const double page = MAX(0.0, get_size().y - title_height - BAR_HEIGHT);
-	const double total = double(items.size()) * ROW_HEIGHT;
-	const Size2 scroll_min_size = scroll->get_combined_minimum_size();
-	scroll->set_position(Vector2(get_size().x - scroll_min_size.x - 1, title_height));
-	scroll->set_size(Size2(scroll_min_size.x, page));
-	scroll->set_max(MAX(total, page));
-	scroll->set_page(page);
-	scroll->set_visible(page > 0 && page > scroll_min_size.y && total > page);
+SpxListMonitor::SpxListMonitor() : mData(new Internal(this))
+{
+    mData->buildUI();
+    mData->buildStyle();
+
+    mData->body->connect(
+        "length_changed",
+        callable_mp(this, &SpxListMonitor::on_length_changed));
+
+    mData->footer->connect(
+        "add_requested",
+        callable_mp(this, &SpxListMonitor::on_add_requested));
 }
 
-void SpxListMonitor::scroll_changed(double p_value) {
-	queue_redraw();
+SpxListMonitor::~SpxListMonitor()
+{
 }
 
-void SpxListMonitor::draw_text(const String &p_text, const Rect2 &p_rect, const Color &p_color, HorizontalAlignment p_alignment) {
-	Ref<TextLine> line;
-	line.instantiate();
-	line->add_string(p_text, get_theme_font("font", "Label"), FONT_SIZE);
-	line->set_width(MAX(0.0, p_rect.size.x));
-	line->set_horizontal_alignment(p_alignment);
-	line->set_text_overrun_behavior(TextServer::OVERRUN_TRIM_ELLIPSIS);
-	line->draw(get_canvas_item(), p_rect.position + Vector2(0, (p_rect.size.y - line->get_size().y) / 2), p_color);
+void SpxListMonitor::set_items(const String &p_label, const PackedStringArray &p_items, const Color &p_color)
+{
+    mData->header->set_text(p_label);
+
+    mData->body->set_items(p_items, p_color);
 }
 
-void SpxListMonitor::_bind_methods() {
-	ClassDB::bind_method(D_METHOD("set_items", "label", "items", "color"), &SpxListMonitor::set_items);
+void SpxListMonitor::on_length_changed(int p_length)
+{
+    mData->footer->set_length(p_length);
 }
 
-void SpxListMonitor::_notification(int p_what) {
-	switch (p_what) {
-		case NOTIFICATION_RESIZED:
-		case NOTIFICATION_THEME_CHANGED:
-		case NOTIFICATION_TRANSLATION_CHANGED:
-			update_title();
-			update_scroll();
-			queue_redraw();
-			break;
-		case NOTIFICATION_DRAW: {
-			const Size2 size = get_size();
-			const Color text_color(0.341176, 0.368627, 0.458824);
-			draw_style_box(panel_style, Rect2(Vector2(), size));
-			const float right = size.x - (scroll->is_visible() ? scroll->get_size().x + 1 : 0);
-			const float index_width = get_theme_font("font", "Label")->get_string_size(itos(items.size()), HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x + 10;
-			const double offset = scroll->get_value();
-			const int first = int(offset / ROW_HEIGHT);
-			const float viewport_height = MAX(0.0f, size.y - title_height - BAR_HEIGHT);
-			const int end = MIN(items.size(), int(Math::ceil((offset + viewport_height) / ROW_HEIGHT)));
-			for (int i = first; i < end; i++) {
-				const float y = title_height + i * double(ROW_HEIGHT) - offset;
-				draw_text(itos(i + 1), Rect2(2, y, index_width - 4, ROW_HEIGHT), text_color, HORIZONTAL_ALIGNMENT_RIGHT);
-				const Rect2 row(index_width + 2, y + 1, MAX(0.0f, right - index_width - 5), ROW_HEIGHT - 2);
-				draw_style_box(row_style, row);
-				draw_text(items[i].get_slice("\n", 0).get_slice("\r", 0), row.grow_individual(-5, 0, -5, 0), Color(1, 1, 1));
-			}
-			if (items.is_empty()) {
-				draw_text(atr("(empty)"), Rect2(2, title_height + 3, right - 4, ROW_HEIGHT), text_color, HORIZONTAL_ALIGNMENT_CENTER);
-			}
-			// Opaque bars also clip partially visible rows at the viewport edges.
-			draw_rect(Rect2(1, 1, size.x - 2, title_height - 1), Color(1, 1, 1));
-			draw_line(Vector2(1, title_height), Vector2(size.x - 1, title_height), Color(0, 0, 0, 0.15));
-			title->draw(get_canvas_item(), Vector2(4, (title_height - title->get_size().y) / 2), text_color);
-			draw_rect(Rect2(1, size.y - BAR_HEIGHT, size.x - 2, BAR_HEIGHT - 1), Color(1, 1, 1));
-			draw_text(atr("length %d").replace("%d", itos(items.size())), Rect2(4, size.y - BAR_HEIGHT, size.x - 8, BAR_HEIGHT), text_color, HORIZONTAL_ALIGNMENT_CENTER);
-			break;
-		}
-	}
-}
-
-void SpxListMonitor::gui_input(const Ref<InputEvent> &p_event) {
-	Ref<InputEventMouseButton> mouse = p_event;
-	if (mouse.is_valid() && mouse->is_pressed()) {
-		if (mouse->get_button_index() == MouseButton::WHEEL_UP || mouse->get_button_index() == MouseButton::WHEEL_DOWN) {
-			const int direction = mouse->get_button_index() == MouseButton::WHEEL_UP ? -1 : 1;
-			scroll->set_value(scroll->get_value() + direction * ROW_HEIGHT * 3 * mouse->get_factor());
-			accept_event();
-		}
-	}
-	Ref<InputEventPanGesture> pan = p_event;
-	if (pan.is_valid()) {
-		scroll->set_value(scroll->get_value() + pan->get_delta().y * ROW_HEIGHT);
-		accept_event();
-	}
-	Ref<InputEventScreenDrag> drag = p_event;
-	if (drag.is_valid()) {
-		scroll->set_value(scroll->get_value() - drag->get_relative().y);
-		accept_event();
-	}
-}
-
-void SpxListMonitor::set_items(const String &p_label, const PackedStringArray &p_items, const Color &p_color) {
-	if (label != p_label) {
-		label = p_label;
-		update_title();
-	}
-	items = p_items;
-	row_style->set_bg_color(p_color);
-	update_scroll();
-	queue_redraw();
-}
-
-SpxListMonitor::SpxListMonitor() {
-	set_custom_minimum_size(Size2(100, 60));
-	set_clip_contents(true);
-	set_mouse_filter(MOUSE_FILTER_STOP);
-	title.instantiate();
-	title->set_alignment(HORIZONTAL_ALIGNMENT_CENTER);
-	title->set_break_flags(TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND | TextServer::BREAK_ADAPTIVE | TextServer::BREAK_TRIM_EDGE_SPACES);
-	panel_style.instantiate();
-	panel_style->set_bg_color(Color(0.898039, 0.941176, 1));
-	panel_style->set_border_width_all(1);
-	panel_style->set_border_color(Color(0, 0, 0, 0.15));
-	panel_style->set_corner_radius_all(4);
-	row_style.instantiate();
-	row_style->set_bg_color(Color(1, 0.4, 0.1));
-	row_style->set_border_width_all(1);
-	row_style->set_border_color(Color(0, 0, 0, 0.15));
-	row_style->set_corner_radius_all(4);
-	scroll = memnew(VScrollBar);
-	scroll->set_name("ScrollBar");
-	scroll->set_step(0);
-	add_child(scroll);
-	scroll->connect("value_changed", callable_mp(this, &SpxListMonitor::scroll_changed));
+void SpxListMonitor::on_add_requested()
+{
+    mData->body->append_item(String());
 }

@@ -1,0 +1,150 @@
+#include "spx_list_footer.h"
+
+#include "scene/gui/button.h"
+#include "scene/gui/label.h"
+#include "scene/resources/style_box_flat.h"
+
+class SpxListFooter::Internal
+{
+public:
+    SpxListFooter *mHost = nullptr;
+
+    Button *add_button = nullptr;
+    Label *length_label = nullptr;
+    Control *spacer = nullptr;
+
+    Ref<StyleBoxFlat> panel_style;
+
+    static constexpr float BAR_HEIGHT = 22.0f;
+    static constexpr float BUTTON_WIDTH = 22.0f;
+
+    Internal(SpxListFooter *p_host)
+        : mHost(p_host)
+    {
+    }
+
+    void buildUI()
+    {
+        mHost->set_custom_minimum_size(
+            Vector2(0, BAR_HEIGHT));
+
+        // 左侧添加按钮
+        add_button = memnew(Button);
+        mHost->add_child(add_button);
+
+        add_button->set_text("+");
+        add_button->set_flat(true);
+
+        add_button->set_custom_minimum_size(
+            Vector2(BUTTON_WIDTH, BAR_HEIGHT));
+
+        add_button->set_focus_mode(
+            Control::FOCUS_NONE);
+
+        // 中间长度标签
+        length_label = memnew(Label);
+        mHost->add_child(length_label);
+
+        length_label->set_h_size_flags(
+            Control::SIZE_EXPAND_FILL);
+
+        length_label->set_horizontal_alignment(
+            HORIZONTAL_ALIGNMENT_CENTER);
+
+        length_label->set_vertical_alignment(
+            VERTICAL_ALIGNMENT_CENTER);
+
+        length_label->add_theme_font_size_override(
+            "font_size", 12);
+
+        // 右侧占位节点
+        spacer = memnew(Control);
+        mHost->add_child(spacer);
+
+        spacer->set_custom_minimum_size(
+            Vector2(
+                add_button->get_combined_minimum_size().x,
+                0));
+
+        spacer->set_mouse_filter(
+            Control::MOUSE_FILTER_IGNORE);
+    }
+
+    void buildStyle()
+    {
+        panel_style.instantiate();
+
+        panel_style->set_bg_color(Color(1, 1, 1));
+
+        panel_style->set_corner_radius(
+            CORNER_BOTTOM_LEFT, 4);
+
+        panel_style->set_corner_radius(
+            CORNER_BOTTOM_RIGHT, 4);
+
+        const Color text_color(
+            0.341176, 0.368627, 0.458824);
+
+        length_label->add_theme_color_override(
+            "font_color", text_color);
+
+        add_button->add_theme_color_override(
+            "font_color", text_color);
+    }
+};
+
+void SpxListFooter::_bind_methods()
+{
+    ADD_SIGNAL(MethodInfo("add_requested"));
+}
+
+void SpxListFooter::_notification(int p_what)
+{
+    switch (p_what)
+    {
+    case NOTIFICATION_DRAW:
+    {
+        draw_style_box(
+            mData->panel_style,
+            Rect2(Vector2(), get_size()));
+
+        break;
+    }
+
+    case NOTIFICATION_RESIZED:
+    {
+        queue_redraw();
+        break;
+    }
+    }
+}
+
+SpxListFooter::SpxListFooter() : mData(new Internal(this))
+{
+    mData->buildUI();
+
+    mData->buildStyle();
+
+    set_length(0);
+
+    mData->add_button->connect(
+        "pressed",
+        callable_mp(
+            this,
+            &SpxListFooter::on_add_pressed));
+}
+
+SpxListFooter::~SpxListFooter()
+{
+}
+
+void SpxListFooter::set_length(int p_length)
+{
+    mData->length_label->set_text(
+        "length: " + itos(p_length));
+}
+
+void SpxListFooter::on_add_pressed()
+{
+    emit_signal("add_requested");
+}
