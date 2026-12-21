@@ -214,7 +214,7 @@ func (p *Monitor) onUpdate(delta float64) {
 		// A later refresh already applied the UI state while the getter waited.
 		// Publish only its value, preserving visibility and pending layout edits.
 		if p.visible {
-			p.panel.Render(value)
+			p.render(value)
 		}
 		return
 	}
@@ -222,7 +222,7 @@ func (p *Monitor) onUpdate(delta float64) {
 		p.panel.UpdateScale(p.size)
 		p.panel.UpdatePos(p.pos)
 		if hasValue {
-			p.panel.Render(value)
+			p.render(value)
 		}
 	}
 	p.panel.SetVisible(visible)
@@ -230,6 +230,17 @@ func (p *Monitor) onUpdate(delta float64) {
 		p.listInput.finish()
 	}
 	p.isDirty = false
+}
+
+func (p *Monitor) render(value ui.MonitorValue) {
+	if p.listInput == nil || !value.ResetList {
+		p.panel.Render(value)
+		return
+	}
+	// Keep the engine reset and UI cache update together even if the caller
+	// is canceled. Retrying a completed reset would discard newer edits.
+	scheduler.CleanupMainThread(func() { p.panel.Render(value) })
+	p.listInput.ready = true
 }
 
 // Only evaluation is exclusive; waiting getters do not block lightweight UI.

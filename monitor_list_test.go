@@ -34,6 +34,7 @@ import (
 type listTestManager struct {
 	*gameWidgetUiMgr
 	onTake                  func()
+	onScale, onReset        func()
 	pending                 string
 	items                   []string
 	editable                bool
@@ -45,6 +46,15 @@ func (m *listTestManager) SetListState(_ gdx.Object, _ string, items gdx.Array, 
 	m.editable = editable
 	m.pending = ""
 	m.resets++
+	if m.onReset != nil {
+		m.onReset()
+	}
+}
+
+func (m *listTestManager) SetScale(gdx.Object, mathf.Vec2) {
+	if m.onScale != nil {
+		m.onScale()
+	}
 }
 
 func (m *listTestManager) TakeListOperations(_ gdx.Object, finish bool) string {
@@ -169,18 +179,24 @@ func TestListMonitorConflicts(t *testing.T) {
 
 func TestListMonitorSnapshotComparison(t *testing.T) {
 	var list *List
-	m := listMonitorInput{source: func() *List { return list }}
-	if !m.evaluate().ResetList || m.evaluate().ResetList {
+	input := &listMonitorInput{source: func() *List { return list }}
+	m := Monitor{listInput: input, panel: &monitorPanelSpy{}}
+	checkReset := func() bool {
+		value := input.evaluate()
+		m.render(value)
+		return value.ResetList
+	}
+	if !checkReset() || checkReset() {
 		t.Fatal("missing source should reset only once")
 	}
 	nan := math.Float32frombits(0x7fc00001)
 	values := NewList(nan)
 	list = &values
-	if !m.evaluate().ResetList || m.evaluate().ResetList {
+	if !checkReset() || checkReset() {
 		t.Fatal("unchanged float32 NaN should not trigger repeated resets")
 	}
 	list.Set(0, math.Float32frombits(0x7fc00002))
-	if !m.evaluate().ResetList {
+	if !checkReset() {
 		t.Fatal("different float32 NaN payloads have identical text but distinct values")
 	}
 }
@@ -296,6 +312,74 @@ func TestListMonitorDrainSurvivesCancellation(t *testing.T) {
 	}
 }
 
+func TestListMonitorResetSurvivesCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		conflict, duringReset bool
+	}{
+		{"conflict before render", true, false},
+		{"Go change before render", false, false},
+		{"Go change during reset", false, true},
+		{"conflict during reset", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			game := &ListMonitorGame{items: NewList(1)}
+			m, mgr := setupListMonitor(t, game, "", "items")
+			current := setupRuntimeScheduler(t)
+			wrap.Init(engine.WaitMainThread)
+			initial := mgr.resets
+			// Equal text cannot repair a missed reset through the UI cache.
+			game.items = NewList(1)
+			if tc.conflict {
+				mgr.items[0] = "edited"
+				mgr.pending = `[{"op":"set","index":0,"text":"edited"}]`
+			}
+			if tc.duringReset {
+				// Different text also verifies that Render advanced the UI cache.
+				game.items.Set(0, 2)
+			}
+			canceled := false
+			current.RunSync(game, func(me coroutine.Thread) {
+				cancel := func() {
+					if m.listInput.ready {
+						t.Error("reset confirmed before Render returned")
+					}
+					canceled = true
+					me.Cancel()
+				}
+				if tc.duringReset {
+					mgr.onReset = cancel
+				} else {
+					mgr.onScale = cancel
+				}
+				m.onUpdate(monitorUpdateIntervalS)
+			})
+			mgr.onScale, mgr.onReset = nil, nil
+			if !canceled || (mgr.resets > initial) != tc.duringReset {
+				t.Fatalf("unexpected cancellation point: canceled=%v resets=%d", canceled, mgr.resets-initial)
+			}
+			if m.listInput.ready != tc.duringReset {
+				t.Errorf("ready=%v after cancellation", m.listInput.ready)
+			}
+			// In the completed conflict case, queue the edit before the next frame.
+			if !tc.duringReset || !tc.conflict {
+				m.onUpdate(monitorUpdateIntervalS)
+			}
+			if mgr.resets != initial+1 || !m.listInput.ready || !slices.Equal(mgr.items, listMonitorItems(game.items)) {
+				t.Fatalf("expected one completed reset, got %d, UI=%v", mgr.resets-initial, mgr.items)
+			}
+			mgr.items = append(mgr.items, "next")
+			mgr.pending = `[{"op":"append","index":1,"text":"next"}]`
+			m.onUpdate(0)
+			m.onUpdate(monitorUpdateIntervalS)
+			if mgr.resets != initial+1 || game.items.Len() != 2 || game.items.At(1).Raw() != "next" ||
+				!slices.Equal(mgr.items, listMonitorItems(game.items)) {
+				t.Fatal("repeated reset or lost edit after recovery")
+			}
+		})
+	}
+}
+
 func TestListMonitorReadOnlyGetter(t *testing.T) {
 	game := &ListMonitorGame{items: NewList(10)}
 	m, mgr := setupListMonitor(t, game, "", "current")
@@ -310,7 +394,8 @@ func TestListMonitorSharedSource(t *testing.T) {
 	game := &ListMonitorGame{items: NewList("a", "b")}
 	first, mgr := setupListMonitor(t, game, "", "items")
 	second := &listMonitorInput{source: first.listInput.source, panel: first.listInput.panel}
-	second.evaluate()
+	other := Monitor{listInput: second, panel: second.panel}
+	other.render(second.evaluate())
 	mgr.pending = `[{"op":"delete","index":0,"text":""}]`
 	first.onUpdate(0)
 	mgr.pending = `[{"op":"set","index":0,"text":"stale"}]`

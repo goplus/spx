@@ -71,7 +71,6 @@ func sameListValue(old, current any) bool {
 }
 
 func (m *listMonitorInput) remember(list *scratch.List, texts []string) {
-	m.ready = true
 	m.target = list
 	m.texts = texts
 	m.storage = scratch.List{}
@@ -90,6 +89,7 @@ func (m *listMonitorInput) evaluate() ui.MonitorValue {
 	texts := listMonitorItems(list)
 	reset := !m.matches(list, texts)
 	if reset {
+		m.ready = false
 		m.remember(list, texts)
 	}
 	return ui.MonitorValue{Items: texts, ListEditable: list != nil, ResetList: reset}
