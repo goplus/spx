@@ -65,9 +65,10 @@ public:
 
         text_label->set_position(Vector2(5, 0));
 
-        text_label->set_size(Vector2(
+        const Vector2 text_size(
             MAX(0.0f, bg_width - 10 - reserved_width),
-            ROW_HEIGHT - 2));
+            ROW_HEIGHT - 2);
+        text_label->set_size(text_size);
 
         delete_button->set_position(Vector2(
             bg_width - button_width, 0));
@@ -76,7 +77,7 @@ public:
             button_width, ROW_HEIGHT - 2));
         editor->set_position(text_label->get_position());
 
-        editor->set_size(text_label->get_size());
+        editor->set_size(text_size);
     }
 };
 
@@ -377,7 +378,10 @@ void SpxListItem::buildUI()
         Ref<StyleBoxEmpty> empty;
         empty.instantiate();
 
+        // LineEdit includes both styles when computing its minimum size.
+        editor->add_theme_constant_override("minimum_character_width", 0);
         editor->add_theme_style_override("normal", empty);
+        editor->add_theme_style_override("read_only", empty);
         editor->add_theme_style_override("focus", empty);
 
         editor->set_mouse_filter(MOUSE_FILTER_STOP);

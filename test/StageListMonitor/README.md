@@ -8,8 +8,15 @@ are accepted. Set `target` to a sprite name for a sprite-local list.
 The monitor shows one-based row numbers, literal item text, `(empty)`, and the
 list length. Long items are clipped with an ellipsis. The wheel, trackpad, touch
 drag, and scrollbar scroll the list. Only visible rows are drawn, and updates
-preserve the scroll position, clamping it when the list shrinks. Like Scratch's
-player, the monitor does not edit the underlying list.
+preserve the scroll position, clamping it when the list shrinks.
+
+Writable `List` and non-nil `*List` fields support editing directly on the stage.
+Click a row to edit it. Press **Enter** or move focus away to commit, or press
+**Escape** to cancel. Click **+** to append an item or **×** on the selected row
+to delete it. These changes update the underlying Go list. If the monitor
+detects a change to the Go list before applying pending edits, it discards
+those edits and displays the current Go list. Slices, arrays, and getter
+results are read-only.
 
 `width` and `height` default to 100 × 200 when absent or zero, with minimums of
 100 × 60. `size` is the existing monitor scale (default 1); `x` and `y` retain

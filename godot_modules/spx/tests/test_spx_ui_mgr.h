@@ -378,8 +378,8 @@ static LineEdit *list_editor(SpxListItem *row) {
 	return Object::cast_to<LineEdit>(row->get_child(1)->get_child(2));
 }
 
-static void list_mouse(Control *target, MouseButton button = MouseButton::LEFT) {
-	const Vector2 position = target->get_global_transform_with_canvas().xform(target->get_size() / 2);
+static void list_mouse(Control *target, MouseButton button = MouseButton::LEFT, float x_ratio = 0.5f) {
+	const Vector2 position = target->get_global_transform_with_canvas().xform(target->get_size() * Vector2(x_ratio, 0.5f));
 	auto *hit = target->get_viewport()->gui_find_control(position);
 	CHECK_MESSAGE(hit == target, target->get_path(), " hit ", hit ? hit->get_path() : NodePath());
 	for (bool pressed : { true, false }) {
@@ -678,6 +678,47 @@ TEST_CASE("[SceneTree][SPX] List monitor retains the last draft until Go drains 
 		CHECK(String(last["text"]) == "last draft");
 	}
 	CHECK(ui->take_list_operations(id, true) == nullptr);
+}
+
+TEST_CASE("[SceneTree][SPX] List monitor respects its width and keeps the delete button clickable") {
+	TestSpx::EngineScene scene;
+	auto *viewport = memnew(SubViewport);
+	viewport->set_size(Size2i(480, 360));
+	scene.root->add_child(viewport);
+	auto *monitor = memnew(SpxListMonitor);
+	viewport->add_child(monitor);
+	auto *body = Object::cast_to<SpxListBody>(monitor->get_child(0)->get_child(1));
+	REQUIRE(body);
+	auto *length = Object::cast_to<Label>(monitor->get_child(0)->get_child(2)->get_child(1));
+	REQUIRE(length);
+	for (int width : { 100, 120, 220 }) {
+		CAPTURE(width);
+		monitor->set_size(Size2(width, 160));
+		for (int count : { 0, 1, 100, 10000 }) {
+			CAPTURE(count);
+			PackedStringArray items;
+			items.resize(count);
+			monitor->set_list_state("items", items, Color(), true);
+			MessageQueue::get_singleton()->flush();
+			CHECK(monitor->get_size().x == width);
+			CHECK(length->get_text().ends_with(itos(count)));
+			if (width == 220) {
+				CHECK(length->get_text() == "length: " + itos(count));
+			}
+		}
+		auto *row = list_row(body, 0);
+		REQUIRE(row);
+		list_mouse(row);
+		MessageQueue::get_singleton()->flush();
+		auto *editor = list_editor(row);
+		auto *remove = Object::cast_to<Control>(row->get_child(1)->get_child(1));
+		REQUIRE(editor->has_focus());
+		CHECK(editor->get_rect().get_end().x <= remove->get_position().x);
+		CHECK(editor->get_size().y <= SpxListItem::ROW_HEIGHT - 2);
+		list_mouse(remove, MouseButton::LEFT, 0.05f);
+		CHECK(length->get_text().ends_with("9999"));
+	}
+	memdelete(viewport);
 }
 
 TEST_CASE("[SceneTree][SPX] List monitor edits and removes rows through its controls") {

@@ -2,6 +2,7 @@
 
 #include "scene/gui/button.h"
 #include "scene/gui/label.h"
+#include "scene/resources/font.h"
 #include "scene/resources/style_box_flat.h"
 
 class SpxListFooter::Internal
@@ -11,6 +12,7 @@ public:
 
     Button *add_button = nullptr;
     Label *length_label = nullptr;
+    int length = 0;
     Control *spacer = nullptr;
 
     Ref<StyleBoxFlat> panel_style;
@@ -43,6 +45,7 @@ public:
 
         // 中间长度标签
         length_label = memnew(Label);
+        length_label->set_clip_text(true);
         mHost->add_child(length_label);
 
         length_label->set_h_size_flags(
@@ -102,6 +105,9 @@ void SpxListFooter::_notification(int p_what)
 {
     switch (p_what)
     {
+    case NOTIFICATION_SORT_CHILDREN:
+        set_length(mData->length);
+        break;
     case NOTIFICATION_DRAW:
     {
         draw_style_box(
@@ -145,8 +151,14 @@ void SpxListFooter::set_editable(bool p_editable)
 
 void SpxListFooter::set_length(int p_length)
 {
-    mData->length_label->set_text(
-        "length: " + itos(p_length));
+    mData->length = p_length;
+    Label *label = mData->length_label;
+    const String count = itos(p_length);
+    const String text = "length: " + count;
+    // Keep the count visible when the full caption cannot fit.
+    const float width = label->get_theme_font("font")->get_string_size(
+        text, HORIZONTAL_ALIGNMENT_LEFT, -1, label->get_theme_font_size("font_size")).x;
+    label->set_text(width <= label->get_size().x ? text : count);
 }
 
 void SpxListFooter::on_add_pressed()
