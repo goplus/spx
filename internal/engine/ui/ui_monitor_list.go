@@ -44,5 +44,5 @@ func (p *UiMonitor) TakeListOperations(finish bool) ([]ListOperation, bool) {
 
 // AcceptListItems advances the display cache without rebinding live editors.
 func (p *UiMonitor) AcceptListItems(items []string) {
-	p.listItems = slices.Clone(items)
+	p.listItems = slices.Replace(p.listItems, 0, len(p.listItems), items...)
 }

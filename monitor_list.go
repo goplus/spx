@@ -125,6 +125,7 @@ func validListOperations(ops []ui.ListOperation, n int) bool {
 	return true
 }
 
+// consume reports whether the monitor needs a refresh to restore Go state.
 func (m *listMonitorInput) consume(finish bool) bool {
 	if !m.ready || m.target == nil {
 		return false
@@ -163,7 +164,7 @@ func (m *listMonitorInput) consume(finish bool) bool {
 	}
 	m.remember(list, m.texts)
 	m.panel.AcceptListItems(m.texts)
-	return true
+	return false
 }
 
 func (m *listMonitorInput) finish() {

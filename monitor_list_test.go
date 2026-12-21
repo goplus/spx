@@ -76,6 +76,37 @@ func setupListMonitor(t *testing.T, game any, target, val string) (*Monitor, *li
 	return m, mgr
 }
 
+func TestListMonitorInputRefresh(t *testing.T) {
+	game := &ListMonitorGame{items: NewList(1)}
+	m, mgr := setupListMonitor(t, game, "", "items")
+	panel := &monitorPanelSpy{}
+	m.panel = panel
+	eval, calls := m.eval, 0
+	m.eval = func() ui.MonitorValue {
+		calls++
+		return eval()
+	}
+	edit := func(text string) {
+		mgr.pending = `[{"op":"set","index":0,"text":"` + text + `"}]`
+		m.onUpdate(monitorUpdateIntervalS / 4)
+	}
+	edit("first")
+	if calls != 0 || len(panel.events) != 0 || game.items.At(0).Raw() != "first" {
+		t.Fatalf("ordinary edit: evaluations=%d events=%v", calls, panel.events)
+	}
+	m.SetSize(125)
+	edit("second")
+	if calls != 1 || panel.scale != 125 || !slices.Contains(panel.events, "render") {
+		t.Fatalf("dirty edit: evaluations=%d panel=%+v", calls, panel)
+	}
+	panel.events = nil
+	m.onUpdate(monitorUpdateIntervalS / 4)
+	edit("third")
+	if calls != 2 || !slices.Contains(panel.events, "render") || m.updateTimer != 0 {
+		t.Fatalf("periodic edit: evaluations=%d events=%v timer=%v", calls, panel.events, m.updateTimer)
+	}
+}
+
 func TestListMonitorFIFO(t *testing.T) {
 	game := &ListMonitorGame{items: NewList(1, true, 3.5, "old")}
 	m, mgr := setupListMonitor(t, game, "", "getVar:items")

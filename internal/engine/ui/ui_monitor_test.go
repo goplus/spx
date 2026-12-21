@@ -458,6 +458,26 @@ func TestUiMonitorSceneContract(t *testing.T) {
 	}
 }
 
+func TestAcceptListItems(t *testing.T) {
+	var p UiMonitor
+	items := []string{"one", "two", "three"}
+	p.AcceptListItems(items[:1])
+	p.AcceptListItems(items)
+	items[0] = "changed"
+	if !slices.Equal(p.listItems, []string{"one", "two", "three"}) {
+		t.Fatalf("cache aliases input: %v", p.listItems)
+	}
+	old := p.listItems
+	p.AcceptListItems(items[:1])
+	if !slices.Equal(p.listItems, items[:1]) || !slices.Equal(old, []string{"changed", "", ""}) {
+		t.Fatalf("cache not reused or tail not cleared: %q", old)
+	}
+	p.AcceptListItems(nil)
+	if len(p.listItems) != 0 || old[0] != "" {
+		t.Fatalf("cache not cleared: %q", old)
+	}
+}
+
 func TestListMonitorRender(t *testing.T) {
 	sink := newMonitorRenderSpy()
 	color := mathf.NewColorRGBAi(255, 102, 26, 255)
