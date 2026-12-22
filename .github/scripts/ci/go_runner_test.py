@@ -157,8 +157,8 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
         "web": {
             "coverage-web.out": [
                 "./internal/core/project",
-                "./internal/gdengine/binding/web", "./internal/gdengine/impl", "./internal/engine/wrap",
-                "./pkg/ispx", "./internal/engine/coroutine",
+                "./internal/gdengine/binding/web", "./internal/gdengine/impl",
+                "./internal/engine/wrap", "./internal/engine/coroutine", "./pkg/ispx", "./cmd/ispx",
             ],
             "coverage-web-touch.out": ["."],
             "coverage-web-engine.out": ["./internal/engine"],
@@ -168,7 +168,6 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
                 "./internal/cmd/buildctl/engine", "./internal/base/processsupervisor", "./pkg/launcher", "./internal/launchpack",
             ],
         },
-        "web-interpreter": {"coverage-web-interpreter.out": ["./cmd/ispx"]},
         "tools": {"coverage-tools.out": ["./.github/cmd/..."]},
         "codegen": {"internal/cmd/codegen/coverage.out": ["./..."]},
         "native": {
@@ -302,7 +301,7 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
         self.assertNotRegex("TestMainStartsAndReleasesBinding", pattern)
 
     def test_web_compaction_uses_host_with_exported_target(self):
-        for suite in ("web", "web-process", "web-interpreter"):
+        for suite in ("web", "web-process"):
             with self.subTest(suite=suite):
                 result = self.run_coverage_suite(
                     suite, GOOS="js", GOARCH="wasm", MOCK_GOHOSTARCH="arm64",

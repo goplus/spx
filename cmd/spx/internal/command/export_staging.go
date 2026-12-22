@@ -27,6 +27,13 @@ import (
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 )
 
+func (cmd *CmdTool) buildMobile() error {
+	if err := cmd.prepareExport(); err != nil {
+		return err
+	}
+	return cmd.buildSharedLibrary()
+}
+
 func (cmd *CmdTool) prepareExport() error {
 	if cmd.TargetDir == "" {
 		return fmt.Errorf("stage project-local resources: logical project directory is empty")

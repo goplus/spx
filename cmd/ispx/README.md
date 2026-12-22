@@ -2,8 +2,10 @@
 
 The browser assets and JavaScript tests are under `cmd/ispx/web` and `cmd/ispx/tests`.
 
-From the repository root, run `make build-wasm` to build `cmd/ispx/ispx.wasm` and refresh the installed Web interpreter
-used by `spx runweb`.
+From the repository root, run `make build-wasm` to install the Web interpreter
+at `$(go env GOPATH)/bin/ispx.wasm`. The installer copies the build toolchain's
+`$(go env GOROOT)/lib/wasm/wasm_exec.js` to `$(go env GOPATH)/bin/ispx/go.wasm.exec.js`.
+`spx runweb` and all Web exports use this matched pair.
 
 The Web interpreter omits the ixgo bindings for `syscall/js` and `net/http` by default.
 With `syscall/js`, a game can call browser APIs directly.
@@ -11,8 +13,8 @@ If the runner shares an origin with the page hosting it, someone else's game can
 With `net/http`, a game can send requests that may carry the player's browser cookies, creating a cross-site request forgery (CSRF) risk.
 Hosts embedding `pkg/ispx` can enable either import for project scripts by blank-importing its binding (`github.com/goplus/ixgo/pkg/syscall/js` or `github.com/goplus/ixgo/pkg/net/http`) in their WebAssembly entry point.
 
-Run `python3 cmd/ispx/build_test.py` to test the build script with a stub Go command. CI runs the Web interpreter's Go
-tests under Node.js with `js/wasm`.
+Run `bash .github/scripts/ci/test_go_coverage.sh web` to test the interpreter
+and other Web packages under Node.js with `js/wasm`.
 
 Run `make generate-runtime` to regenerate the interpreter registrations and private interface method data used by the
 interpreter.

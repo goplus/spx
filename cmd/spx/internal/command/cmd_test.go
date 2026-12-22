@@ -21,6 +21,7 @@ import (
 	"embed"
 	"errors"
 	"flag"
+	"go/build"
 	"io"
 	"os"
 	"os/exec"
@@ -33,6 +34,20 @@ import (
 
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 )
+
+func TestRunCmdRejectsEmptyGOPATH(t *testing.T) {
+	t.Setenv("GOPATH", "")
+	saved := build.Default.GOPATH
+	t.Cleanup(func() { build.Default.GOPATH = saved })
+	build.Default.GOPATH = ""
+	setTestCommandLine(t, "spx", "build")
+
+	cmd := &CmdTool{}
+	err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
+	if err == nil || !strings.Contains(err.Error(), "GOPATH is empty") {
+		t.Fatalf("RunCmd with no GOPATH = %v", err)
+	}
+}
 
 func TestRunCmdRejectsInvalidFlags(t *testing.T) {
 	for _, args := range [][]string{
@@ -185,10 +200,10 @@ func TestCommandSpecsHaveExecution(t *testing.T) {
 			t.Errorf("command %q appears more than once", spec.name)
 		}
 		seen[spec.name] = true
-		if spec.run == nil && spec.build == noBuild && !spec.unavailable && spec.name != "help" && spec.name != "version" {
+		if spec.run == nil && spec.build == nil && !spec.unavailable && spec.name != "help" && spec.name != "version" {
 			t.Errorf("command %q can succeed without doing work", spec.name)
 		}
-		if spec.unavailable && (spec.setup != noSetup || spec.build != noBuild || spec.run != nil) {
+		if spec.unavailable && (spec.setup != noSetup || spec.build != nil || spec.run != nil) {
 			t.Errorf("unavailable command %q has execution steps", spec.name)
 		}
 	}
@@ -198,22 +213,27 @@ func TestGoBuildCommandBoundaries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake build tools use POSIX shell scripts")
 	}
+	// Select a different OS so using the host architecture list cannot pass.
+	sharedOS, suffix := "linux", ".so"
+	sharedArchs := []string{"amd64", "arm", "arm64", "386"}
+	if runtime.GOOS == "linux" {
+		sharedOS, suffix = "darwin", ".dylib"
+		sharedArchs = []string{"amd64", "arm64"}
+	}
+	sharedName := func(arch string) string { return "gdspx-" + sharedOS + "-" + arch + suffix }
 	for _, build := range []struct {
 		name         string
 		tool         string
 		run          func(*CmdTool) error
 		mobileExport bool
 	}{
-		{"wasm", "go", (*CmdTool).BuildWasm, false},
-		{"tinygo", "tinygo", (*CmdTool).BuildTinyGoLib, false},
-		{"shared", "go", (*CmdTool).BuildDll, false},
+		{"wasm", "go", (*CmdTool).buildWasm, false},
+		{"tinygo", "tinygo", (*CmdTool).buildTinyGo, false},
+		{"shared", "go", (*CmdTool).buildSharedLibrary, false},
 		{"apk", "go", (*CmdTool).ExportApk, true},
 		{"ios", "go", (*CmdTool).ExportIos, true},
 	} {
 		failures := []string{"", "xgo:go", "go:mod", build.tool + ":build"}
-		if build.name == "shared" {
-			failures = append(failures, "missing library", "invalid library")
-		}
 		for _, failure := range failures {
 			// Mobile cases exercise early failure, not SDK builds or packaging.
 			if build.mobileExport && failure == "" {
@@ -224,7 +244,6 @@ func TestGoBuildCommandBoundaries(t *testing.T) {
 				name = "success"
 			}
 			t.Run(build.name+"/"+name, func(t *testing.T) {
-				libraryError := failure == "missing library" || failure == "invalid library"
 				root, err := filepath.EvalSymlinks(t.TempDir())
 				if err != nil {
 					t.Fatal(err)
@@ -269,22 +288,17 @@ fi
 					TargetDir:  projectRoot,
 					ProjectDir: filepath.Join(projectRoot, ".generated", "engine"),
 					GoDir:      filepath.Join(projectRoot, ".generated", "engine", "go"),
-					LibPath:    filepath.Join(root, "spx-1-"+arch+".so"),
+					WebDir:     filepath.Join(projectRoot, "custom web"),
+					LibPath:    "stale-library",
 					CmdPath:    filepath.Join(binDir, "godot"),
 					Args: ExtraArgs{
 						Tags: tags,
 						Arch: arch,
 					},
 				}
-				switch failure {
-				case "":
-					if build.name == "shared" {
-						cmd.Args.Arch = ""
-					}
-				case "missing library":
-					cmd.LibPath = ""
-				case "invalid library":
-					cmd.LibPath = filepath.Join(root, "bridge.so")
+				if build.name == "shared" {
+					cmd.Args.Arch = "all"
+					t.Setenv("GOOS", sharedOS)
 				}
 				const staleMain = "package main\n// previous generation\n"
 				if build.mobileExport {
@@ -298,7 +312,7 @@ fi
 					}
 					t.Setenv("ANDROID_NDK_ROOT", filepath.Join(root, "ndk"))
 				}
-				if failure == "go:mod" && !cmd.shouldRunGoModTidy() {
+				if failure == "go:mod" && cmd.spxRoot() != "" {
 					t.Skip("fixture is inside a detected local SPX repository")
 				}
 				before, err := os.Getwd()
@@ -317,21 +331,20 @@ fi
 				if after, cwdErr := os.Getwd(); cwdErr != nil || after != before {
 					t.Fatalf("working directory = %q (%v), want %q", after, cwdErr, before)
 				}
-				if libraryError {
-					if err == nil || !strings.Contains(err.Error(), "unexpected library path format") {
-						t.Fatalf("build error = %v, want invalid library path", err)
-					}
-					if cmd.LibPath != "" {
-						t.Fatalf("failed build retained library path %q", cmd.LibPath)
-					}
-				} else if failure == "" {
+				if failure == "" {
 					if err != nil {
 						t.Fatal(err)
 					}
-				} else {
-					var exitErr *exec.ExitError
-					if !errors.As(err, &exitErr) || exitErr.ExitCode() != 23 {
-						t.Fatalf("build error = %v, want wrapped exit status 23", err)
+				} else if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 23 {
+					t.Fatalf("build error = %v, want wrapped exit status 23", err)
+				}
+				if build.name == "shared" {
+					want := ""
+					if failure == "" {
+						want = filepath.Join(cmd.ProjectDir, "lib", sharedName(arch))
+					}
+					if cmd.LibPath != want {
+						t.Fatalf("host library = %q, want %q", cmd.LibPath, want)
 					}
 				}
 
@@ -340,7 +353,7 @@ fi
 					t.Fatal(err)
 				}
 				calls := strings.Split(strings.TrimSpace(string(data)), "\n")
-				buildCalls := 0
+				var builtArchs []string
 				for i, call := range calls {
 					fields := strings.Split(call, "|")
 					if len(fields) != 7 {
@@ -350,7 +363,7 @@ fi
 					if failure != "" && tool+":"+strings.SplitN(args, " ", 2)[0] == failure && i != len(calls)-1 {
 						t.Fatalf("commands continued after %s failed: %v", failure, calls[i+1:])
 					}
-					if (tool == "xgo" || strings.HasPrefix(args, "build ") && build.name != "wasm") && !strings.Contains(args, "-tags="+tags) {
+					if (tool == "xgo" || strings.HasPrefix(args, "build ")) && !strings.Contains(args, "-tags="+tags) {
 						t.Fatalf("build omitted tags: %q", call)
 					}
 					if i == 0 && tool != "xgo" {
@@ -358,13 +371,16 @@ fi
 					}
 					wantDir := projectRoot
 					if strings.HasPrefix(args, "build ") {
-						buildCalls++
+						builtArchs = append(builtArchs, fields[4])
 						wantDir = cmd.GoDir
 						if tool != build.tool {
 							t.Fatalf("build tool = %q, want %q", tool, build.tool)
 						}
 						switch build.name {
 						case "wasm":
+							if !strings.HasSuffix(args, "-o "+filepath.Join(cmd.WebDir, "ispx.wasm")) {
+								t.Fatalf("build ignored web output directory: %q", args)
+							}
 							if fields[3] != "js" || fields[4] != "wasm" {
 								t.Fatalf("web build environment = %v", fields[3:])
 							}
@@ -372,7 +388,13 @@ fi
 							if fields[6] != "gotypesalias=0" {
 								t.Fatalf("TinyGo GODEBUG = %q", fields[6])
 							}
-						case "shared", "apk", "ios":
+						case "shared":
+							want := filepath.Join(cmd.ProjectDir, "lib", sharedName(fields[4]))
+							if fields[3] != sharedOS || !strings.HasSuffix(args, "-o "+want) {
+								t.Fatalf("wrong shared library target: %q", call)
+							}
+							fallthrough
+						case "apk", "ios":
 							if fields[5] != "1" || fields[4] == "" {
 								t.Fatalf("shared build environment = %v", fields[3:])
 							}
@@ -382,12 +404,14 @@ fi
 						t.Fatalf("%s command directory = %q, want %q", tool, dir, wantDir)
 					}
 				}
-				if failure == "xgo:go" || failure == "go:mod" || libraryError {
-					if buildCalls != 0 {
-						t.Fatalf("ran %d builds after generation failed", buildCalls)
+				if failure == "xgo:go" || failure == "go:mod" {
+					if len(builtArchs) != 0 {
+						t.Fatalf("ran %d builds after generation failed", len(builtArchs))
 					}
-				} else if buildCalls == 0 {
+				} else if len(builtArchs) == 0 {
 					t.Fatal("no build command was executed")
+				} else if build.name == "shared" && failure == "" && !slices.Equal(builtArchs, sharedArchs) {
+					t.Fatalf("architectures for %s = %v, want %v", sharedOS, builtArchs, sharedArchs)
 				}
 				if failure == "xgo:go" {
 					if len(calls) != 1 {
@@ -433,10 +457,10 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 	}
 	type testCase struct {
 		name, command, tags, failure string
-		cache                        bool
+		cache, local                 bool
 		want, errorContext           string
 	}
-	// BuildDll builds both host architectures on macOS.
+	// buildSharedLibrary builds both host architectures on macOS.
 	dllBuild := "dll"
 	if runtime.GOOS == "darwin" {
 		dllBuild = "dll dll"
@@ -470,6 +494,7 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 		testCase{name: "runtime skips import", command: "runnative", want: built + " run"},
 		testCase{name: "custom build tags retain import and DLL", command: "build", tags: "custom_tag", want: built + " import"},
 		testCase{name: "wasm skips import", command: "buildweb", want: "tidy generate tidy wasm"},
+		testCase{name: "local project skips both tidies", command: "buildweb", local: true, want: "generate wasm"},
 		testCase{name: "tinygo skips import", command: "buildtinygo", want: "tidy generate tidy tinygo"},
 		testCase{name: "init skips import", command: "init"},
 		testCase{name: "clear skips import", command: "clear"},
@@ -482,6 +507,9 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Chdir(root)
+			if tt.local {
+				writeSPXRepoMarker(t, root)
+			}
 			project := filepath.Join(root, "source project")
 			binDir := filepath.Join(root, "gopath", "bin")
 			logPath := filepath.Join(root, "commands.log")
@@ -873,16 +901,10 @@ func TestInitReportsScaffoldWriteFailures(t *testing.T) {
 	}
 }
 
-func TestCommandRejectsInvalidPhases(t *testing.T) {
-	cmd := &CmdTool{Args: ExtraArgs{Tags: "custom_tag"}}
+func TestCommandRejectsInvalidSetup(t *testing.T) {
+	cmd := &CmdTool{}
 	if err := cmd.prepareCommand(commandSpec{name: "invalid", setup: 99}, "", ""); err == nil || !strings.Contains(err.Error(), "invalid setup") {
 		t.Fatalf("setup error = %v", err)
-	}
-	if err := cmd.buildCommand(99); err == nil || !strings.Contains(err.Error(), "invalid command build phase") {
-		t.Fatalf("build error = %v", err)
-	}
-	if got := cmd.SafeTagArgs(); got != "-tags=custom_tag" {
-		t.Fatalf("tag argument = %q", got)
 	}
 }
 
@@ -944,14 +966,15 @@ func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
 			})
 			root := t.TempDir()
 			cmd := &CmdTool{TargetDir: root, ProjectDir: filepath.Join(root, "project"), GoDir: filepath.Join(root, "project", "go")}
+			cmd.WebDir = filepath.Join(cmd.ProjectDir, ".builds", "web")
 			want := ""
 			switch scenario {
 			case "Go directory":
 				writeCommandTestFile(t, cmd.GoDir, "existing file")
-				want = "failed to create GoDir"
+				want = "create Go source directory"
 			case "generated main":
 				writeCommandTestFile(t, filepath.Join(cmd.GoDir, "main.go", "keep"), "existing directory")
-				want = "failed to rename/move generated file"
+				want = "move generated Go source"
 			default:
 				writeCommandTestFile(t, filepath.Join(cmd.ProjectDir, ".builds"), "existing file")
 				want = "failed to create web build directory"
@@ -961,9 +984,9 @@ func TestBuildRejectsBlockedProjectFiles(t *testing.T) {
 			}
 			var err error
 			if scenario == "TinyGo output" {
-				err = cmd.BuildTinyGoLib()
+				err = cmd.buildTinyGo()
 			} else {
-				err = cmd.BuildWasm()
+				err = cmd.buildWasm()
 			}
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("build error = %v, want %q", err, want)
@@ -993,7 +1016,7 @@ func TestTinyGoBuildOptions(t *testing.T) {
 				TargetDir: root, ProjectDir: filepath.Join(root, "project"), GoDir: filepath.Join(root, "project", "go"),
 				Args: ExtraArgs{Target: test.target, Tags: test.tags},
 			}
-			if err := cmd.BuildTinyGoLib(); err != nil {
+			if err := cmd.buildTinyGo(); err != nil {
 				t.Fatal(err)
 			}
 			args := strings.Split(strings.TrimSpace(readTestFile(t, argsPath)), "\n")
@@ -1002,8 +1025,8 @@ func TestTinyGoBuildOptions(t *testing.T) {
 			}
 			var tags []string
 			for _, arg := range args {
-				if strings.HasPrefix(arg, "-tags=") {
-					tags = append(tags, strings.TrimPrefix(arg, "-tags="))
+				if tag, ok := strings.CutPrefix(arg, "-tags="); ok {
+					tags = append(tags, tag)
 				}
 			}
 			var wantTags []string
@@ -1029,7 +1052,7 @@ func TestSharedBuildArchitectureSelection(t *testing.T) {
 	} {
 		for _, arch := range append([]string{"", "all", "invalid-architecture"}, platform.supported...) {
 			t.Run(platform.goos+"/"+arch, func(t *testing.T) {
-				got, err := determineTargetArchs(platform.goos, platform.hostArch, arch)
+				got, err := targetArchitectures(platform.goos, platform.hostArch, arch)
 				if arch == "invalid-architecture" && platform.goos != "darwin" {
 					wantError := "invalid arch " + arch + ". Valid archs for " + platform.goos + ": " + strings.Join(platform.supported, ",")
 					if got != nil || err == nil || err.Error() != wantError {
@@ -1052,7 +1075,7 @@ func TestSharedBuildArchitectureSelection(t *testing.T) {
 	}
 	if runtime.GOOS != "darwin" {
 		cmd := &CmdTool{ProjectDir: t.TempDir(), Args: ExtraArgs{Arch: "invalid-architecture"}}
-		if err := cmd.BuildDll(); err == nil || !strings.Contains(err.Error(), "invalid arch") {
+		if err := cmd.buildSharedLibrary(); err == nil || !strings.Contains(err.Error(), "invalid arch") {
 			t.Fatalf("invalid architecture error = %v", err)
 		}
 	}
@@ -1068,7 +1091,7 @@ func TestSharedBuildReportsMissingHostLibrary(t *testing.T) {
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"), GoDir: filepath.Join(root, "project", "go"),
 		LibPath: filepath.Join(root, "spx-test-"+runtime.GOARCH+".so"),
 	}
-	supported, err := determineTargetArchs(runtime.GOOS, runtime.GOARCH, arch)
+	supported, err := targetArchitectures(runtime.GOOS, runtime.GOARCH, arch)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1089,7 +1112,7 @@ func TestSharedBuildReportsMissingHostLibrary(t *testing.T) {
 		"xgo": `printf 'package main\n' > xgo_autogen.go`,
 		"go":  `if [ "$1" = build ]; then printf '%s' "$GOARCH" > "$SPX_TEST_ARCH_LOG"; fi`,
 	})
-	if err := cmd.BuildDll(); err == nil || !strings.Contains(err.Error(), "cannot find matched dylib for runtime arch "+runtime.GOARCH) {
+	if err := cmd.buildSharedLibrary(); err == nil || !strings.Contains(err.Error(), "no shared library built for host architecture "+runtime.GOARCH) {
 		t.Fatalf("cross-build error = %v, want missing host library", err)
 	}
 	if cmd.LibPath != "" || readTestFile(t, logPath) != arch {
@@ -1101,8 +1124,8 @@ func TestHideIOSFilesPreservesDirectoryBoundaries(t *testing.T) {
 	for _, scenario := range []string{"literal project path", "missing directory", "unreadable directory", "blocked destination"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
-			cmd := &CmdTool{ProjectDir: filepath.Join(root, "project[one]")}
-			goDir := filepath.Join(cmd.ProjectDir, "go")
+			goDir := filepath.Join(root, "project[one]", "go")
+			cmd := &CmdTool{GoDir: goDir}
 			var warnings bytes.Buffer
 			spxlog.SetOutput(&warnings)
 			t.Cleanup(func() {

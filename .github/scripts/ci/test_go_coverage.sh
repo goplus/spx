@@ -67,7 +67,8 @@ case "${1:-}" in
     ;;
   web)
     covered_web_test coverage-web.out -timeout=1m \
-      ./internal/core/project ./internal/gdengine/binding/web ./internal/gdengine/impl ./internal/engine/wrap ./pkg/ispx ./internal/engine/coroutine
+      ./internal/core/project ./internal/gdengine/binding/web ./internal/gdengine/impl \
+      ./internal/engine/wrap ./internal/engine/coroutine ./pkg/ispx ./cmd/ispx
     covered_web_test coverage-web-touch.out -run '^TestTouchSubscriptions' .
     # These engine tests run in Node without a Godot host.
     covered_web_test coverage-web-engine.out \
@@ -78,9 +79,6 @@ case "${1:-}" in
     covered_web_test coverage-web-process.out \
       -run 'UnsupportedPlatform|^Test(RunCommand|MaterializeComponent)|^Test(RunRejectsInvalidInput|PrepareLinuxRuntimePackAssetsRejectsInvalidInputs|ProcessStatusSuccess|RunRejectsInvalidPayload|RunContextRejectsInvalidContext|ContextWriter)$' \
       ./internal/cmd/buildctl/engine ./internal/base/processsupervisor ./pkg/launcher ./internal/launchpack
-    ;;
-  web-interpreter)
-    covered_web_test coverage-web-interpreter.out ./cmd/ispx
     ;;
   codegen)
     cd internal/cmd/codegen

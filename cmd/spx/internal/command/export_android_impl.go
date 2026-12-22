@@ -43,10 +43,7 @@ type androidBuildContext struct {
 
 // ExportApk exports the current project as an Android APK.
 func (cmd *CmdTool) ExportApk() error {
-	if err := cmd.prepareExport(); err != nil {
-		return err
-	}
-	if err := cmd.BuildDll(); err != nil {
+	if err := cmd.buildMobile(); err != nil {
 		return err
 	}
 	return cmd.executeExportApk()

@@ -80,12 +80,11 @@ func (e *ExtraArgs) String() []string {
 	return args
 }
 
-func (cmd *CmdTool) SafeTagArgs() string {
-	tags := cmd.Args.Tags
-	if tags == "" {
-		return ""
+func (a *ExtraArgs) withBuildTags(args ...string) []string {
+	if a.Tags == "" {
+		return args
 	}
-	return "-tags=" + tags
+	return append(args, "-tags="+a.Tags)
 }
 
 // ShowHelpInfo prints usage.

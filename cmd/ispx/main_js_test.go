@@ -3,36 +3,32 @@
 package main
 
 import (
-	"os"
-	"syscall/js"
+	"strings"
 	"testing"
 
 	"github.com/goplus/spx/v4/pkg/ispx"
 )
 
 func TestMain(m *testing.M) {
-	// Init owns process-wide state, including when tests repeat with -count.
-	go main()
-	ready := make(chan struct{})
-	callback := js.FuncOf(func(js.Value, []js.Value) any {
-		close(ready)
-		return nil
-	})
-	// The JS event loop resumes only when no Go goroutine is runnable, after
-	// main has completed synchronous initialization and reached select {}.
-	js.Global().Call("setTimeout", callback, 0)
-	<-ready
-	callback.Release()
-	os.Exit(m.Run())
+	// Initialize once per process, including when tests repeat with -count.
+	initInterpreter()
+	m.Run()
 }
 
-func TestWebInterpreterBuildsAndRebuildsSPX(t *testing.T) {
-	for _, source := range []string{
-		"onStart => { println(\"hello\") }\n",
-		"onStart => { println(\"rebuilt\") }\n",
-	} {
-		if err := ispx.Build(map[string][]byte{"main.spx": []byte(source)}); err != nil {
-			t.Fatalf("build a game with the base interpreter: %v", err)
-		}
+func TestRebuildSPX(t *testing.T) {
+	build := func(source string) error {
+		return ispx.Build(map[string][]byte{"main.spx": []byte(source)})
+	}
+	if err := build(`import "strings"
+onStart => { println(strings.ToUpper("hello")) }
+`); err != nil {
+		t.Fatal(err)
+	}
+	// Even under Node.js, the Web interpreter only sees embedded packages.
+	if err := build(`import _ "net/http"`); err == nil || !strings.Contains(err.Error(), "not found package net/http") {
+		t.Fatalf("build with unavailable import: %v", err)
+	}
+	if err := build(`onStart => { println("rebuilt") }`); err != nil {
+		t.Fatalf("rebuild after invalid import: %v", err)
 	}
 }

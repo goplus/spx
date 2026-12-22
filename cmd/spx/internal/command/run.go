@@ -41,11 +41,6 @@ type webServerProcesses interface {
 	ListeningPIDs(int) ([]int, error)
 }
 
-type browserOpenCommand struct {
-	name string
-	args []string
-}
-
 func (cmd *CmdTool) RunPackMode(pargs ...string) error {
 	return cmd.runInterpretedEngine(cmd.RuntimeCmdPath, cmd.LibPath, "native", pargs...)
 }
@@ -61,7 +56,13 @@ func (cmd *CmdTool) RunInterpreted(pargs ...string) error {
 }
 
 func (cmd *CmdTool) RunWeb() error {
-	return runWebCommand(cmd.installRepoWebRuntime, cmd.ExportWeb, cmd.runWebServer)
+	if err := cmd.installMissingWebInterpreter(); err != nil {
+		return err
+	}
+	if err := cmd.ExportWeb(); err != nil {
+		return err
+	}
+	return cmd.startWebServer()
 }
 
 func (cmd *CmdTool) StopWeb() error {
@@ -150,52 +151,59 @@ func (cmd *CmdTool) runtimeSearchDirs() []string {
 	return dirs
 }
 
-func (cmd *CmdTool) runWebServer() error {
-	port := cmd.ServerPort
+func (cmd *CmdTool) installMissingWebInterpreter() error {
+	assets := cmd.webRuntime(webNormalMode)
+	// install.sh can restore the interpreter, but only setup-web installs the engine.
+	if !errors.Is(assets.checkInterpreter(), os.ErrNotExist) || assets.checkEngine() != nil {
+		return nil
+	}
+	root := cmd.spxRoot()
+	if root == "" {
+		return nil
+	}
+	script := filepath.Join(root, "cmd", "spx", "install.sh")
+	return util.ExecCommand(util.CommandOptions{}, "bash", script, "--web")
+}
+
+func (cmd *CmdTool) startWebServer() error {
 	if err := cmd.StopWeb(); err != nil {
 		return err
 	}
-	scriptPath := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
-	scriptPath = strings.ReplaceAll(scriptPath, "\\", "/")
-	executeDir := filepath.Join(cmd.ProjectDir, ".builds/web")
-	executeDir = strings.ReplaceAll(executeDir, "\\", "/")
-
-	pythonCmd := "python"
-	if _, err := exec.LookPath("python"); err != nil {
-		if _, err := exec.LookPath("python3"); err != nil {
-			return fmt.Errorf("neither python nor python3 command found in PATH")
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+		if err != nil {
+			return errors.New("neither python nor python3 command found in PATH")
 		}
-		pythonCmd = "python3"
 	}
 
-	url := fmt.Sprintf("http://127.0.0.1:%d", port)
-	execCmd := exec.Command(pythonCmd, scriptPath, "-r", executeDir, "-p", fmt.Sprint(port), "--no-browser")
-	execCmd.Stdout = os.Stdout
-	execCmd.Stderr = os.Stderr
-
-	if err := execCmd.Start(); err != nil {
-		return fmt.Errorf("error starting server: %v", err)
+	port := strconv.Itoa(cmd.ServerPort)
+	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
+	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", port)
+	server.Stdout, server.Stderr = os.Stdout, os.Stderr
+	if err := server.Start(); err != nil {
+		return fmt.Errorf("error starting server: %w", err)
 	}
-	if err := os.WriteFile(cmd.webServerPIDPath(), []byte(strconv.Itoa(execCmd.Process.Pid)), 0644); err != nil {
-		_ = execCmd.Process.Kill()
+	pidPath := cmd.webServerPIDPath()
+	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(server.Process.Pid)), 0o644); err != nil {
+		_ = server.Process.Kill()
+		_ = server.Wait()
 		return fmt.Errorf("failed to record web server pid: %w", err)
 	}
 
 	done := make(chan error, 1)
-	go func() {
-		done <- execCmd.Wait()
-	}()
-
+	go func() { done <- server.Wait() }()
 	select {
 	case err := <-done:
-		_ = os.Remove(cmd.webServerPIDPath())
+		_ = os.Remove(pidPath)
 		if err != nil {
 			return fmt.Errorf("web server exited early: %w", err)
 		}
-		return fmt.Errorf("web server exited unexpectedly without an error")
+		return errors.New("web server exited unexpectedly without an error")
 	case <-time.After(500 * time.Millisecond):
 	}
-	if err := openURLInPreferredBrowser(url); err != nil {
+	url := "http://127.0.0.1:" + port
+	if err := openBrowser(url); err != nil {
 		logWarnf("Failed to open browser automatically: %v", err)
 	}
 	logInfof("Web server running at %s", url)
@@ -205,7 +213,7 @@ func (cmd *CmdTool) runWebServer() error {
 func (cmd *CmdTool) stopWeb(processes webServerProcesses) error {
 	pidPath := cmd.webServerPIDPath()
 	pidBytes, readErr := os.ReadFile(pidPath)
-	if os.IsNotExist(readErr) {
+	if errors.Is(readErr, os.ErrNotExist) {
 		return cmd.stopOrphanedWebServerByPort(processes)
 	}
 	if readErr != nil {
@@ -239,73 +247,29 @@ func (cmd *CmdTool) stopOrphanedWebServerByPort(processes webServerProcesses) er
 	return nil
 }
 
-func (cmd *CmdTool) installRepoWebRuntime() error {
-	if cmd.hasInstalledWebRuntimeAssets() {
-		return nil
-	}
-	spxRoot := cmd.findSpxRoot()
-	if spxRoot == "" {
-		return nil
-	}
-	scriptPath := filepath.Join(spxRoot, "cmd", "spx", "install.sh")
-	return util.ExecCommand(util.CommandOptions{}, "bash", scriptPath, "--web")
-}
-
-func (cmd *CmdTool) hasInstalledWebRuntimeAssets() bool {
-	requiredPaths := []string{
-		filepath.Join(cmd.GoBinPath, "ispx"),
-		filepath.Join(cmd.GoBinPath, "ispx.wasm"),
-		filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+webNormalMode),
-	}
-	for _, requiredPath := range requiredPaths {
-		if !util.IsFileExist(requiredPath) {
-			return false
-		}
-	}
-	return true
-}
-
 func (cmd *CmdTool) webServerPIDPath() string {
 	return filepath.Join(cmd.TargetDir, ".gdspx_web_server.pid")
 }
 
-// runWebCommand prepares the runtime, exports, and then starts serving.
-func runWebCommand(setupFn func() error, exportFn func() error, serverFn func() error) error {
-	if err := setupFn(); err != nil {
-		return err
-	}
-	if err := exportFn(); err != nil {
-		return err
-	}
-	return serverFn()
-}
-
-func openURLInPreferredBrowser(url string) error {
-	var errs []string
-	for _, cmd := range browserOpenCommands(runtime.GOOS, url) {
-		if err := exec.Command(cmd.name, cmd.args...).Run(); err == nil {
+func openBrowser(url string) error {
+	var errs []error
+	for _, args := range browserCommands(runtime.GOOS, url) {
+		err := exec.Command(args[0], args[1:]...).Run()
+		if err == nil {
 			return nil
-		} else {
-			errs = append(errs, fmt.Sprintf("%s %s: %v", cmd.name, strings.Join(cmd.args, " "), err))
 		}
+		errs = append(errs, fmt.Errorf("%s: %w", strings.Join(args, " "), err))
 	}
-	return errors.New(strings.Join(errs, "; "))
+	return errors.Join(errs...)
 }
 
-func browserOpenCommands(goos, url string) []browserOpenCommand {
+func browserCommands(goos, url string) [][]string {
 	switch goos {
 	case "darwin":
-		return []browserOpenCommand{
-			{name: "open", args: []string{"-a", "Google Chrome", url}},
-			{name: "open", args: []string{url}},
-		}
+		return [][]string{{"open", "-a", "Google Chrome", url}, {"open", url}}
 	case "windows":
-		return []browserOpenCommand{
-			{name: "rundll32", args: []string{"url.dll,FileProtocolHandler", url}},
-		}
+		return [][]string{{"rundll32", "url.dll,FileProtocolHandler", url}}
 	default:
-		return []browserOpenCommand{
-			{name: "xdg-open", args: []string{url}},
-		}
+		return [][]string{{"xdg-open", url}}
 	}
 }

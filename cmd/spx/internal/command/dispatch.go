@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
 type commandSetup uint8
@@ -35,23 +37,12 @@ const (
 	resourceSetup
 )
 
-type commandBuild uint8
-
-const (
-	noBuild commandBuild = iota
-	dllBuild
-	wasmBuild
-	tinyGoBuild
-)
-
 type commandSpec struct {
 	name, group, summary string
 	setup                commandSetup
-	build                commandBuild
-	runtime, hidden      bool
-	stageAssets          bool
-	run                  func(*CmdTool) error
-	unavailable          bool
+	importAssets         bool
+	build, run           func(*CmdTool) error
+	hidden, unavailable  bool
 }
 
 var commandSpecs = []commandSpec{
@@ -60,22 +51,22 @@ var commandSpecs = []commandSpec{
 	{name: "init", group: "Project Management", summary: "Create a project in the current or specified directory", run: (*CmdTool).Init},
 	{name: "clear", group: "Project Management", summary: "Clear the project", setup: pathSetup, run: (*CmdTool).Clear},
 	{name: "clearbuild", group: "Project Management", summary: "Clear build artifacts", setup: pathSetup, run: (*CmdTool).ClearBuild},
-	{name: "build", group: "Development & Building", summary: "Build the dynamic library", setup: projectSetup, build: dllBuild},
+	{name: "build", group: "Development & Building", summary: "Build the dynamic library", setup: projectSetup, importAssets: true, build: (*CmdTool).buildSharedLibrary},
 	{name: "buildlauncher", group: "Development & Building", summary: "Build a launcher without Godot or an XGo driver", run: (*CmdTool).runBuildLauncher},
-	{name: "buildtinygo", group: "Development & Building", summary: "Build a TinyGo static library for ESP32", setup: projectSetup, build: tinyGoBuild},
+	{name: "buildtinygo", group: "Development & Building", summary: "Build a TinyGo static library for ESP32", setup: projectSetup, build: (*CmdTool).buildTinyGo},
 	{name: "run", group: "Development & Building", summary: "Run in interpreted mode", setup: interpretedSetup, run: (*CmdTool).handleInterpretedRunCommand},
-	{name: "runnative", group: "Development & Building", summary: "Run with the native PC runtime", setup: projectSetup, build: dllBuild, runtime: true, run: (*CmdTool).executeRunNative},
-	{name: "editor", group: "Development & Building", summary: "Open the project in editor mode", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeEditor},
-	{name: "rune", group: "Development & Building", summary: "Run with engine after importing assets", setup: projectSetup, build: dllBuild, run: (*CmdTool).executeRune},
-	{name: "buildweb", group: "Web Development", summary: "Build for WebAssembly (WASM)", setup: projectSetup, build: wasmBuild},
-	{name: "runweb", group: "Web Development", summary: "Launch the web server", setup: webExportSetup, runtime: true, run: (*CmdTool).RunWeb},
+	{name: "runnative", group: "Development & Building", summary: "Run with the native PC runtime", setup: projectSetup, build: (*CmdTool).buildSharedLibrary, run: (*CmdTool).executeRunNative},
+	{name: "editor", group: "Development & Building", summary: "Open the project in editor mode", setup: projectSetup, importAssets: true, build: (*CmdTool).buildSharedLibrary, run: (*CmdTool).executeEditor},
+	{name: "rune", group: "Development & Building", summary: "Run with engine after importing assets", setup: projectSetup, importAssets: true, build: (*CmdTool).buildSharedLibrary, run: (*CmdTool).executeRune},
+	{name: "buildweb", group: "Web Development", summary: "Build for WebAssembly (WASM)", setup: projectSetup, build: (*CmdTool).buildWasm},
+	{name: "runweb", group: "Web Development", summary: "Launch the web server", setup: webExportSetup, run: (*CmdTool).RunWeb},
 	{name: "exportweb", group: "Web Development", summary: "Export the web package", setup: webExportSetup, run: (*CmdTool).ExportWeb},
-	{name: "exporttemplateweb", group: "Web Development", summary: "Export the web template project", setup: resourceSetup, run: (*CmdTool).ExportTemplateWeb},
+	{name: "exporttemplateweb", group: "Web Development", summary: "Export the web template project", setup: resourceSetup, importAssets: true, run: (*CmdTool).ExportTemplateWeb},
 	{name: "stopweb", group: "Web Development", summary: "Stop the web server", setup: pathSetup, run: (*CmdTool).StopWeb},
-	{name: "export", group: "Export & Distribution", summary: "Export the PC package", setup: projectSetup, build: dllBuild, run: (*CmdTool).Export},
-	{name: "exportpack", group: "Export & Distribution", summary: "Export project data for the desktop runtime", setup: resourceSetup, hidden: true, run: (*CmdTool).ExportPack},
-	{name: "exportapk", group: "Export & Distribution", summary: "Export an Android APK", setup: projectSetup, build: dllBuild, stageAssets: true, run: (*CmdTool).executeExportApk},
-	{name: "exportios", group: "Export & Distribution", summary: "Export an iOS package", setup: projectSetup, build: dllBuild, stageAssets: true, run: (*CmdTool).executeExportIos},
+	{name: "export", group: "Export & Distribution", summary: "Export the PC package", setup: projectSetup, importAssets: true, build: (*CmdTool).buildSharedLibrary, run: (*CmdTool).Export},
+	{name: "exportpack", group: "Export & Distribution", summary: "Export project data for the desktop runtime", setup: resourceSetup, importAssets: true, hidden: true, run: (*CmdTool).ExportPack},
+	{name: "exportapk", group: "Export & Distribution", summary: "Export an Android APK", setup: projectSetup, importAssets: true, build: (*CmdTool).buildMobile, run: (*CmdTool).executeExportApk},
+	{name: "exportios", group: "Export & Distribution", summary: "Export an iOS package", setup: projectSetup, importAssets: true, build: (*CmdTool).buildMobile, run: (*CmdTool).executeExportIos},
 	{name: "exportminigame", group: "Export & Distribution", summary: "Export a minigame package", setup: webExportSetup, run: (*CmdTool).ExportMinigame},
 	{name: "exportminiprogram", group: "Export & Distribution", summary: "Export a mini program package", setup: webExportSetup, run: (*CmdTool).ExportMiniprogram},
 	{name: "exportbot", group: "Export & Distribution", summary: "Reserved; not implemented", unavailable: true},
@@ -98,12 +89,14 @@ func (cmd *CmdTool) dispatch(spec commandSpec, fsRelDir, dstRelDir string) error
 	if err := cmd.prepareCommand(spec, fsRelDir, dstRelDir); err != nil {
 		return err
 	}
-	needsImport := (spec.setup == projectSetup || spec.setup == resourceSetup) && cmd.ShouldReimport()
-	if err := cmd.buildCommand(spec.build); err != nil {
-		return err
+	needsImport := spec.importAssets && !util.IsFileExist(filepath.Join(cmd.ProjectDir, ".godot", "uid_cache.bin"))
+	if spec.build != nil {
+		if err := spec.build(cmd); err != nil {
+			return err
+		}
 	}
 	if needsImport {
-		if err := cmd.Reimport(); err != nil {
+		if err := cmd.importAssets(); err != nil {
 			return err
 		}
 	}
@@ -132,8 +125,8 @@ func (cmd *CmdTool) prepareCommand(spec commandSpec, fsRelDir, dstRelDir string)
 	default:
 		return fmt.Errorf("command %q has an invalid setup", spec.name)
 	}
-	if err := cmd.CheckEnv(); err != nil {
-		return err
+	if !util.CheckFileExist(cmd.TargetDir, cmd.FileSuffix, false) {
+		return fmt.Errorf("cannot find %s file, not a valid project directory", cmd.FileSuffix)
 	}
 	// Work around goplus/spx#619.
 	os.Setenv("GODEBUG", "asyncpreemptoff=1")
@@ -141,29 +134,7 @@ func (cmd *CmdTool) prepareCommand(spec commandSpec, fsRelDir, dstRelDir string)
 	if spec.setup == webExportSetup {
 		return nil
 	}
-	if err := cmd.setupEnv(fsRelDir); err != nil {
-		return err
-	}
-	// Mobile exports need staged assets before the shared build and import.
-	if spec.stageAssets {
-		return cmd.prepareExport()
-	}
-	return nil
-}
-
-func (cmd *CmdTool) buildCommand(build commandBuild) error {
-	switch build {
-	case noBuild:
-		return nil
-	case dllBuild:
-		return cmd.BuildDll()
-	case wasmBuild:
-		return cmd.BuildWasm()
-	case tinyGoBuild:
-		return cmd.BuildTinyGoLib()
-	default:
-		return fmt.Errorf("invalid command build phase %d", build)
-	}
+	return cmd.prepareBuild(fsRelDir)
 }
 
 func findCommand(name string) (commandSpec, bool) {

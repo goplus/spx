@@ -6,7 +6,7 @@
 
 ## 当前导出流程
 
-1. `spx exportminigame` 使用当前 Go 环境的 `$(go env GOROOT)/lib/wasm/wasm_exec.js`，将它复制到生成目录的 `go.wasm.exec.js`。仓库中没有固定的 `js/wasm_exec.js` 文件。
+1. `spx exportminigame` 将已安装的 `$(go env GOPATH)/bin/ispx/go.wasm.exec.js` 合并到 `js/engine.js`。安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制这份文件。
 2. 小游戏适配器 [`cmd/spx/template/platform/webminigame/js/adpter.js`](../../../cmd/spx/template/platform/webminigame/js/adpter.js) 将 `GameGlobal.WebAssembly` 指向微信提供的 `WXWebAssembly`。
 3. 页面运行代码 [`cmd/ispx/web/game.js`](../../../cmd/ispx/web/game.js) 通过 `WebAssembly.instantiate(url, go.importObject)` 加载 Go wasm，然后创建兼容 facade 并交给 `go.run`。
 
@@ -38,7 +38,7 @@ await go.run(compatibleInstance);
 - `compatibleInstance` **不是原生的 `WebAssembly.Instance`**，只是当前 Go 运行时所需的兼容 facade。它没有原生实例的内部槽位，也不能据此推断所有 WebAssembly API 都可用。
 - 该实现依赖当前 Go `wasm_exec.js` 只通过 `instance.exports` 访问实例。升级 Go 或更换小游戏运行时后，必须重新验证 `instanceof`、内存访问和导出函数调用。
 - `exports` 必须来自刚刚实例化的真实微信实例，不要手动伪造导出对象，也不要用 `Proxy` 替代 facade。
-- 如果兼容层失败，应先保留导出的 `go.wasm.exec.js` 和运行时版本，再在对应版本的导出产物上定位问题；不要修改不存在的仓库路径。
+- 如果兼容层失败，请保留已安装的 `go.wasm.exec.js`、导出的 `js/engine.js` 和运行时版本，以便复现问题。
 
 ## 验证清单
 
