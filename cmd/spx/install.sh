@@ -145,10 +145,19 @@ build_spx_binary() {
 }
 
 install_web_runtime() {
+    local goroot
     echo "Installing ispx web runtime..."
+    # Ship the JS loader from the same Go toolchain as the interpreter.
+    goroot="$(go env GOROOT | tr -d '\r')"
+    require_file "$goroot/lib/wasm/wasm_exec.js" "Go WASM loader"
+    GOOS=js GOARCH=wasm GOFLAGS="-buildvcs=false" go build -trimpath -ldflags "-s -w" \
+        -o "$gopath_bin_dir/ispx.wasm" ../ispx
+    # Optimized builds recreate the compressed file from the new interpreter.
+    rm -f "$gopath_bin_dir/ispx.wasm.br"
     rm -rf "$gopath_bin_dir/ispx"
     mkdir -p "$gopath_bin_dir/ispx"
     cp ../ispx/web/* "$gopath_bin_dir/ispx/"
+    cp "$goroot/lib/wasm/wasm_exec.js" "$gopath_bin_dir/ispx/go.wasm.exec.js"
     echo "Installed ispx web runtime to $gopath_bin_dir/ispx/"
 }
 
@@ -180,16 +189,7 @@ build_spx_binary
 require_file "$appname" "built spx binary"
 mv "$appname" "$gopath_bin_dir/"
 
-# build and install ispx
-echo "Building ispx..."
-
 if [ "$install_web" -eq 1 ]; then
-    ( cd ../ispx && GOFLAGS="-buildvcs=false" ./build.sh )
-    cp ../ispx/ispx.wasm "$gopath_bin_dir/"
-    # A non-optimized build must not leave a compressed artifact from an older
-    # runtime behind. Optimized workflows recreate it after installation.
-    rm -f "$gopath_bin_dir/ispx.wasm.br"
-
     install_web_runtime
 fi
 

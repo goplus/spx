@@ -21,7 +21,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -158,7 +158,7 @@ func TestStopAll(t *testing.T) {
 				if (err != nil) != tt.wantErr {
 					t.Fatalf("StopAll = %v, want error %v", err, tt.wantErr)
 				}
-				if !reflect.DeepEqual(killed, tt.wantKilled) {
+				if !slices.Equal(killed, tt.wantKilled) {
 					t.Fatalf("killed = %v, want %v", killed, tt.wantKilled)
 				}
 				if tt.killErr != nil && !errors.Is(err, tt.killErr) {
@@ -213,7 +213,7 @@ func TestListeningPIDs(t *testing.T) {
 				if tt.port > 0 && tt.err == nil {
 					want = []int{31, 42}
 				}
-				if (err != nil) != tt.wantErr || !reflect.DeepEqual(pids, want) || called != (tt.port > 0) {
+				if (err != nil) != tt.wantErr || !slices.Equal(pids, want) || called != (tt.port > 0) {
 					t.Fatalf("ListeningPIDs = %v, %v, called %v; want %v, error %v", pids, err, called, want, tt.wantErr)
 				}
 			})
@@ -233,8 +233,7 @@ func fixtureExitError(t *testing.T) error {
 		t.Fatalf("default output = %q, %v", output, err)
 	}
 	_, err = stopper.output(executable, "-test.run=^TestCommandFixture$", "--", "--webserver-fixture", "fail")
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+	if exitErr, ok := errors.AsType[*exec.ExitError](err); !ok || exitErr.ExitCode() != 1 {
 		t.Fatalf("fixture error = %v", err)
 	}
 	return err

@@ -20,7 +20,7 @@ make export-web MODE=normal
 1. 单线程；当前构建配置对小游戏使用 `threads=no`。如果使用旧的 Godot 4.2.2 构建，应先确认小游戏导出兼容性；仓库当前内置版本为 Godot 4.4.1。
 2. 微信平台的包体限制可能调整，不能把 30M 当作永久规则。导出流程在压缩模式下会将 wasm 压缩为 Brotli；可用 `-build=fast` 跳过压缩以加快本地调试。
 3. 音频需要特殊处理；Godot Web 音频驱动同时包含 AudioWorklet 和 ScriptProcessor 路径，小游戏适配层需要提供兼容的音频上下文，最终使用哪条路径取决于目标运行时能力。
-4. Go wasm 启动需要兼容层。导出文件中的 `go.wasm.exec.js` 来自当前 Go 环境，不是仓库内固定的 `js/wasm_exec.js`。
+4. Go WASM 启动需要兼容层。小游戏导出会将与 `ispx.wasm` 配套安装的 `go.wasm.exec.js` 合并到 `js/engine.js`。
 5. 文件系统和 wasm 加载机制需要通过小游戏适配层处理。适配层把 `GameGlobal.WebAssembly` 指向 `WXWebAssembly`；Go 启动代码使用一个仅用于通过当前运行时类型检查的兼容 facade，并非原生 `WebAssembly.Instance`。详见[小游戏 Go WASM 兼容层](./web_minigame_go_wasm_adapter.md)。
 
 #### 3. 小程序模式(miniprogram)

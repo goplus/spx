@@ -66,8 +66,8 @@ consumer together when changing them.
 
 - Install Python test dependencies with `python3 -m pip install -r .github/scripts/ci/requirements.txt`
   (use a virtual environment locally), then run `python3 .github/scripts/ci/test_python.py`.
-  It discovers the automation's `*_test.py` scripts and runs the interpreter build
-  contract, each in a separate process with a shared import environment. Pass
+  It runs each `*_test.py` script under `.github/scripts` in a separate process
+  with a shared import environment. Pass
   individual test paths to run a subset. YAML tests parse structure; release
   behavior tests execute the same scripts as CI with fixture tools.
 - Source checks run pinned actionlint and check automation shell syntax.
@@ -78,11 +78,11 @@ consumer together when changing them.
   snapshot edits are rejected before generation. Run it in a clean worktree.
 - `ci/test_go.sh` runs native Go tests in the root module and forwards Go test arguments.
   Its optional leading `--cover` flag uses the selected test packages as the `-coverpkg` list.
-- `ci/test_go_coverage.sh <suite>` runs the `web`, `web-process`, `web-interpreter`, `tools`, `codegen`, `native`, `macos`, or `windows` suite with atomic coverage. Web suites select `js/wasm` and the Go WebAssembly executor automatically. After all tests succeed, `compact-coverage` merges duplicate blocks in each profile, retaining zero-hit blocks and summing execution counts. Only then does the script report the profiles as newline-separated paths through the `coverage` step output when `GITHUB_OUTPUT` is set.
-- `web` also runs host-independent engine lifecycle tests in `coverage-web-engine.out`,
+- `ci/test_go_coverage.sh <suite>` runs the `web`, `web-process`, `tools`, `codegen`, `native`, `macos`, or `windows` suite with atomic coverage. Web suites select `js/wasm` and the Go WebAssembly executor automatically. After all tests succeed, `compact-coverage` merges duplicate blocks in each profile, retaining zero-hit blocks and summing execution counts. Only then does the script report the profiles as newline-separated paths through the `coverage` step output when `GITHUB_OUTPUT` is set.
+- `web` includes `cmd/ispx` and `pkg/ispx` in `coverage-web.out`. It also runs
+  host-independent engine lifecycle tests in `coverage-web-engine.out`,
   including the public Web exit path and repeated resets. Full engine startup tests
   require a Godot JavaScript host and are not part of this Node suite.
-- `web-interpreter` tests `./cmd/ispx` and writes `coverage-web-interpreter.out`.
 - `native` runs the selected root-module packages with cross-package
   instrumentation, producing `coverage.out`. Both testing and
   instrumentation reuse `ci/test_go.sh`'s package selection, which excludes examples,

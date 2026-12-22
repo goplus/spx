@@ -34,8 +34,7 @@ done
   cd internal/cmd/codegen
   SPX_MODULE_SRC="$repo_root/godot_modules/spx" go run .
 )
-go generate ./cmd/spx/internal/command/...
-go generate ./pkg/ispx/...
+go generate ./pkg/ispx
 if [ "$check_export_types" = false ]; then
   git restore -- "${type_snapshots[@]}"
 fi

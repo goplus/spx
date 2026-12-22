@@ -60,7 +60,8 @@ module tree 仍覆盖完整的 `godot_modules/spx` tree，包括 C++、头文件
 GODOT_SRC=/absolute/path/to/final-godot make doctor
 python3 .github/scripts/runtime/lock_snapshot.py check
 python3 .github/scripts/runtime/lock_snapshot.py verify-godot
-go list ./... | grep -v '/internal/webffi' | xargs go test
+bash .github/scripts/ci/test_go.sh
+bash .github/scripts/ci/test_go_coverage.sh web
 git diff --check
 ```
 

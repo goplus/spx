@@ -6,19 +6,7 @@
 
 ## 先确认实际文件
 
-仓库中没有 `js/wasm_exec.js`。导出流程会从当前 Go 环境读取：
-
-```text
-$(go env GOROOT)/lib/wasm/wasm_exec.js
-```
-
-并复制为：
-
-```text
-<project>/project/.builds/web/go.wasm.exec.js
-```
-
-小游戏导出随后会把它合并到生成目录的 `js/engine.js`。因此不要按照固定行号修改仓库文件；必须先保存 Go 版本、SPX 版本和实际生成文件，再针对该版本验证补丁。
+安装 Web 解释器时，安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制 `$(go env GOROOT)/lib/wasm/wasm_exec.js`，保存为 `$(go env GOPATH)/bin/ispx/go.wasm.exec.js`。小游戏导出时会将这份脚本合并到 `js/engine.js`。验证补丁前，请保存这两个文件并记录 Go 和 SPX 版本。
 
 ## 典型症状
 
@@ -30,7 +18,7 @@ panic: syscall/js: call of Value.Get on undefined
 
 ## `loadString` 修改原则
 
-Go 的字符串由指针和显式长度组成，不以 NUL 作为结束标记。任何针对生成 `go.wasm.exec.js` 的补丁都必须：
+Go 的字符串由指针和显式长度组成，不以 NUL 作为结束标记。修改 `go.wasm.exec.js` 时需遵循以下原则。
 
 1. 同时检查 `saddr >= 0`、`len >= 0` 和 `saddr + len <= buffer.byteLength`，避免越界构造 `TypedArray`。
 2. 严格使用传入长度，保留合法的嵌入式 NUL 字节。

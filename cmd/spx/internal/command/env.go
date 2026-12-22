@@ -17,12 +17,13 @@
 package command
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -30,84 +31,67 @@ import (
 	"time"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
+	"golang.org/x/mod/modfile"
 )
 
-const envName = "gdspx"
-const projectImportTimeoutEnvVar = "SPX_GODOT_IMPORT_TIMEOUT"
-const defaultProjectImportTimeout = 10 * time.Minute
+const (
+	envName                     = "gdspx"
+	projectImportTimeoutEnvVar  = "SPX_GODOT_IMPORT_TIMEOUT"
+	defaultProjectImportTimeout = 10 * time.Minute
+)
 
 var projectNameReplacer = strings.NewReplacer("_", "", " ", "", "\"", "", "\n", "", "\r", "")
 
-// CheckEnv validates the target directory.
-func (cmd *CmdTool) CheckEnv() error {
-	exist := util.CheckFileExist(cmd.TargetDir, cmd.FileSuffix, false)
-	if !exist {
-		return fmt.Errorf("cannot find %s file, not a valid project directory", cmd.FileSuffix)
+func (cmd *CmdTool) prepareBuild(templateDir string) error {
+	if arch := cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH); arch != "amd64" && arch != "arm64" {
+		return fmt.Errorf("unsupported GOARCH %q: SPX requires amd64 or arm64", arch)
 	}
-	return nil
-}
-
-// setupEnv prepares the engine and generated project using resolved command paths.
-func (cmd *CmdTool) setupEnv(fsRelDir string) error {
-	goos, goarch, err := resolveTargetPlatform()
-	if err != nil {
-		return err
-	}
-
 	if err := cmd.setupEnginePaths(); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(cmd.runtimeTempDir(), 0o755); err != nil {
+		return fmt.Errorf("failed to create temp directory: %w", err)
+	}
+	cmd.GoDir = filepath.Join(cmd.ProjectDir, "go")
+	cmd.RuntimeCmdPath = filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+executableSuffix(runtime.GOOS))
 
-	if err := cmd.setupProjectPaths(goos, goarch); err != nil {
+	if err := util.CopyDir(cmd.ProjectFS, templateDir, cmd.ProjectDir, true); err != nil {
+		return fmt.Errorf("prepare project files: %w", err)
+	}
+	if err := cmd.prepareModule(); err != nil {
 		return err
 	}
-
-	if err := cmd.PrepareEnv(fsRelDir, cmd.ProjectDir); err != nil {
-		return err
-	}
-
 	return cmd.updateProjectName()
 }
 
-// PrepareEnv syncs project files and resolves module dependencies without
-// changing the process working directory.
-func (cmd *CmdTool) PrepareEnv(fsRelDir, dstDir string) (err error) {
-	if err := util.CopyDir(cmd.ProjectFS, fsRelDir, dstDir, true); err != nil {
-		return fmt.Errorf("prepare project files: %w", err)
-	}
-	if err := cmd.adaptGoMod(); err != nil {
-		return fmt.Errorf("prepare project module: %w", err)
-	}
-	if !cmd.shouldRunGoModTidy() {
+// prepareModule makes SPX available to XGo before it generates the real imports.
+func (cmd *CmdTool) prepareModule() (err error) {
+	if cmd.spxRoot() != "" {
 		return nil
 	}
+	if err := cmd.ensureGoMod(); err != nil {
+		return fmt.Errorf("prepare project module: %w", err)
+	}
 
-	tempFile := filepath.Join(cmd.TargetDir, "xgo_autogen.go")
-	tmp := `
-package main
-import "github.com/goplus/spx/v4"
-func main() {print(&spx.Game{})}
-`
-	if err := os.WriteFile(tempFile, []byte(tmp), 0o644); err != nil {
+	// Go sees the generated project, but the game packer skips it. Leave any
+	// existing xgo_autogen.go alone until XGo actually generates a new one.
+	stub, err := os.CreateTemp(cmd.ProjectDir, "spx_tidy_*.go")
+	if err != nil {
 		return fmt.Errorf("prepare temporary Go source: %w", err)
 	}
 	defer func() {
-		if removeErr := os.Remove(tempFile); removeErr != nil && !os.IsNotExist(removeErr) {
+		if removeErr := os.Remove(stub.Name()); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 			err = errors.Join(err, fmt.Errorf("remove temporary Go source: %w", removeErr))
 		}
 	}()
-	if err := util.ExecCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "mod", "tidy"); err != nil {
+	_, writeErr := fmt.Fprintf(stub, "package main\nimport _ %q\n", spxModulePath)
+	if err := errors.Join(writeErr, stub.Close()); err != nil {
+		return fmt.Errorf("write temporary Go source: %w", err)
+	}
+	if err := cmd.tidyGoMod(); err != nil {
 		return fmt.Errorf("prepare module dependencies: %w", err)
 	}
 	return nil
-}
-
-// ShouldReimport reports whether Godot reimport is needed.
-func (cmd *CmdTool) ShouldReimport() bool {
-	if cmd.shouldSkipProjectImport() {
-		return false
-	}
-	return !util.IsFileExist(cmd.projectImportCachePath())
 }
 
 // Clear removes generated project files.
@@ -115,8 +99,8 @@ func (cmd *CmdTool) Clear() error {
 	for _, artifact := range []string{
 		cmd.ProjectDir,
 		cmd.runtimeTempDir(),
-		path.Join(cmd.TargetDir, "go.sum"),
-		path.Join(cmd.TargetDir, "xgo_autogen.go"),
+		filepath.Join(cmd.TargetDir, "go.sum"),
+		filepath.Join(cmd.TargetDir, "xgo_autogen.go"),
 	} {
 		if err := os.RemoveAll(artifact); err != nil {
 			return fmt.Errorf("failed to remove project directory: %w", err)
@@ -147,17 +131,19 @@ func (cmd *CmdTool) setupPaths(dstRelDir string) error {
 		return fmt.Errorf("target path %q is not a directory", cmd.TargetDir)
 	}
 
-	if cmd.Args.ServerAddr != "" {
-		addr := cmd.Args.ServerAddr
-		parts := strings.Split(addr, ":")
-		if len(parts) < 2 {
-			return fmt.Errorf("invalid server address format: %s", addr)
+	if addr := cmd.Args.ServerAddr; addr != "" {
+		_, rawPort, err := net.SplitHostPort(addr)
+		if err != nil {
+			return fmt.Errorf("invalid server address format: %w", err)
 		}
-		port, err := strconv.Atoi(parts[1])
+		port, err := strconv.ParseUint(rawPort, 10, 16)
 		if err != nil {
 			return fmt.Errorf("invalid port number: %w", err)
 		}
-		cmd.ServerPort = port
+		if port == 0 {
+			return errors.New("invalid port number: expected 1–65535")
+		}
+		cmd.ServerPort = int(port)
 	}
 
 	return nil
@@ -172,24 +158,10 @@ func (cmd *CmdTool) setupEnginePaths() error {
 	return nil
 }
 
-func (cmd *CmdTool) setupProjectPaths(goos, goarch string) error {
-	projectDir := cmd.ProjectDir
-	cmd.GoDir = filepath.Join(projectDir, "go")
-
-	cmd.RuntimeCmdPath = path.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+executableSuffix(runtime.GOOS))
-
-	if err := os.MkdirAll(cmd.runtimeTempDir(), 0o755); err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
-	}
-
-	cmd.LibPath = filepath.Join(projectDir, "lib", libraryFileName(envName, goos, goarch))
-	return nil
-}
-
 func (cmd *CmdTool) updateProjectName() error {
 	projectName := projectNameReplacer.Replace(filepath.Base(cmd.TargetDir))
 
-	engineFilePath := path.Join(cmd.ProjectDir, "project.godot")
+	engineFilePath := filepath.Join(cmd.ProjectDir, "project.godot")
 	content, err := os.ReadFile(engineFilePath)
 	if err != nil {
 		return fmt.Errorf("failed to read project file: %w", err)
@@ -206,173 +178,79 @@ func (cmd *CmdTool) updateProjectName() error {
 	return nil
 }
 
-// adaptGoMod creates a missing module scaffold outside a local SPX repository.
-func (cmd *CmdTool) adaptGoMod() error {
-	if cmd.findSpxRoot() != "" {
-		return nil
-	}
-
+// ensureGoMod creates the module scaffold only when go.mod is missing.
+func (cmd *CmdTool) ensureGoMod() error {
 	goModPath := filepath.Join(cmd.TargetDir, "go.mod")
 	info, err := os.Stat(goModPath)
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("project module %q is not a regular file", goModPath)
-		}
-		return nil
+	if errors.Is(err, os.ErrNotExist) {
+		return os.WriteFile(goModPath, []byte(cmd.GoModTemplate), 0o644)
 	}
-	if !os.IsNotExist(err) {
+	if err != nil {
 		return err
 	}
-	return os.WriteFile(goModPath, []byte(cmd.GoModTemplate), 0o644)
-}
-
-func (cmd *CmdTool) shouldRunGoModTidy() bool {
-	return cmd.findSpxRoot() == ""
-}
-
-func (cmd *CmdTool) shouldSkipProjectImport() bool {
-	spec, _ := findCommand(cmd.Args.CmdName)
-	return spec.runtime || spec.setup == interpretedSetup || spec.setup == webExportSetup ||
-		spec.build == tinyGoBuild || spec.build == wasmBuild
-}
-
-// Reimport refreshes resource import data in recovery mode without building code.
-func (cmd *CmdTool) Reimport() error {
-	logInfof("Importing project resources")
-	execCmd, ctx, timeout, cancel := cmd.newProjectImportCommand()
-	defer cancel()
-	execCmd.Dir = cmd.ProjectDir
-	execCmd.Stdout = os.Stdout
-	execCmd.Stderr = os.Stderr
-	if err := execCmd.Run(); err != nil {
-		if timeout > 0 && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("godot import timed out after %s; override with %s: %w", timeout, projectImportTimeoutEnvVar, err)
-		}
-		args := execCmd.Args
-		if len(args) > 0 {
-			args = args[1:]
-		}
-		return fmt.Errorf(
-			"godot import failed (cmd=%q dir=%q args=%q): %w",
-			cmd.CmdPath,
-			cmd.ProjectDir,
-			args,
-			err,
-		)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("project module %q is not a regular file", goModPath)
 	}
 	return nil
 }
 
-func (cmd *CmdTool) newProjectImportCommand() (*exec.Cmd, context.Context, time.Duration, context.CancelFunc) {
-	timeout := cmd.projectImportTimeout()
-	// Avoid loading project GDExtensions during resource import.
-	args := []string{"--headless", "--path", cmd.ProjectDir, "--import", "--recovery-mode"}
-	if timeout <= 0 {
-		return exec.Command(cmd.CmdPath, args...), context.Background(), 0, func() {}
+func (cmd *CmdTool) tidyGoMod() error {
+	return util.ExecCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "mod", "tidy")
+}
+
+// Import in recovery mode to avoid loading project GDExtensions.
+func (cmd *CmdTool) importAssets() error {
+	logInfof("Importing project resources")
+	ctx := context.Background()
+	timeout := projectImportTimeout()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	return exec.CommandContext(ctx, cmd.CmdPath, args...), ctx, timeout, cancel
+	args := []string{"--headless", "--path", cmd.ProjectDir, "--import", "--recovery-mode"}
+	engine := exec.CommandContext(ctx, cmd.CmdPath, args...)
+	engine.Dir = cmd.ProjectDir
+	engine.Stdout, engine.Stderr = os.Stdout, os.Stderr
+	if err := engine.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("godot import timed out after %s; override with %s: %w", timeout, projectImportTimeoutEnvVar, err)
+		}
+		return fmt.Errorf("godot import failed (cmd=%q dir=%q args=%q): %w", cmd.CmdPath, cmd.ProjectDir, args, err)
+	}
+	return nil
 }
 
-func (cmd *CmdTool) projectImportCachePath() string {
-	return path.Join(cmd.ProjectDir, ".godot", "uid_cache.bin")
-}
-
-func (cmd *CmdTool) projectImportTimeout() time.Duration {
+func projectImportTimeout() time.Duration {
 	timeoutValue := strings.TrimSpace(os.Getenv(projectImportTimeoutEnvVar))
 	if timeoutValue == "" {
 		return defaultProjectImportTimeout
 	}
-	if timeoutValue == "0" {
-		return 0
-	}
-
 	timeout, err := time.ParseDuration(timeoutValue)
-	if err != nil {
+	if err != nil || timeout < 0 {
 		logWarnf("Invalid %s=%q, using default %s", projectImportTimeoutEnvVar, timeoutValue, defaultProjectImportTimeout)
-		return defaultProjectImportTimeout
-	}
-	if timeout < 0 {
-		logWarnf("Ignoring negative %s=%q, using default %s", projectImportTimeoutEnvVar, timeoutValue, defaultProjectImportTimeout)
 		return defaultProjectImportTimeout
 	}
 	return timeout
 }
 
-// findSpxRoot finds a local spx repo.
-func (cmd *CmdTool) findSpxRoot() string {
-	return findSpxRootFrom(cmd.TargetDir)
-}
-
-// getIspxWebDir returns the installed web runtime.
-func (cmd *CmdTool) getIspxWebDir() (string, error) {
-	ispxWebDir := path.Join(cmd.GoBinPath, "ispx")
-	if _, err := os.Stat(ispxWebDir); os.IsNotExist(err) {
-		return "", fmt.Errorf("ispx web runtime not found at %s; "+
-			"run 'make setup-web MODE=normal' from the SPX repository to install it", ispxWebDir)
-	}
-	return ispxWebDir, nil
-}
-
-func resolveTargetPlatform() (string, string, error) {
-	goos := runtime.GOOS
-	if value := os.Getenv("GOOS"); value != "" {
-		goos = value
-	}
-
-	goarch := runtime.GOARCH
-	if value := os.Getenv("GOARCH"); value != "" {
-		goarch = value
-	}
-	if goarch != "amd64" && goarch != "arm64" {
-		return "", "", errors.New("gdx requires an amd64, or an arm64 system")
-	}
-
-	return goos, goarch, nil
-}
-
-func findSpxRootFrom(startDir string) string {
-	if startDir == "" {
-		return ""
-	}
-	currentDir := filepath.Clean(startDir)
-	for {
-		if isLocalSpxRepoRoot(currentDir) {
-			return currentDir
+// spxRoot returns the SPX checkout containing the source project, if any.
+func (cmd *CmdTool) spxRoot() string {
+	for dir := cmd.TargetDir; dir != ""; {
+		if util.IsFileExist(filepath.Join(dir, "cmd", "spx", "install.sh")) {
+			mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+			if err == nil && modfile.ModulePath(mod) == spxModulePath {
+				return dir
+			}
 		}
-
-		parent := filepath.Dir(currentDir)
-		if parent == currentDir {
+		parent := filepath.Dir(dir)
+		if parent == dir {
 			break
 		}
-		currentDir = parent
+		dir = parent
 	}
 	return ""
-}
-
-func isLocalSpxRepoRoot(dir string) bool {
-	goModPath := filepath.Join(dir, "go.mod")
-	content, err := os.ReadFile(goModPath)
-	if err != nil {
-		return false
-	}
-	if !hasGoModuleDeclaration(string(content), "github.com/goplus/spx/v4") {
-		return false
-	}
-	return util.IsFileExist(filepath.Join(dir, "cmd", "spx", "install.sh"))
-}
-
-func hasGoModuleDeclaration(content, modulePath string) bool {
-	moduleDecl := "module " + modulePath
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "//") {
-			continue
-		}
-		return line == moduleDecl
-	}
-	return false
 }
 
 func resolveAppPath(gobinDir, tag, version string) (string, error) {
@@ -384,9 +262,9 @@ func resolveAppPath(gobinDir, tag, version string) (string, error) {
 		}
 	}
 
-	cmdPath := path.Join(gobinDir, dstFileName)
+	cmdPath := filepath.Join(gobinDir, dstFileName)
 	info, err := os.Stat(cmdPath)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	} else if err == nil && info.Mode()&0o111 == 0 {
 		if err := os.Chmod(cmdPath, 0o755); err != nil {

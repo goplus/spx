@@ -17,6 +17,7 @@
 package command
 
 import (
+	"cmp"
 	"embed"
 	"fmt"
 	"go/build"
@@ -47,7 +48,7 @@ type CmdTool struct {
 	// Build.
 	ServerPort int
 	CmdPath    string
-	LibPath    string
+	LibPath    string // Host library produced by a successful shared build.
 
 	launcherBuilder launcherBuilder
 
@@ -66,11 +67,11 @@ func (cmd *CmdTool) RunCmd(projectName, fileSuffix, version string, fs embed.FS,
 	cmd.FileSuffix = fileSuffix
 	cmd.Version = version
 	cmd.ProjectFS = fs
-	gopath := os.Getenv("GOPATH")
-	if gopath == "" {
-		gopath = build.Default.GOPATH
-	}
+	gopath := cmp.Or(os.Getenv("GOPATH"), build.Default.GOPATH)
 	paths := filepath.SplitList(gopath)
+	if len(paths) == 0 {
+		return fmt.Errorf("cannot locate Go tools: GOPATH is empty")
+	}
 	cmd.GoBinPath, _ = filepath.Abs(filepath.Join(paths[0], "bin"))
 
 	cmd.Args = ExtraArgs{}

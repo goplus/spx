@@ -61,10 +61,7 @@ const (
 
 // ExportIos exports the current project for iOS.
 func (cmd *CmdTool) ExportIos() error {
-	if err := cmd.prepareExport(); err != nil {
-		return err
-	}
-	if err := cmd.BuildDll(); err != nil {
+	if err := cmd.buildMobile(); err != nil {
 		return err
 	}
 	return cmd.executeExportIos()

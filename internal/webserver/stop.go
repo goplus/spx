@@ -121,7 +121,7 @@ func (s Stopper) ListeningPIDs(port int) ([]int, error) {
 		}
 		var candidates []string
 		portSuffix := ":" + strconv.Itoa(port)
-		for _, line := range strings.Split(string(output), "\n") {
+		for line := range strings.Lines(string(output)) {
 			fields := strings.Fields(line)
 			if len(fields) < 5 || !strings.EqualFold(fields[0], "TCP") || !strings.HasSuffix(fields[1], portSuffix) {
 				continue
@@ -144,8 +144,7 @@ func (s Stopper) powershell(query string) ([]byte, error) {
 func (s Stopper) unixPIDs(name string, args ...string) ([]int, error) {
 	output, err := s.output(name, args...)
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok && exitErr.ExitCode() == 1 {
 			return nil, nil
 		}
 		return nil, err

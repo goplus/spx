@@ -44,7 +44,7 @@ jobs:
           while IFS= read -r -d '' script; do
             bash -n "$script"
           done < <(find .github/actions .github/scripts -name '*.sh' -type f -print0)
-          bash -n cmd/ispx/build.sh
+          bash -n cmd/spx/install.sh
 
       - name: Set up Node.js for Web bridge tests
         uses: actions/setup-node@v7
@@ -66,11 +66,6 @@ jobs:
         id: web-process-tests
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh web-process
-
-      - name: Test Go Web interpreter
-        id: web-interpreter-tests
-        shell: bash
-        run: bash .github/scripts/ci/test_go_coverage.sh web-interpreter
 
       - name: Test Web ABI memory ownership
         env:
@@ -129,7 +124,6 @@ jobs:
             ${{ steps.go-tests.outputs.coverage }}
             ${{ steps.web-tests.outputs.coverage }}
             ${{ steps.web-process-tests.outputs.coverage }}
-            ${{ steps.web-interpreter-tests.outputs.coverage }}
             ${{ steps.tool-tests.outputs.coverage }}
             ${{ steps.codegen-tests.outputs.coverage }}
             coverage-native-386.out

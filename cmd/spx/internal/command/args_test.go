@@ -130,7 +130,7 @@ func TestExtraArgsZeroValue(t *testing.T) {
 	if got := cmd.Args.String(); got != nil {
 		t.Fatalf("zero runtime arguments = %q, want nil", got)
 	}
-	if got := cmd.SafeTagArgs(); got != "" {
+	if got := cmd.Args.withBuildTags(); got != nil {
 		t.Fatalf("zero tags = %q", got)
 	}
 	if err := validateBuildLauncherArgs(cmd.Args); err != nil {

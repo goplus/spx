@@ -391,7 +391,7 @@ func TestMobileExportToolWorkflows(t *testing.T) {
 					t.Fatalf("staged asset = %q", got)
 				}
 				var mobileBuilds []string
-				for _, line := range strings.Split(strings.TrimSpace(calls), "\n") {
+				for line := range strings.SplitSeq(strings.TrimSpace(calls), "\n") {
 					fields := strings.Split(line, "|")
 					if fields[0] == "import" {
 						wantArgs := "--headless --path " + cmd.ProjectDir + " --editor --quit"
@@ -502,7 +502,7 @@ func TestRunCmdMobileExportsBuildOnce(t *testing.T) {
 						t.Fatalf("RunCmd error = %v, want %q", err, tt.wantError)
 					}
 					var steps []string
-					for _, line := range strings.Split(strings.TrimSpace(readTestFile(t, logPath)), "\n") {
+					for line := range strings.SplitSeq(strings.TrimSpace(readTestFile(t, logPath)), "\n") {
 						step, _, _ := strings.Cut(line, "|")
 						steps = append(steps, step)
 					}
@@ -752,7 +752,7 @@ esac
 	arch := runtime.GOARCH
 	cmd := &CmdTool{
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
-		GoDir: filepath.Join(root, "project", "go"), LibPath: filepath.Join(root, "spx-test-"+arch+".so"),
+		GoDir:   filepath.Join(root, "project", "go"),
 		CmdPath: filepath.Join(binDir, "godot"), Args: ExtraArgs{Arch: arch},
 	}
 	writeCommandTestFile(t, filepath.Join(root, "assets", "index.json"), "{}")

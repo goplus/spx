@@ -250,7 +250,7 @@ generate-bindings: ## Generate Godot/GDExtension binding code
 	cd ./internal/cmd/codegen && $(LOCKED_GO) run .
 
 generate-runtime: ## Generate interpreter registrations and icall filter data
-	$(LOCKED_GO) generate ./pkg/ispx/...
+	$(LOCKED_GO) generate ./pkg/ispx
 
 clean-projects: ## Delete generated artifacts (.temp/, project/, .gdspx_web_server*.pid, go.mod, go.sum, gox.mod) from tutorial/test projects
 	@find -P tutorial test \( \

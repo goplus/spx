@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/pack"
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
@@ -36,6 +35,55 @@ const (
 	webMiniprogramMode  = "miniprogram"
 	webPlatformTemplate = "template/platform/web"
 )
+
+// webRuntime describes the installed inputs shared by runweb and Web exports.
+type webRuntime struct {
+	mode           string
+	templateDir    string
+	interpreterDir string
+	wasmPath       string
+}
+
+func (cmd *CmdTool) webRuntime(mode string) webRuntime {
+	return webRuntime{
+		mode:           mode,
+		templateDir:    filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode),
+		interpreterDir: filepath.Join(cmd.GoBinPath, "ispx"),
+		wasmPath:       filepath.Join(cmd.GoBinPath, "ispx.wasm"),
+	}
+}
+
+func (r webRuntime) checkEngine() error {
+	return checkWebFiles(
+		filepath.Join(r.templateDir, "engine.html"),
+		filepath.Join(r.templateDir, "engine.js"),
+		filepath.Join(r.templateDir, "engine.wasm"),
+		filepath.Join(r.templateDir, "engine.zip"),
+	)
+}
+
+func (r webRuntime) checkInterpreter() error {
+	files := []string{r.wasmPath, filepath.Join(r.interpreterDir, "go.wasm.exec.js"), filepath.Join(r.interpreterDir, "game.js")}
+	if r.mode == webNormalMode {
+		for _, name := range []string{"runner.html", "input-session.js", "capture.js"} {
+			files = append(files, filepath.Join(r.interpreterDir, name))
+		}
+	}
+	return checkWebFiles(files...)
+}
+
+func checkWebFiles(files ...string) error {
+	for _, path := range files {
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", path)
+		}
+	}
+	return nil
+}
 
 type minigamePaths struct {
 	engineDir string
@@ -94,47 +142,34 @@ func (cmd *CmdTool) copyWebOverlay(mode, destination string) error {
 }
 
 func (cmd *CmdTool) buildWebBundle(mode string) error {
-	templateDir := filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode)
-	if !util.IsFileExist(templateDir) {
-		return errors.New("web dir file not found: " + templateDir)
+	assets := cmd.webRuntime(mode)
+	if err := assets.checkEngine(); err != nil {
+		return fmt.Errorf("check Web engine (run 'make setup-web MODE=%s'): %w", mode, err)
 	}
-
+	if err := assets.checkInterpreter(); err != nil {
+		return fmt.Errorf("check Web interpreter (run 'make build-wasm'): %w", err)
+	}
 	if err := os.MkdirAll(cmd.WebDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create web export directory: %w", err)
 	}
-	if err := fileutil.CopyDir(templateDir, cmd.WebDir); err != nil {
-		return fmt.Errorf("failed to copy web runtime from %s: %w", templateDir, err)
+	if err := fileutil.CopyDir(assets.templateDir, cmd.WebDir); err != nil {
+		return fmt.Errorf("copy Web engine: %w", err)
 	}
-
-	if err := renameWebEntryPage(cmd.WebDir); err != nil {
-		return err
+	if err := os.Rename(filepath.Join(cmd.WebDir, "engine.html"), filepath.Join(cmd.WebDir, "index.html")); err != nil {
+		return fmt.Errorf("failed to rename web entry page: %w", err)
 	}
-
-	ispxWebDir, err := cmd.getIspxWebDir()
-	if err != nil {
-		return err
-	}
-	if err := fileutil.CopyDir(ispxWebDir, cmd.WebDir); err != nil {
-		return fmt.Errorf("failed to copy interpreter web runtime from %s: %w", ispxWebDir, err)
+	if err := fileutil.CopyDir(assets.interpreterDir, cmd.WebDir); err != nil {
+		return fmt.Errorf("failed to copy interpreter web runtime from %s: %w", assets.interpreterDir, err)
 	}
 
 	if err := cmd.copyWebOverlay("", cmd.WebDir); err != nil {
 		return err
 	}
 
-	output, err := util.OutputCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "env", "GOROOT")
-	if err != nil {
-		return fmt.Errorf("failed to get GOROOT: %w", err)
-	}
-	goroot := strings.TrimSpace(string(output))
-	wasmExecPath := filepath.Join(goroot, "lib", "wasm", "wasm_exec.js")
-	if err := fileutil.CopyFile(wasmExecPath, filepath.Join(cmd.WebDir, "go.wasm.exec.js")); err != nil {
-		return fmt.Errorf("failed to copy wasm_exec.js: %w", err)
-	}
 	if err := pack.PackProject(cmd.TargetDir, filepath.Join(cmd.WebDir, "game.zip")); err != nil {
 		return err
 	}
-	if err := cmd.writeWebLogicAssets(mode); err != nil {
+	if err := assets.copyWasm(cmd.WebDir); err != nil {
 		return err
 	}
 	if mode == webMinigameMode {
@@ -149,36 +184,18 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 	return nil
 }
 
-func renameWebEntryPage(dir string) error {
-	destination := filepath.Join(dir, "index.html")
-	var lastErr error
-	for _, name := range []string{"engine.html", "godot.editor.html"} {
-		source := filepath.Join(dir, name)
-		if err := os.Rename(source, destination); err == nil {
-			return nil
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("failed to rename web entry page: %w", err)
-		} else {
-			lastErr = err
-		}
+func (r webRuntime) copyWasm(dir string) error {
+	dst := filepath.Join(dir, "ispx.wasm")
+	if err := fileutil.CopyFile(r.wasmPath, dst); err != nil {
+		return fmt.Errorf("failed to copy interpreter wasm from %s: %w", r.wasmPath, err)
 	}
-	return fmt.Errorf("failed to rename web entry page: %w", lastErr)
-}
-
-func (cmd *CmdTool) writeWebLogicAssets(mode string) error {
-	wasmDstPath := filepath.Join(cmd.WebDir, "ispx.wasm")
-	wasmPath := filepath.Join(cmd.GoBinPath, "ispx.wasm")
-	wasmBrPath := wasmPath + ".br"
-	if err := fileutil.CopyFile(wasmPath, wasmDstPath); err != nil {
-		return fmt.Errorf("failed to copy interpreter wasm from %s: %w", wasmPath, err)
-	}
-	// Minigame exports either use raw wasm or recompress it during preparation.
-	if mode != webMinigameMode && util.IsFileExist(wasmBrPath) {
-		if err := fileutil.CopyFile(wasmBrPath, wasmDstPath+".br"); err != nil {
-			return fmt.Errorf("failed to copy compressed ispx wasm from %s: %w", wasmBrPath, err)
+	// Minigames either use raw WASM or recompress it during preparation.
+	if src := r.wasmPath + ".br"; r.mode != webMinigameMode && util.IsFileExist(src) {
+		if err := fileutil.CopyFile(src, dst+".br"); err != nil {
+			return fmt.Errorf("failed to copy compressed ispx wasm from %s: %w", src, err)
 		}
-	} else if err := os.Remove(wasmDstPath + ".br"); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("failed to remove stale compressed wasm at %s: %w", wasmDstPath+".br", err)
+	} else if err := os.Remove(dst + ".br"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove stale compressed wasm: %w", err)
 	}
 	return nil
 }

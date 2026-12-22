@@ -5,12 +5,6 @@ set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 
 module_path=github.com/goplus/spx/v4
-cover_packages=false
-if [ "${1:-}" = --cover ]; then
-  cover_packages=true
-  shift
-fi
-
 test_packages=()
 # Keep discovery separate so an error cannot silently run a partial package list.
 packages="$(go list ./...)"
@@ -30,7 +24,8 @@ if [ "${#test_packages[@]}" -eq 0 ]; then
   exit 1
 fi
 
-if [ "$cover_packages" = true ]; then
+if [ "${1:-}" = --cover ]; then
+  shift
   # Instrument the same packages selected for testing.
   coverpkg=$(IFS=,; printf '%s' "${test_packages[*]}")
   set -- "-coverpkg=$coverpkg" "$@"

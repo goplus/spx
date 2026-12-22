@@ -17,9 +17,10 @@
 package command
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -28,29 +29,25 @@ import (
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
-func (cmd *CmdTool) BuildWasm() error {
-	if _, err := cmd.genGo(); err != nil {
+func (cmd *CmdTool) buildWasm() error {
+	if err := cmd.generateGo(); err != nil {
 		return err
 	}
-
-	webBuildDir := path.Join(cmd.ProjectDir, ".builds/web/")
-	if err := os.MkdirAll(webBuildDir, 0755); err != nil {
+	if err := os.MkdirAll(cmd.WebDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create web build directory: %w", err)
 	}
-	filePath := path.Join(webBuildDir, "ispx.wasm")
-
-	logDebugf("Building WebAssembly binary: %s", filePath)
-	envVars := []string{"GOOS=js", "GOARCH=wasm"}
-	if err := util.ExecCommand(util.CommandOptions{Dir: cmd.GoDir, Env: envVars}, "go", "build", "-o", filePath); err != nil {
+	output := filepath.Join(cmd.WebDir, "ispx.wasm")
+	logDebugf("Building WebAssembly binary: %s", output)
+	opts := util.CommandOptions{Dir: cmd.GoDir, Env: []string{"GOOS=js", "GOARCH=wasm"}}
+	args := cmd.Args.withBuildTags("build")
+	if err := util.ExecCommand(opts, "go", append(args, "-o", output)...); err != nil {
 		return fmt.Errorf("webassembly build failed: %w", err)
 	}
 	return nil
 }
 
-// BuildTinyGoLib builds a TinyGo static library.
-func (cmd *CmdTool) BuildTinyGoLib() error {
-	tagStr, err := cmd.genGo()
-	if err != nil {
+func (cmd *CmdTool) buildTinyGo() error {
+	if err := cmd.generateGo(); err != nil {
 		return err
 	}
 
@@ -59,24 +56,21 @@ func (cmd *CmdTool) BuildTinyGoLib() error {
 		target = "esp32-coreboard-v2"
 	}
 
-	tinyGoBuildDir := path.Join(cmd.ProjectDir, ".builds/tinygo/")
-	if err := os.MkdirAll(tinyGoBuildDir, 0755); err != nil {
+	tinyGoBuildDir := filepath.Join(cmd.ProjectDir, ".builds", "tinygo")
+	if err := os.MkdirAll(tinyGoBuildDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create TinyGo build directory: %w", err)
 	}
-	outputPath := path.Join(tinyGoBuildDir, "golib.o")
+	outputPath := filepath.Join(tinyGoBuildDir, "golib.o")
 
-	args := []string{
+	args := cmd.Args.withBuildTags(
 		"build",
 		"-o", outputPath,
-		"-target=" + target,
+		"-target="+target,
 		"-no-debug",
 		"-opt=2",
 		"-gc=leaking",
 		"-scheduler=none",
-	}
-	if tagStr != "" {
-		args = append(args, tagStr)
-	}
+	)
 	args = append(args, ".")
 
 	envVars := []string{"GODEBUG=gotypesalias=0"}
@@ -89,109 +83,69 @@ func (cmd *CmdTool) BuildTinyGoLib() error {
 	return nil
 }
 
-func (cmd *CmdTool) BuildDll() error {
+func (cmd *CmdTool) buildSharedLibrary() error {
+	cmd.LibPath = ""
 	cmd.hideIOSFiles()
-
-	targetArchs, err := determineTargetArchs(runtime.GOOS, runtime.GOARCH, cmd.Args.Arch)
+	goos := cmp.Or(os.Getenv("GOOS"), runtime.GOOS)
+	archs, err := targetArchitectures(goos, runtime.GOARCH, cmd.Args.Arch)
 	if err != nil {
 		return err
 	}
+	if err := cmd.generateGo(); err != nil {
+		return err
+	}
 
-	tagStr, err := cmd.genGo()
-	if err != nil {
-		return err
+	var hostLibrary string
+	args := cmd.Args.withBuildTags("build", "-buildmode=c-shared")
+	for _, arch := range archs {
+		output := filepath.Join(cmd.ProjectDir, "lib", libraryFileName(envName, goos, arch))
+		opts := util.CommandOptions{Dir: cmd.GoDir, Env: []string{"CGO_ENABLED=1", "GOARCH=" + arch}}
+		logDebugf("Building shared library for %s: %s", arch, output)
+		if err := util.ExecCommand(opts, "go", append(args, "-o", output)...); err != nil {
+			return fmt.Errorf("go shared-library build for %s failed: %w", arch, err)
+		}
+		if arch == runtime.GOARCH {
+			hostLibrary = output
+		}
 	}
-	if err := cmd.executeDllBuild(targetArchs, tagStr); err != nil {
-		return err
+	if hostLibrary == "" {
+		return fmt.Errorf("no shared library built for host architecture %s", runtime.GOARCH)
 	}
-	if cmd.LibPath == "" {
-		return fmt.Errorf("build error: cannot find matched dylib for runtime arch %s", runtime.GOARCH)
-	}
+	cmd.LibPath = hostLibrary
 	return nil
 }
 
-// genGo generates code from the source root without changing the process directory.
-func (cmd *CmdTool) genGo() (string, error) {
-	tagStr := cmd.SafeTagArgs()
-	logDebugf("GenGo tags: %s", tagStr)
-	args := []string{"go"}
-	if tagStr != "" {
-		args = append(args, tagStr)
-	}
+// generateGo moves the XGo output into the generated project before the final tidy.
+func (cmd *CmdTool) generateGo() error {
+	args := cmd.Args.withBuildTags("go")
 	if err := util.ExecCommand(util.CommandOptions{Dir: cmd.TargetDir}, "xgo", args...); err != nil {
-		return "", fmt.Errorf("code generation failed using xgo CLI: %w", err)
+		return fmt.Errorf("code generation failed using xgo CLI: %w", err)
 	}
-
-	if err := os.MkdirAll(cmd.GoDir, 0755); err != nil {
-		return "", fmt.Errorf("failed to create GoDir: %w", err)
+	if err := os.MkdirAll(cmd.GoDir, 0o755); err != nil {
+		return fmt.Errorf("create Go source directory: %w", err)
 	}
-
-	sourceFile := path.Join(cmd.TargetDir, "xgo_autogen.go")
-	destFile := path.Join(cmd.GoDir, "main.go")
-
-	if err := os.Rename(sourceFile, destFile); err != nil {
-		return "", fmt.Errorf("failed to rename/move generated file %s to %s: %w", sourceFile, destFile, err)
+	src := filepath.Join(cmd.TargetDir, "xgo_autogen.go")
+	dst := filepath.Join(cmd.GoDir, "main.go")
+	if err := os.Rename(src, dst); err != nil {
+		return fmt.Errorf("move generated Go source: %w", err)
 	}
-
-	if cmd.shouldRunGoModTidy() {
-		if err := util.ExecCommand(util.CommandOptions{Dir: cmd.TargetDir}, "go", "mod", "tidy"); err != nil {
-			return "", fmt.Errorf("go mod tidy failed: %w", err)
-		}
+	if cmd.spxRoot() != "" {
+		return nil
 	}
-
-	return tagStr, nil
-}
-
-// executeDllBuild runs a multi-arch C-shared build.
-func (cmd *CmdTool) executeDllBuild(archs []string, tagStr string) error {
-	rawPath := filepath.Base(cmd.LibPath)
-	rawDir := filepath.Dir(cmd.LibPath)
-
-	cmd.LibPath = ""
-	baseEnvs := []string{"CGO_ENABLED=1"}
-
-	buildArgs := []string{"build"}
-	if tagStr != "" {
-		buildArgs = append(buildArgs, tagStr)
-	}
-	buildArgs = append(buildArgs, "-buildmode=c-shared")
-
-	strs := strings.Split(rawPath, "-")
-	if len(strs) < 3 {
-		return fmt.Errorf("unexpected library path format: %s. Expected format like base-ver-arch.ext", rawPath)
-	}
-	baseName := strings.Join(strs[:2], "-")
-
-	extParts := strings.Split(strs[2], ".")
-	fileExt := extParts[len(extParts)-1]
-
-	for _, arch := range archs {
-		newPath := filepath.Join(rawDir, fmt.Sprintf("%s-%s.%s", baseName, arch, fileExt))
-
-		if arch == runtime.GOARCH {
-			cmd.LibPath = newPath
-		}
-
-		envs := append(baseEnvs, "GOARCH="+arch)
-		currentArgs := append(buildArgs, "-o", newPath)
-
-		logDebugf("Building shared library: envs=%s, args=%s", envs, currentArgs)
-		if err := util.ExecCommand(util.CommandOptions{Dir: cmd.GoDir, Env: envs}, "go", currentArgs...); err != nil {
-			return fmt.Errorf("go shared-library build for %s failed: %w", arch, err)
-		}
+	if err := cmd.tidyGoMod(); err != nil {
+		return fmt.Errorf("go mod tidy failed: %w", err)
 	}
 	return nil
 }
 
 // hideIOSFiles renames ios* files to .txt files.
 func (cmd *CmdTool) hideIOSFiles() {
-	dir := filepath.Join(cmd.ProjectDir, "go")
-	files, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+	files, err := os.ReadDir(cmd.GoDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	if err != nil {
-		logWarnf("Failed to read iOS source directory %s: %v", dir, err)
+		logWarnf("Failed to read iOS source directory %s: %v", cmd.GoDir, err)
 		return
 	}
 
@@ -200,15 +154,14 @@ func (cmd *CmdTool) hideIOSFiles() {
 		if !strings.HasPrefix(name, "ios") || strings.HasSuffix(name, ".txt") {
 			continue
 		}
-		source := filepath.Join(dir, name)
+		source := filepath.Join(cmd.GoDir, name)
 		if err := os.Rename(source, source+".txt"); err != nil {
 			logWarnf("Failed to rename %s to %s: %v", source, source+".txt", err)
 		}
 	}
 }
 
-// determineTargetArchs resolves target architectures.
-func determineTargetArchs(goos, hostArch, requestedArch string) ([]string, error) {
+func targetArchitectures(goos, hostArch, requestedArch string) ([]string, error) {
 	if goos == "darwin" {
 		return []string{"amd64", "arm64"}, nil
 	}

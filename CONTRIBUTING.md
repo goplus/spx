@@ -175,26 +175,19 @@ Add focused tests close to the code they cover. Bug fixes should include a test
 that fails before the fix. New features should cover normal behavior and
 expected failure cases where applicable.
 
-For Go changes, start with the affected package and then run the repository
-checks:
+For Go changes, start with the affected package. For build orchestration,
+run `go test ./internal/cmd/buildctl/...`. Then run the repository checks.
 
 ```sh
-make format
 make generate
 git diff --check
-go test $(go list ./... | grep -v /internal/webffi)
-bash .github/scripts/ci/test_go_coverage.sh web-interpreter
+bash .github/scripts/ci/test_go.sh
+bash .github/scripts/ci/test_go_coverage.sh web
 ```
 
-The `internal/webffi` package is excluded from the host test command because it
-is built for Web targets. The `web-interpreter` suite runs the `js/wasm`
-interpreter tests with Node.js.
-
-Changes to build orchestration should also run:
-
-```sh
-go test ./internal/cmd/buildctl/...
-```
+`make generate` also formats the code. The native test script uses the same
+package selection as CI. The `web` suite runs the Web packages, including
+`cmd/ispx`, under Node.js with `GOOS=js GOARCH=wasm`.
 
 Compile and run the smallest representative target for runtime changes:
 
@@ -244,11 +237,10 @@ go tool cover -html=coverage.out
 
 See [Tests and coverage](.github/scripts/README.md#tests-and-coverage) for suite
 details, package selection, and coverage profile compaction.
-CI also records Node/WASM Go tests and `.github/cmd` Go tools in separate profiles.
-
-Coverage includes Linux host Go tests and Node/WASM binding, coroutine,
-interpreter, and process-fallback tests, subject to Go build tags. The Web
-interpreter and `internal/cmd/codegen` each have a separate profile.
+CI collects Linux host coverage and runs binding, coroutine, interpreter,
+and process-fallback tests under Node.js with WebAssembly. The automation
+tools in `.github/cmd` and the generator in `internal/cmd/codegen` each have
+a separate profile.
 
 The existing Go build matrix also collects targeted native macOS buildctl
 environment, Homebrew JDK/Brotli fixture, and CLI permission-repair coverage,

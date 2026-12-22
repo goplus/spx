@@ -25,7 +25,7 @@ class SourceChecksWorkflowTest(unittest.TestCase):
 
     def test_suites_forward_coverage_outputs_and_keep_native_platforms(self):
         suites = {
-            "web": "web-tests", "web-process": "web-process-tests", "web-interpreter": "web-interpreter-tests",
+            "web": "web-tests", "web-process": "web-process-tests",
             "tools": "tool-tests", "codegen": "codegen-tests", "native": "go-tests",
         }
         steps = self.job["steps"]
@@ -175,8 +175,7 @@ class CoverageWorkflowTest(unittest.TestCase):
     def test_collection_requires_every_source_and_keeps_module_profiles(self):
         script = SCRIPTS / "ci/collect_coverage.py"
         sources = {
-            "source": ["coverage.out", "internal/cmd/codegen/coverage.out",
-                       "coverage-web.out", "coverage-web-interpreter.out"],
+            "source": ["coverage.out", "internal/cmd/codegen/coverage.out", "coverage-web.out"],
             "macos": ["coverage-buildctl-macos.out"],
             "windows": ["coverage-buildctl-windows.out", "coverage-engine-windows.out", "coverage-fileutil-windows.out"],
         }
@@ -234,10 +233,6 @@ class GoBuildWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", job)
         for step in job["steps"]:
             self.assertFalse({"GOOS", "GOARCH"} & step.get("env", {}).keys())
-        web = named_step(job, "Build cmd/ispx")
-        self.assertEqual(web["if"], "runner.os == 'Linux'")
-        self.assertEqual(web["run"], "./build.sh")
-        self.assertEqual(web["working-directory"], "cmd/ispx")
         self.assertEqual(named_step(job, "Build cmd/ispxnative")["run"], "./build.sh")
 
     def test_build_discovery_preserves_packages_and_stops_on_failure(self):

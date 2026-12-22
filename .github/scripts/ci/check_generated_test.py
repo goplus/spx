@@ -41,6 +41,10 @@ class GeneratedFilesTest(unittest.TestCase):
         self.bin = self.root / "bin"
         self.bin.mkdir()
         self.trace = self.root / "go-calls.jsonl"
+        self.expected_calls = [
+            {"args": ["run", "."], "cwd": "internal/cmd/codegen", "module": str(self.root / "godot_modules/spx")},
+            {"args": ["generate", "./pkg/ispx"], "cwd": ".", "module": "external-module"},
+        ]
         go = self.bin / "go"
         go.write_text(f"#!{sys.executable}\n" + r'''import json, os, sys
 from pathlib import Path
@@ -49,8 +53,7 @@ trace = root / "go-calls.jsonl"
 with trace.open("a") as output:
     output.write(json.dumps({"args": sys.argv[1:], "cwd": str(Path.cwd().relative_to(root)),
                              "module": os.environ.get("SPX_MODULE_SRC")}) + "\n")
-index = len(trace.read_text().splitlines())
-if index == 3:
+if sys.argv[1] == "generate":
     for snapshot in json.loads(os.environ["FIXTURE_SNAPSHOTS"]):
         if os.environ.get("DRIFT_SNAPSHOT", snapshot) == snapshot:
             (root / snapshot).write_text("generated types\n")
@@ -62,7 +65,7 @@ if index == 3:
     elif change == "untracked-icall": (root / "pkg/ispx/private_interface_methods_gen.go").write_text("package ispx\n")
     elif change == "ignored": generated.with_name("coverage.out").write_text("coverage\n")
     elif change == "unrelated": (root / "local-notes.txt").write_text("unrelated work\n")
-if index == int(os.environ.get("FAIL_CALL", "0")):
+if sys.argv[1] == os.environ.get("FAIL_PHASE"):
     sys.exit(17)
 ''')
         go.chmod(0o755)
@@ -84,11 +87,7 @@ if index == int(os.environ.get("FAIL_CALL", "0")):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         for snapshot in SNAPSHOTS:
             self.assertEqual((self.root / snapshot).read_text(), "committed types\n")
-        self.assertEqual(self.calls(), [
-            {"args": ["run", "."], "cwd": "internal/cmd/codegen", "module": str(self.root / "godot_modules/spx")},
-            {"args": ["generate", "./cmd/spx/internal/command/..."], "cwd": ".", "module": "external-module"},
-            {"args": ["generate", "./pkg/ispx/..."], "cwd": ".", "module": "external-module"},
-        ])
+        self.assertEqual(self.calls(), self.expected_calls)
 
     def test_strict_mode_is_default_and_rejects_type_snapshot_drift(self):
         for snapshot in SNAPSHOTS:
@@ -101,7 +100,7 @@ if index == int(os.environ.get("FAIL_CALL", "0")):
                     for path in SNAPSHOTS:
                         expected = "generated types\n" if path == snapshot else "committed types\n"
                         self.assertEqual((self.root / path).read_text(), expected)
-                    self.assertEqual(len(self.calls()), 3)
+                    self.assertEqual(self.calls(), self.expected_calls)
 
     def test_other_generated_changes_fail_and_unrelated_files_do_not(self):
         for change, expected in (("modified", 1), ("deleted", 1), ("untracked", 1),
@@ -116,16 +115,17 @@ if index == int(os.environ.get("FAIL_CALL", "0")):
 
     def test_generator_failure_stops_following_phases_and_does_not_restore(self):
         for snapshot in SNAPSHOTS:
-            for index in (1, 2, 3):
-                with self.subTest(snapshot=snapshot, index=index):
+            for index, call in enumerate(self.expected_calls, start=1):
+                phase = call["args"][0]
+                with self.subTest(snapshot=snapshot, phase=phase):
                     self.git("restore", "--", *SNAPSHOTS)
                     self.trace.unlink(missing_ok=True)
                     result = self.run_check("--check-export-types", "false",
-                                            FAIL_CALL=str(index), DRIFT_SNAPSHOT=snapshot)
+                                            FAIL_PHASE=phase, DRIFT_SNAPSHOT=snapshot)
                     self.assertEqual(result.returncode, 17, result.stderr)
-                    self.assertEqual(len(self.calls()), index)
+                    self.assertEqual(self.calls(), self.expected_calls[:index])
                     for path in SNAPSHOTS:
-                        expected = "generated types\n" if index == 3 and path == snapshot else "committed types\n"
+                        expected = "generated types\n" if phase == "generate" and path == snapshot else "committed types\n"
                         self.assertEqual((self.root / path).read_text(), expected)
 
     def test_local_or_staged_snapshot_edits_are_preserved_before_generation(self):
