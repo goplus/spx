@@ -177,9 +177,16 @@ const Engine = (function () {
 			},
 
 			discardStartup: function (pendingModule) {
-				const module = this.rtenv || pendingModule;
-				clearModule(this, this.rtenv);
-				module?.['onExit']?.(1);
+				// Emscripten can create workers on the module argument before Godot resolves.
+				const runtime = this.rtenv;
+				const module = runtime || pendingModule;
+				try {
+					const threads = module?.['getPThread']?.();
+					threads?.['terminateAllThreads']?.();
+				} finally {
+					clearModule(this, runtime);
+					module?.['onExit']?.(1);
+				}
 			},
 
 			/**

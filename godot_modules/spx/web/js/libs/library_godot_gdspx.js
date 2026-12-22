@@ -2,6 +2,7 @@
 const GodotGdspx = {
 	$GodotGdspx__deps: ['$GodotRuntime', '$GodotFS', '$GodotDisplayScreen'],
 	$GodotGdspx__postset: [
+		'Module["getPThread"] = GodotGdspx.getPThread;',
 		'Module["deleteDirFS"] = GodotGdspx.removeDir;',
 		'Module["deleteDirRecursive"] = GodotGdspx.removeDirRecursive;',
 		'Module["copyToAdapter"] = GodotGdspx.copyToAdapter;',
@@ -23,6 +24,10 @@ const GodotGdspx = {
 		gameDatas: null,
 		gameDataCallback: null,
 		requestReset: function () {},
+
+		getPThread: function () {
+			return typeof PThread !== 'undefined' ? PThread : null;
+		},
 
 		updateGameDatas: function (path, files) {
 			GodotGdspx.gameDatas = { path: path, files: files };

@@ -138,6 +138,14 @@ for (const phase of ['update', 'destroy', 'reset']) {
     });
 }
 
+test('the module exposes the pthread pool only when available', () => {
+    const b = engineBridge();
+    b.run(b.callbacks.$GodotGdspx__postset);
+    assert.equal(b.module.getPThread(), null);
+    b.context.PThread = {};
+    assert.equal(b.module.getPThread(), b.context.PThread);
+});
+
 test('Web callback signatures match their C value types', () => {
     const b = engineBridge();
     const header = fs.readFileSync(path.join(__dirname, '../godot_js_spx_callbacks.gen.h'), 'utf8');

@@ -194,13 +194,14 @@ test('Godot initialization is shared only by calls on the same engine', async ()
     loading.reject(expected)
     await assert.rejects(started, err => err === expected)
     const fsFailure = new Error('file system startup failed')
-    let releases = 0
+    const cleanup = []
     context.Godot = async () => ({
         initFS: async () => { throw fsFailure },
-        onExit: () => { releases++ },
+        getPThread: () => ({ terminateAllThreads() { cleanup.push('workers') } }),
+        onExit: code => cleanup.push(code),
     })
     await assert.rejects(first.init(), err => err === fsFailure)
-    assert.equal(releases, 1)
+    assert.deepEqual(cleanup, ['workers', 1])
     assert.equal(context.Module, null)
     context.Godot = async () => ({ initFS: async () => {} })
     await first.init()
@@ -230,16 +231,19 @@ test('each failed pack download shuts down its engine', async () => {
     assert.deepEqual(cleanup, [1, 1])
 })
 
-test('a failed instantiateWasm hook rejects initialization before Godot resolves', async () => {
+test('a failed instantiateWasm hook releases workers created before Godot resolves', async () => {
     const error = new Error('invalid engine.wasm')
+    let shutdowns = 0
     const context = loadEngine({
         WebAssembly: { instantiate: async () => { throw error } },
         Godot: config => new Promise(resolve => {
+            config.getPThread = () => ({ terminateAllThreads() { shutdowns++ } })
             config.instantiateWasm({}, resolve)
         }),
     })
     const engine = new context.Engine()
     await assert.rejects(engine.init(), err => err === error)
+    assert.equal(shutdowns, 1)
     assert.equal(engine.initPromise, null)
     assert.equal(engine.rtenv, null)
 })
