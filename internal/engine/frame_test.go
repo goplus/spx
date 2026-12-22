@@ -26,6 +26,7 @@ import (
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/core/clock"
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
@@ -676,7 +677,7 @@ func TestRuntimeStateResetPreservesRegistrationsAndMapViews(t *testing.T) {
 	})
 	bridge.InternalUpdateFrame(.25, nil)
 	bridge.AdvanceTimeSinceGameStart(.25)
-	state.layerSortMode = layerSortModeVertical
+	state.layerSortMode = project.LayerSortVertical
 	oldPosition := oldSprite.position
 
 	resetRuntimeState()

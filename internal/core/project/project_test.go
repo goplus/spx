@@ -1148,8 +1148,34 @@ func TestLoadBuilderProjectResolvesResourcePaths(t *testing.T) {
 	}
 }
 
+func mustResolveSystemSettings(t *testing.T, config *ProjectConfig) SystemSettings {
+	t.Helper()
+	settings, err := ResolveSystemSettings(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return settings
+}
+
+func TestResolveLayerSortMode(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want LayerSortMode
+	}{{"", LayerSortNone}, {"none", LayerSortNone}, {"vertical", LayerSortVertical}} {
+		settings := mustResolveSystemSettings(t, &ProjectConfig{LayerSortMode: test.name})
+		if settings.LayerSortMode != test.want {
+			t.Errorf("layerSortMode %q = %d, want %d", test.name, settings.LayerSortMode, test.want)
+		}
+	}
+	for _, name := range []string{"Vertical", "none ", "vertcial"} {
+		if _, err := ResolveSystemSettings(&ProjectConfig{LayerSortMode: name}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("layerSortMode %q error = %v", name, err)
+		}
+	}
+}
+
 func TestResolveSystemSettings(t *testing.T) {
-	settings := ResolveSystemSettings(&ProjectConfig{})
+	settings := mustResolveSystemSettings(t, &ProjectConfig{})
 	if settings.PathCellSizeX != DefaultPathCellSize || settings.PathCellSizeY != DefaultPathCellSize {
 		t.Fatalf("unexpected path defaults: %+v", settings)
 	}
@@ -1166,7 +1192,7 @@ func TestResolveSystemSettings(t *testing.T) {
 	auto := false
 	byShape := true
 	precision := "high"
-	settings = ResolveSystemSettings(&ProjectConfig{
+	settings = mustResolveSystemSettings(t, &ProjectConfig{
 		TouchByShape:            &byShape,
 		Physics:                 true,
 		AutoSetCollisionLayer:   &auto,
@@ -1182,8 +1208,9 @@ func TestResolveSystemSettings(t *testing.T) {
 
 func TestTouchSensingModeIsIndependentOfPhysics(t *testing.T) {
 	for _, physics := range []bool{false, true} {
+		auto := !physics
 		for _, byShape := range []bool{false, true} {
-			settings := ResolveSystemSettings(&ProjectConfig{Physics: physics, TouchByShape: &byShape})
+			settings := mustResolveSystemSettings(t, &ProjectConfig{Physics: physics, AutoSetCollisionLayer: &auto, TouchByShape: &byShape})
 			if settings.TouchByShape != byShape {
 				t.Fatalf("physics=%v, touchByShape=%v: shape=%v", physics, byShape, settings.TouchByShape)
 			}
@@ -1208,7 +1235,7 @@ func TestProjectTouchByShapeRoundTrip(t *testing.T) {
 			if err := json.Unmarshal([]byte(test.input), &config); err != nil {
 				t.Fatal(err)
 			}
-			if ResolveSystemSettings(&config).TouchByShape != test.want {
+			if mustResolveSystemSettings(t, &config).TouchByShape != test.want {
 				t.Fatalf("resolved shape mode != %v", test.want)
 			}
 			data, err := json.Marshal(config)
@@ -1236,7 +1263,8 @@ func TestProjectTouchByShapeRoundTrip(t *testing.T) {
 
 func TestProjectTouchByShapeDecodePreservesOtherSettings(t *testing.T) {
 	byShape := true
-	config := ProjectConfig{TouchByShape: &byShape, MaxFPS: 30}
+	auto := false
+	config := ProjectConfig{TouchByShape: &byShape, AutoSetCollisionLayer: &auto, MaxFPS: 30}
 	if err := json.Unmarshal([]byte(`{"physics":true,"map":{"width":100},"bgm":"music"}`), &config); err != nil {
 		t.Fatal(err)
 	}
@@ -1246,7 +1274,7 @@ func TestProjectTouchByShapeDecodePreservesOtherSettings(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"touchByShape":null}`), &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.TouchByShape != nil || ResolveSystemSettings(&config).TouchByShape {
+	if config.TouchByShape != nil || mustResolveSystemSettings(t, &config).TouchByShape {
 		t.Fatal("null must clear the shape setting and restore the pixel default")
 	}
 	for _, input := range []string{`{"touchByShape":"true"}`, `{"touchByShape":1}`} {

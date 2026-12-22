@@ -32,9 +32,10 @@ import (
 // projectPlan owns parsed input. Preparing it neither changes live game
 // fields nor allocates engine objects; applying it consumes the same input.
 type projectPlan struct {
-	sprites map[string]spritePlan
-	stage   []stageEntry
-	tilemap tm.LoadResult
+	settings coreproject.SystemSettings
+	sprites  map[string]spritePlan
+	stage    []stageEntry
+	tilemap  tm.LoadResult
 }
 
 type spritePlan struct {
@@ -63,10 +64,16 @@ type stageSprite struct {
 }
 
 func (p *Game) prepareProject(fs spxfs.Dir, proj *coreproject.ProjectConfig, gamer reflect.Value) (projectPlan, error) {
-	plan := projectPlan{sprites: make(map[string]spritePlan)}
-	if err := validateProjectConfig(proj); err != nil {
-		return plan, fmt.Errorf("project config: %w", err)
+	for i, backdrop := range proj.Backdrops {
+		if backdrop == nil {
+			return projectPlan{}, fmt.Errorf("project config: backdrops[%d] is null", i)
+		}
 	}
+	settings, err := coreproject.ResolveSystemSettings(proj)
+	if err != nil {
+		return projectPlan{}, fmt.Errorf("project config: %w", err)
+	}
+	plan := projectPlan{settings: settings, sprites: make(map[string]spritePlan)}
 	// Allocate pointer/interface fields on a copy so stage target validation
 	// sees their eventual types without publishing partially loaded fields.
 	var preview reflect.Value
@@ -88,7 +95,6 @@ func (p *Game) prepareProject(fs spxfs.Dir, proj *coreproject.ProjectConfig, gam
 			plan.sprites[name] = prepared
 		}
 	}
-	var err error
 	plan.tilemap, err = tm.Load(fs, proj.TilemapPath)
 	if err != nil {
 		return plan, fmt.Errorf("load tilemap %q: %w", proj.TilemapPath, err)
@@ -276,19 +282,6 @@ func prepareAnimationFrame(animation, field string, value any, layout *coreproje
 		return 0, fmt.Errorf("fAnimations[%q].%s index %d is outside %d costumes", animation, field, index, costumeCount)
 	}
 	return index, nil
-}
-
-func validateProjectConfig(project *coreproject.ProjectConfig) error {
-	for i, backdrop := range project.Backdrops {
-		if backdrop == nil {
-			return fmt.Errorf("backdrops[%d] is null", i)
-		}
-	}
-	settings := coreproject.ResolveSystemSettings(project)
-	if settings.AutoSetCollisionLayer == project.Physics {
-		return fmt.Errorf("autoSetCollisionLayer and physics must have different enabled states")
-	}
-	return nil
 }
 
 func prepareStageSprite(gamer reflect.Value, shape coreproject.StageShape, multiple bool) (stageSprite, error) {

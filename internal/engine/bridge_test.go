@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/goplus/spbase/mathf"
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
@@ -117,16 +118,14 @@ func TestBackendAdaptersForwardResourcesCameraAndLayerMode(t *testing.T) {
 	if camera.position != mathf.NewVec2(8, 9) {
 		t.Fatal("camera position not forwarded")
 	}
-	for _, name := range []string{"vertical", "none", ""} {
-		if err := SetLayerSortMode(name); err != nil {
-			t.Fatal(err)
-		}
-		if HasLayerSortMethod() != (name == "vertical") {
-			t.Fatalf("layer mode %q", name)
+	for _, mode := range []project.LayerSortMode{project.LayerSortVertical, project.LayerSortNone} {
+		SetLayerSortMode(mode)
+		if HasLayerSortMethod() != (mode == project.LayerSortVertical) {
+			t.Fatalf("layer mode %d", mode)
 		}
 	}
-	if err := SetLayerSortMode("invalid"); err == nil || !slices.Equal(ext.modes, []int64{1, 0, 0}) {
-		t.Fatalf("layer commands=%v,error=%v", ext.modes, err)
+	if !slices.Equal(ext.modes, []int64{1, 0}) {
+		t.Fatalf("layer commands=%v", ext.modes)
 	}
 }
 

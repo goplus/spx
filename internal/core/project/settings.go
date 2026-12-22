@@ -17,6 +17,7 @@
 package project
 
 import (
+	"fmt"
 	"path"
 	"path/filepath"
 
@@ -45,8 +46,16 @@ type RuntimeConfig struct {
 	ScreenshotKey  string
 }
 
+// LayerSortMode uses the numeric values accepted by SetLayerSorterMode.
+type LayerSortMode int64
+
+const (
+	LayerSortNone LayerSortMode = iota
+	LayerSortVertical
+)
+
 type SystemSettings struct {
-	LayerSortMode           string
+	LayerSortMode           LayerSortMode
 	PathCellSizeX           int
 	PathCellSizeY           int
 	AudioAttenuation        float64
@@ -111,18 +120,32 @@ func ResolveRuntimeConfig(conf *Config, proj *ProjectConfig, projectDir string, 
 	}
 }
 
-func ResolveSystemSettings(proj *ProjectConfig) SystemSettings {
+// ResolveSystemSettings validates the project settings before any engine calls.
+func ResolveSystemSettings(proj *ProjectConfig) (SystemSettings, error) {
+	autoLayer := base.OrDefault(proj.AutoSetCollisionLayer, true)
+	if autoLayer == proj.Physics {
+		return SystemSettings{}, fmt.Errorf("autoSetCollisionLayer and physics must have different enabled states")
+	}
+	var mode LayerSortMode
+	switch proj.LayerSortMode {
+	case "", "none":
+		mode = LayerSortNone
+	case "vertical":
+		mode = LayerSortVertical
+	default:
+		return SystemSettings{}, fmt.Errorf("unknown layerSortMode %q", proj.LayerSortMode)
+	}
 	return SystemSettings{
-		LayerSortMode:           proj.LayerSortMode,
+		LayerSortMode:           mode,
 		PathCellSizeX:           base.OrDefault(proj.PathCellSizeX, DefaultPathCellSize),
 		PathCellSizeY:           base.OrDefault(proj.PathCellSizeY, DefaultPathCellSize),
 		AudioAttenuation:        base.OrDefault(proj.AudioAttenuation, 0),
 		AudioMaxDistance:        base.OrDefault(proj.AudioMaxDistance, float64(DefaultAudioMaxDistance)),
 		TouchByShape:            base.OrDefault(proj.TouchByShape, false),
 		PixelCollisionPrecision: collision.ParsePixelCollisionPrecision(proj.PixelCollisionPrecision),
-		AutoSetCollisionLayer:   base.OrDefault(proj.AutoSetCollisionLayer, true),
+		AutoSetCollisionLayer:   autoLayer,
 		GlobalGravity:           base.OrDefault(proj.GlobalGravity, 1),
 		GlobalFriction:          base.OrDefault(proj.GlobalFriction, 1),
 		GlobalAirDrag:           base.OrDefault(proj.GlobalAirDrag, 1),
-	}
+	}, nil
 }

@@ -27,6 +27,7 @@ import (
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/core/collision"
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/wrap"
@@ -1781,16 +1782,14 @@ func TestSceneObjectsLayerSortPreservesAutomaticOrder(t *testing.T) {
 	setupImmediateEngineCalls(t)
 	previous := pkgengine.ExtMgr
 	pkgengine.ExtMgr = &shapeLayerSortManager{}
-	mode := "none"
+	mode := project.LayerSortNone
 	if engine.HasLayerSortMethod() {
-		mode = "vertical"
+		mode = project.LayerSortVertical
 	}
-	t.Cleanup(func() { _ = engine.SetLayerSortMode(mode); pkgengine.ExtMgr = previous })
+	t.Cleanup(func() { engine.SetLayerSortMode(mode); pkgengine.ExtMgr = previous })
 	game, sprites := newLayerOrderTestGame("a", "b")
 	game.scene.goBackLayers(&SpriteImpl{}, 1)
-	if err := engine.SetLayerSortMode("vertical"); err != nil {
-		t.Fatal(err)
-	}
+	engine.SetLayerSortMode(project.LayerSortVertical)
 	sprites["a"].runtimeState.layer = 17
 	game.scene.goBackLayers(sprites["a"], -1)
 	game.scene.updateRenderLayers()
@@ -1886,18 +1885,14 @@ func TestLayerMovesRenumberAfterAutomaticSortMutations(t *testing.T) {
 	setupImmediateEngineCalls(t)
 	previous := pkgengine.ExtMgr
 	pkgengine.ExtMgr = &shapeLayerSortManager{}
-	t.Cleanup(func() { _ = engine.SetLayerSortMode("none"); pkgengine.ExtMgr = previous })
+	t.Cleanup(func() { engine.SetLayerSortMode(project.LayerSortNone); pkgengine.ExtMgr = previous })
 	game, sprites := newLayerOrderTestGame("A", "B", "C", "D", "E")
-	if err := engine.SetLayerSortMode("vertical"); err != nil {
-		t.Fatal(err)
-	}
+	engine.SetLayerSortMode(project.LayerSortVertical)
 	game.scene.removeShape(sprites["A"])
 	clone := &SpriteImpl{g: game, name: "clone"}
 	clone.spriteState.cloned = true
 	game.scene.addClonedShape(sprites["E"], clone)
-	if err := engine.SetLayerSortMode("none"); err != nil {
-		t.Fatal(err)
-	}
+	engine.SetLayerSortMode(project.LayerSortNone)
 	// Neither the removed first layer nor the inserted clone is in this move's range.
 	sprites["B"].SetLayer__1(Forward, 1)
 	assertLayerOrder(t, game, []string{"C", "B", "D", "clone", "E"})

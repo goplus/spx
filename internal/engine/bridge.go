@@ -17,21 +17,13 @@
 package engine
 
 import (
-	"fmt"
-
 	"github.com/goplus/spbase/mathf"
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine/wrap"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
 
 type UiNode = gdx.UiNode
-
-type layerSortMode int
-
-const (
-	layerSortModeNone layerSortMode = iota
-	layerSortModeVertical
-)
 
 var managers wrap.EngineManagers
 
@@ -75,24 +67,14 @@ func BridgeWorldToView(pos mathf.Vec2) mathf.Vec2 {
 	return pos.Sub(cameraOffset).Mulf(viewScale)
 }
 
-// SetLayerSortMode selects sprite sorting by name.
-func SetLayerSortMode(name string) error {
-	mode := layerSortModeNone
-	switch name {
-	case "", "none":
-	case "vertical":
-		mode = layerSortModeVertical
-	default:
-		return fmt.Errorf("unknown layer sort mode: %s", name)
-	}
-
+// SetLayerSortMode applies the validated project layer order.
+func SetLayerSortMode(mode project.LayerSortMode) {
 	state.layerSortMode = mode
 	Managers().ExtMgr.SetLayerSorterMode(int64(mode))
-	return nil
 }
 
 func HasLayerSortMethod() bool {
-	return state.layerSortMode != layerSortModeNone
+	return state.layerSortMode != project.LayerSortNone
 }
 
 // NewBackdropProxy creates and configures a backdrop on the engine main thread.
