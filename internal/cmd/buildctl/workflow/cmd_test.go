@@ -497,7 +497,10 @@ func TestBuildWorkflowFailureStopsSubsequentSteps(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("fixture executables require Linux or macOS")
 	}
-	for _, stage := range []string{"editor", "test-list", "test-empty", "test-run", "host", "web", "install"} {
+	for stage, wantExports := range map[string]int{
+		"editor": 0, "test-list": 0, "test-empty": 0, "test-run": 0, "host": 0,
+		"exportpack": 1, "web": 1, "exporttemplateweb": 2, "install": 2,
+	} {
 		t.Run("dev/"+stage, func(t *testing.T) {
 			runner := newWorkflowBuildFixture(t)
 			t.Setenv("WORKFLOW_FAIL", stage)
@@ -511,7 +514,6 @@ func TestBuildWorkflowFailureStopsSubsequentSteps(t *testing.T) {
 			if err == nil {
 				t.Fatal("failed build succeeded")
 			}
-			wantExports := map[string]int{"editor": 0, "test-list": 0, "test-empty": 0, "test-run": 0, "host": 0, "web": 1, "install": 2}[stage]
 			if len(runner.commands) != wantExports {
 				t.Fatalf("exports after %s failure=%v,want %d", stage, runner.commands, wantExports)
 			}
@@ -652,16 +654,17 @@ func (r *recordingRunner) StopWebServers(all bool) error {
 	return r.stopErr
 }
 
-func newWorkflowBuildFixture(t *testing.T) *recordingRunner {
+func newWorkflowBuildFixture(t *testing.T) *installFixture {
 	t.Helper()
-	root := newWorkflowFixture(t)
+	runner := newInstallFixture(t)
+	root := runner.repoRoot
 	for _, name := range []string{"SCsub", "config.py"} {
 		mustWriteFile(t, filepath.Join(root, "module", name), nil)
 	}
 	mustWriteFile(t, filepath.Join(root, "module", "spx_scons_profile.json"), []byte(`{"schema":1,"common":[],"editor_release":[],"template_release":[]}`))
 	lock := release.DefaultRuntimeLock()
 	bin := filepath.Join(root, "tools")
-	for _, name := range []string{"xgo", "go", "python3"} {
+	for _, name := range []string{"xgo", "python3"} {
 		writeWorkflowTool(t, filepath.Join(bin, name), "exit 0\n")
 	}
 	// Avoid consulting the host SDK or compiler when resolving macOS build flags.
@@ -671,9 +674,13 @@ func newWorkflowBuildFixture(t *testing.T) *recordingRunner {
 	for _, name := range []string{"CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
 		t.Setenv(name, "")
 	}
-	t.Setenv("WORKFLOW_ROOT", root)
 	t.Setenv("WORKFLOW_FAIL", "")
-	writeWorkflowTool(t, filepath.Join(bin, "git"), "printf '%s\\n' '"+lock.Godot.Commit+"'\n")
+	writeWorkflowTool(t, filepath.Join(bin, "git"), `case "$*" in
+    *status*) [ "$WORKFLOW_FAIL" != status ] ;;
+    *init*) exit 23 ;;
+    *) echo `+lock.Godot.Commit+` ;;
+esac
+`)
 	venv := filepath.Join(root, ".bin", "scons-"+lock.Toolchain.SCons, "bin")
 	writeWorkflowTool(t, filepath.Join(venv, "python"), "printf '%s\\n' '"+lock.Toolchain.SCons+"'\n")
 	writeWorkflowTool(t, filepath.Join(venv, "scons"), `printf '%s\n' "$*" >> "$WORKFLOW_ROOT/scons-commands"
@@ -700,7 +707,6 @@ if [ "$compiledb" = yes ]; then
 fi
 exit 0
 `)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env, err := shared.ResolveBuildEnvironment(root, "")
 	if err != nil {
 		t.Fatal(err)
@@ -743,7 +749,6 @@ fi
 	t.Setenv("EM_CACHE", filepath.Join(root, "em-cache"))
 	t.Setenv("EM_CONFIG", filepath.Join(root, "em-config"))
 	mustWriteFile(t, filepath.Join(root, "cmd", "spx", "template", "project", "runtime.gdextension.txt"), []byte("extension"))
-	runner := &recordingRunner{repoRoot: root}
 	runner.commandHook = func(dir, name string, args ...string) error {
 		if len(args) == 6 && args[2] == "exporttemplateweb" && strings.HasPrefix(args[5], "--mode=") {
 			args = args[:5]
@@ -752,9 +757,12 @@ fi
 			t.Fatalf("unexpected export command %s %s %q", dir, name, args)
 		}
 		if shared.FileExists(filepath.Join(root, "module-tests-enabled")) {
-			if data, err := os.ReadFile(filepath.Join(root, "module-tests")); err != nil || string(data) != "list\ntest\n" {
+			if data, err := os.ReadFile(filepath.Join(root, "module-tests")); err != nil || !strings.HasSuffix(string(data), "list\ntest\n") {
 				t.Fatalf("export ran before successful module tests: %q (%v)", data, err)
 			}
+		}
+		if os.Getenv("WORKFLOW_FAIL") == args[2] {
+			return errors.New("export failed")
 		}
 		output := filepath.Join(args[4], "project", ".builds")
 		switch args[2] {
@@ -765,6 +773,7 @@ fi
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.js"), []byte("engine"))
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.html"), []byte("engine markup"))
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.wasm"), []byte("engine wasm"))
+			mustWriteFile(t, filepath.Join(output, "webi", "engine.audio.worklet.js"), []byte("audio"))
 		default:
 			t.Fatalf("unexpected export %q", args[2])
 		}

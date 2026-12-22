@@ -277,12 +277,18 @@ func TestInstallTracksWebExport(t *testing.T) {
 	r := newInstallFixture(t)
 	cfg := InstallConfig{Mode: webmode.Normal, WebOnly: true}
 	editor := r.prepareWebInputs(cfg.Mode)
+	project := filepath.Join(r.repoRoot, defaultTemplateProjectDir)
+	scene := filepath.Join(project, "main.tscn")
+	editDuringExport := true
 	r.commandHook = func(dir, name string, args ...string) error {
 		if name != "go" || len(args) != 6 || args[2] != "exporttemplateweb" {
 			t.Fatalf("unexpected command %q %q", name, args)
 		}
 		for _, ext := range []string{"pck", "html", "js", "wasm", "audio.worklet.js"} {
 			mustWriteFile(t, filepath.Join(args[4], "project/.builds/webi", "engine."+ext), []byte(ext))
+		}
+		if editDuringExport {
+			mustWriteFile(t, scene, []byte("changed after export"))
 		}
 		return nil
 	}
@@ -297,6 +303,9 @@ func TestInstallTracksWebExport(t *testing.T) {
 		}
 	}
 	run(1, 1)
+	// An edit made after the export must still invalidate the next run.
+	editDuringExport = false
+	run(1, 0)
 	web := spxpath.WebRuntimeDir(r.state.bin, release.DefaultRuntimeLock().RuntimeVersion, cfg.Mode)
 	mustWriteFile(t, filepath.Join(web, "engine.wasm.br"), []byte("compressed"))
 	run(0, 0)
@@ -319,16 +328,16 @@ func TestInstallTracksWebExport(t *testing.T) {
 	run(1, 0)
 	mustWriteFile(t, editor, []byte("custom editor"))
 	run(1, 0)
-	mustWriteFile(t, filepath.Join(r.repoRoot, defaultTemplateProjectDir, "main.tscn"), []byte("edit"))
+	mustWriteFile(t, scene, []byte("edit"))
 	run(1, 0)
 	cfg.Force = true
-	// A successful exporter must not commit state if its source tree vanished.
-	project := filepath.Join(r.repoRoot, defaultTemplateProjectDir)
+	// Missing template inputs must stop the build before exporting.
 	old := readBuildFile(t, r.state.path())
+	r.commands = nil
 	if err := os.Rename(project, project+".old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := Install(cfg, r); !errors.Is(err, os.ErrNotExist) || readBuildFile(t, r.state.path()) != old {
+	if err := Install(cfg, r); !errors.Is(err, os.ErrNotExist) || len(r.commands) != 0 || readBuildFile(t, r.state.path()) != old {
 		t.Fatalf("missing template inputs: %v", err)
 	}
 	if err := os.Rename(project+".old", project); err != nil {

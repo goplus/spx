@@ -37,6 +37,7 @@ import (
 
 type BuildConfig struct {
 	Target          string
+	Force           bool
 	Mode            string
 	WebLinkOptimize *bool // nil inherits the SPX module profile.
 }
@@ -127,6 +128,9 @@ func Build(cfg BuildConfig, runner shared.ScriptRunner) error {
 
 // NormalizeBuildConfig validates build options and supplies the default Web mode.
 func NormalizeBuildConfig(cfg BuildConfig) (BuildConfig, error) {
+	if cfg.Force && cfg.Target != "dev" {
+		return BuildConfig{}, errors.New("--force is only supported by build dev")
+	}
 	switch cfg.Target {
 	case "dev", "web":
 		cfg.Mode = cmp.Or(cfg.Mode, webmode.Normal)
@@ -197,13 +201,17 @@ func parseDemoArgs(args []string) (demoOptions, error) {
 	return cfg, nil
 }
 
-func buildWeb(cfg BuildConfig, runner shared.ScriptRunner) error {
-	if err := engine.BuildEngine(engine.BuildConfig{
+func webEngineConfig(cfg BuildConfig) engine.BuildConfig {
+	return engine.BuildConfig{
 		Target:          "template",
 		Platform:        "web",
 		Mode:            cfg.Mode,
 		WebLinkOptimize: cfg.WebLinkOptimize,
-	}, runner.RepoRootDir()); err != nil {
+	}
+}
+
+func buildWeb(cfg BuildConfig, runner shared.ScriptRunner) error {
+	if err := engine.BuildEngine(webEngineConfig(cfg), runner.RepoRootDir()); err != nil {
 		return err
 	}
 	return runtimecmd.ExportWebTemplate(cfg.Mode, runner)
@@ -214,31 +222,6 @@ func buildHostRuntime(runner shared.ScriptRunner) error {
 		return err
 	}
 	return runtimecmd.ExportPack(runner)
-}
-
-func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
-	printWorkflowStep(1, "Build host editor and test SPX module")
-	if err := engine.BuildEngine(engine.BuildConfig{Target: "editor", TestModule: true}, runner.RepoRootDir()); err != nil {
-		return err
-	}
-
-	printWorkflowStep(2, "Build host runtime template and export pack")
-	if err := buildHostRuntime(runner); err != nil {
-		return err
-	}
-
-	printWorkflowStep(3, "Build web template and export assets")
-	if err := buildWeb(cfg, runner); err != nil {
-		return err
-	}
-
-	printWorkflowStep(4, "Install spx toolchain and web runtime")
-	if err := tool.InstallTools(tool.InstallConfig{Web: true}, runner); err != nil {
-		return err
-	}
-
-	fmt.Println("Build complete. Run a demo with: make run DEMO_INDEX=N")
-	return nil
 }
 
 func listDemos(runner shared.WorkflowRunner) error {
@@ -330,8 +313,4 @@ func (dir projectDir) openTemplateEditor(runner shared.WorkflowRunner) error {
 	}
 	fmt.Println("Opening template project directly:", project)
 	return runInstalled(runner, root, "gdspx"+release.DefaultRuntimeLock().RuntimeVersion, "--path", project, "--editor", "--recovery-mode")
-}
-
-func printWorkflowStep(step int, label string) {
-	fmt.Printf("Step %d/4: %s\n", step, label)
 }

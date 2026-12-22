@@ -35,7 +35,7 @@ Run `make help` for the primary commands and `make help-advanced` for lower-leve
 | `make setup` | Set up the published host editor and desktop runtime. |
 | `make setup-web MODE=...` | Prepare a Web-only installation for one mode. |
 | `make build-wasm` | Rebuild the Web interpreter and update browser files. |
-| `make dev MODE=...` | Test the host SPX module, then build the complete local development stack from source. |
+| `make dev MODE=...` | [Build changed components](incremental_build.md) from source. Use `FORCE=1` to rerun every step. |
 | `make doctor` | Check the build configuration and report the selected CLI. |
 | `make build-editor` | Build the host editor from source. |
 | `make build-desktop` | Build the host desktop template and runtime pack from source. |
@@ -177,7 +177,7 @@ SPX_MODULE_SRC=./godot_modules/spx \
 make dev MODE=normal
 ```
 
-`make dev` first builds the host editor with `tests=yes` and runs the Godot SPX module tests headlessly, using the `*SPX*` test-case filter. A failing test or no registered SPX tests stops the workflow before building the runtime pack and Web assets or installing the tools.
+When the host editor needs rebuilding, `make dev` first builds it with `tests=yes` and runs the Godot SPX module tests headlessly, using the `*SPX*` test-case filter. A failing test or no registered SPX tests stops the workflow before building the runtime pack and Web assets or installing the tools.
 
 For a narrower source build, replace `dev` with `build-editor`, `build-desktop`, `build-web MODE=...`, `build-android`, or `build-ios`.
 

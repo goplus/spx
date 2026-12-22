@@ -174,6 +174,7 @@ func TestParseBuildCommandArgs(t *testing.T) {
 		{args: []string{"web", "--web-link-optimize"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &webLinkOptimize}},
 		{args: []string{"dev", "--mode", "minigame", "--web-link-optimize=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "minigame", WebLinkOptimize: &webLinkOptimize}},
 		{args: []string{"web", "--web-link-optimize=false"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
+		{args: []string{"dev", "--force=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", Force: true}},
 		{args: []string{"dev", "--web-link-optimize=0"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
 		{args: []string{"editor"}, want: workflow.BuildConfig{Target: "editor"}},
 		{args: []string{"desktop"}, want: workflow.BuildConfig{Target: "desktop"}},
@@ -203,6 +204,7 @@ func TestParseBuildCommandArgs(t *testing.T) {
 		{"android", "--web-link-optimize"},
 		{"ios", "--web-link-optimize"},
 		{"web", "--web-link-optimize=invalid"},
+		{"web", "--force"},
 		{"web", "extra"},
 	}
 	for _, args := range invalid {

@@ -152,8 +152,8 @@ setup: ## Set up the host SPX development environment
 setup-web: ## Set up Web assets. Usage: make setup-web [MODE=normal|minigame|miniprogram]
 	$(BUILDCTL_CMD) setup web --mode "$(WEB_MODE)"
 
-dev: ## Build and test the host SPX module, then build the complete local stack. Usage: make dev [MODE=normal|minigame|miniprogram]
-	$(BUILDCTL_CMD) build dev $(web-build-flags)
+dev: ## Build changed local tools and runtimes. Usage: make dev [MODE=normal|minigame|miniprogram] [FORCE=1]
+	$(BUILDCTL_CMD) build dev $(web-build-flags) $(force-flag)
 
 doctor: ## Validate and print the resolved build configuration
 	$(BUILDCTL_CMD) doctor

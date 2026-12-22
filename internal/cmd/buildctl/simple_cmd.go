@@ -166,6 +166,7 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 	cfg := workflow.BuildConfig{Target: args[0]}
 	fs := flag.NewFlagSet("build "+cfg.Target, flag.ContinueOnError)
 	fs.StringVar(&cfg.Mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
+	fs.BoolVar(&cfg.Force, "force", false, "run all dev build steps")
 	webLinkOptimize := fs.Bool("web-link-optimize", true, "override the module profile's Web link optimization (true for release optimization)")
 	fs.Usage = printBuildCommandUsage
 	if err := shared.ParseFlags(fs, args[1:]); err != nil {
@@ -181,7 +182,7 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 }
 
 func printBuildCommandUsage() {
-	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|minigame|miniprogram] [--web-link-optimize]")
+	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|minigame|miniprogram] [--web-link-optimize] [--force]")
 }
 
 func runDoctor(args []string) error {
