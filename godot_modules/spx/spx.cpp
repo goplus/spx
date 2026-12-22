@@ -44,6 +44,7 @@
 #include "spx_collision_debug_overlay.h"
 #include "spx_draw_tiles.h"
 #include "spx_engine.h"
+#include "spx_ask_button.h"
 #include "spx_input_proxy.h"
 #include "spx_list_monitor.h"
 #include "spx_list_body.h"
@@ -133,6 +134,7 @@ void Spx::set_debug_mode(bool enable) {
 
 void Spx::register_types() {
 	ClassDB::register_class<SpxCloudBackground>();
+	ClassDB::register_class<SpxAskButton>();
 	ClassDB::register_class<SpxListItem>();
 	ClassDB::register_class<SpxListBody>();
 	ClassDB::register_class<SpxListFooter>();

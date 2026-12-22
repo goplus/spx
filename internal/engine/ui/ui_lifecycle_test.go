@@ -222,7 +222,7 @@ func TestUiMonitorFactoryInitializesFirstRender(t *testing.T) {
 func TestUIAskBoundButtonSubmitsCurrentAnswer(t *testing.T) {
 	mgr := setupUILifecycle(t)
 	panel := engine.CreateEngineUIForType[UiAsk]("")
-	for _, answer := range []string{"first answer", "下一题"} {
+	for _, answer := range []string{"first answer", "下一题", ""} {
 		calls := 0
 		panel.Show(true, "Question", func(got string) {
 			calls++
@@ -232,6 +232,7 @@ func TestUIAskBoundButtonSubmitsCurrentAnswer(t *testing.T) {
 		})
 		mgr.text[panel.input.GetId()] = answer
 		panel.checkBtn.V_OnUiClick()
+		panel.checkBtn.V_OnUiClick() // A second confirmation must not submit again.
 		if calls != 1 {
 			t.Fatalf("button invoked callback %d times, want once", calls)
 		}

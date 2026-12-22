@@ -117,7 +117,7 @@ theme_override_styles/read_only = SubResource("StyleBoxEmpty_31enk")
 placeholder_text = ""
 caret_blink = true
 
-[node name="Check" type="Button" parent="M/Input"]
+[node name="Check" type="SpxAskButton" parent="M/Input"]
 layout_mode = 1
 anchors_preset = 6
 anchor_left = 1.0
