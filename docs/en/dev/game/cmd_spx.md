@@ -40,9 +40,7 @@ Most project commands accept `--path <directory>` and default to the current dir
 | --- | --- |
 | `buildweb` | Build the project's WASM output. |
 | `runweb` | Package and serve a Web project. |
-| `runwebworker` | Package and serve in Web Worker mode. |
 | `exportweb` | Export the standard Web package. |
-| `exportwebworker` | Export the Web Worker package. |
 | `exporttemplateweb` | Export Web template assets. |
 | `stopweb` | Stop the SPX Web server. |
 
@@ -98,12 +96,11 @@ The host must have the matching desktop export template/runtime assets.
 spx buildweb
 spx runweb
 spx runweb --debugweb
-spx runwebworker
 spx exportweb
 spx stopweb
 ```
 
-Web commands require prepared Web runtime assets. Worker exports also require worker-mode assets. Each Web export prepares its bundle in a temporary directory and publishes it to `project/.builds/web` after packaging succeeds. A packaging failure preserves the previous bundle. Source module files and other platform builds remain available.
+Web commands require prepared Web runtime assets. Each Web export prepares its bundle in a temporary directory and publishes it to `project/.builds/web` after packaging succeeds. A packaging failure preserves the previous bundle. Source module files and other platform builds remain available.
 
 ### Android and iOS
 
@@ -146,7 +143,7 @@ spx exportminiprogram
 | `--debugweb` | Enable the Web debug service. |
 | `--fullscreen` | Export in full-screen mode. |
 | `--build` | Mini-game build mode: `normal` or `fast`; default is `normal`. |
-| `--mode` | Web build mode: `none`, `worker`, or `minigame`; default is `none`. |
+| `--mode` | Web build mode. Choose `none` (default) or `minigame`. |
 | `--movie` | Enable movie recording mode. |
 | `-v` | Print verbose diagnostics. |
 

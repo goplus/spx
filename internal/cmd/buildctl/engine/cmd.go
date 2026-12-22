@@ -120,11 +120,11 @@ func parseEngineDownloadArgs(args []string) (DownloadConfig, error) {
 	fs.BoolVar(&cfg.Runtime, "runtime", false, "download runtime assets for the current host platform")
 	fs.BoolVar(&cfg.SkipRuntimePack, "skip-runtime-pack", false, "skip downloading the published runtime asset bundle")
 	fs.StringVar(&cfg.Platform, "platform", "", "download templates for android, ios, web, linux, windows, or macos")
-	fs.StringVar(&cfg.Mode, "mode", "", "web mode: normal, worker, minigame, or miniprogram")
+	fs.StringVar(&cfg.Mode, "mode", "", "web mode: normal, minigame, or miniprogram")
 	fs.StringVar(&cfg.AssetDir, "asset-dir", "", "read release assets from a local directory instead of GitHub")
 	fs.BoolVar(&cfg.SameRunArtifacts, "same-run-artifacts", false, "allow a local current-workflow artifact directory without a final runtime manifest")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl engine download [--runtime] [--skip-runtime-pack] [--platform android|ios|web|linux|windows|macos] [--mode normal|worker|minigame|miniprogram] [--asset-dir path] [--same-run-artifacts]")
+		fmt.Fprintln(osStderr, "Usage: buildctl engine download [--runtime] [--skip-runtime-pack] [--platform android|ios|web|linux|windows|macos] [--mode normal|minigame|miniprogram] [--asset-dir path] [--same-run-artifacts]")
 	}
 
 	if err := fs.Parse(args); err != nil {

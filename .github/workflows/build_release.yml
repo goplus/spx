@@ -246,9 +246,6 @@ jobs:
         with: {artifact: web-threads}
 
       - uses: ./.github/actions/upload-reused-engine
-        with: {artifact: web-worker}
-
-      - uses: ./.github/actions/upload-reused-engine
         with: {artifact: web}
 
       - uses: ./.github/actions/upload-reused-engine
@@ -374,7 +371,8 @@ jobs:
         if: needs.plan-release.outputs.runtime_state == 'missing' || inputs.operation != 'publish-runtime'
         uses: actions/download-artifact@v8
         with:
-          pattern: '{runtime-*,web-release,web-worker-release,web-minigame-release,web-miniprogram-release,spx-standalone-*}'
+          # Select only the Web templates in the lock from the upstream Godot build.
+          pattern: '{runtime-!(web-*),runtime-web-{threads,minigame,miniprogram},web-release,web-minigame-release,web-miniprogram-release,spx-standalone-*}'
           path: artifacts
 
       - name: Assemble immutable asset sets

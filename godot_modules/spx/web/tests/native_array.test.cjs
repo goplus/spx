@@ -138,6 +138,14 @@ for (const phase of ['update', 'destroy', 'reset']) {
     });
 }
 
+test('the module exposes the pthread pool only when available', () => {
+    const b = engineBridge();
+    b.run(b.callbacks.$GodotGdspx__postset);
+    assert.equal(b.module.getPThread(), null);
+    b.context.PThread = {};
+    assert.equal(b.module.getPThread(), b.context.PThread);
+});
+
 test('Web callback signatures match their C value types', () => {
     const b = engineBridge();
     const header = fs.readFileSync(path.join(__dirname, '../godot_js_spx_callbacks.gen.h'), 'utf8');
@@ -222,6 +230,19 @@ test('runtime notifications keep dedicated exports and numeric exit codes', () =
         ['exit', 0], ['reset', 0], ['exit', 7], ['reset', 7],
         ['exit', -1], ['reset', -1], ['panic', 'runtime failed'],
     ]);
+});
+
+test('engine startup clears the previous bridge and pending contacts before attaching the new project', () => {
+    const b = engineBridge();
+    const calls = [];
+    b.context.FFI = { gdspx_dispatch: () => assert.fail('called previous project') };
+    b.callbacks.godot_js_spx_on_trigger_enter(1n, 2n);
+    b.callbacks.godot_js_spx_on_engine_start();
+    assert.equal(b.context.FFI, null);
+    b.context.FFI = { gdspx_dispatch: event => calls.push(event) };
+    b.callbacks.godot_js_spx_on_trigger_exit(3n, 4n);
+    b.callbacks.godot_js_spx_on_engine_update(1 / 60);
+    assert.deepEqual(calls, ['OnTriggerExit', 'OnEngineUpdate']);
 });
 
 test('reset and destroy advance action IDs after teardown callbacks', () => {

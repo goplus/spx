@@ -24,7 +24,7 @@ SPX_ISPX_PROFILE=base make build-wasm
 
 `SPX_ISPX_PROFILE` accepts `base` or `ai` and defaults to `ai`, including local installation. An explicit `--base` or `--ai` argument overrides that environment setting. Both variants write `cmd/ispx/ispx.wasm`.
 
-Official GitHub release Web bundles (normal, worker, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
+Official GitHub release Web bundles (normal, minigame, and miniprogram) and production and development npm packages use only the base interpreter. Builder builds its own AI-enabled interpreter.
 
 The base and AI Web interpreters omit the ixgo bindings for `syscall/js` and `net/http` by default.
 With `syscall/js`, a game can call browser APIs directly.

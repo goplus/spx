@@ -129,12 +129,13 @@ func TestEnvironmentCommandEntryPoints(t *testing.T) {
 	t.Run("exports", func(t *testing.T) {
 		root := newBuildctlFixture(t)
 		t.Setenv("JAVA_HOME", filepath.Join(root, "java's home"))
+		webTemplate := filepath.Join(root, "go", "bin", "gdspx"+release.DefaultRuntimeLock().RuntimeVersion+"_webpack.zip")
 		for _, tt := range []struct {
 			args []string
 			want string
 		}{
 			{[]string{"export-shell", "--platform", "ios"}, "export PLATFORM='ios'"},
-			{[]string{"export-engine-build-shell", "--target", "template", "--platform", "web", "--mode", "worker"}, "export ENGINE_BUILD_WEB_PROXY_TO_PTHREAD='true'"},
+			{[]string{"export-engine-build-shell", "--target", "template", "--platform", "web", "--mode", "normal"}, "export ENGINE_BUILD_WEB_CACHED_TEMPLATE_ZIP=" + shared.ShellQuote(webTemplate)},
 			{[]string{"export-jdk-shell"}, "export JAVA_HOME=" + shared.ShellQuote(os.Getenv("JAVA_HOME"))},
 		} {
 			output, err := captureBuildctlOutput(t, func() error { return runEnv(tt.args) })

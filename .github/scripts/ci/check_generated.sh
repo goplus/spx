@@ -46,7 +46,7 @@ git diff --exit-code
 # Keep these roots aligned with codegen and the runtime go:generate commands.
 untracked=$(git ls-files --others --exclude-standard -- \
   internal/gdengine internal/engine/wrap pkg/spx/pkg/engine \
-  godot_modules/spx cmd/spx/template/platform/webworker \
+  godot_modules/spx \
   pkg/ispx/internal/pkg pkg/ispx/private_interface_methods_gen.go cmd/spx/internal/command/builderai)
 if [ -n "$untracked" ]; then
   printf 'Generated files are not tracked:\n%s\n' "$untracked" >&2

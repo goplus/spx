@@ -53,7 +53,6 @@ graph TD
     E --> H[Engine 接口层]
     E --> I[Godot C++ 桥接]
     E --> J[Web JS 桥接]
-    E --> K[worker.wrap.gen.js]
 ```
 
 `internal/cmd/codegen/main.go` 中的主流程分成四步：
@@ -148,10 +147,6 @@ Native 或 Web 原始后端。内部零值包装对象解析当前注册的原�
 - `godot_modules/spx/gdextension_spx_ext.cpp`
 - `godot_modules/spx/web/godot_js_spx.cpp`
 - `godot_modules/spx/web/js/engine/gdspx.js`
-
-#### Web Worker 包装文件
-
-- `cmd/spx/template/platform/webworker/worker.wrap.gen.js`
 
 ## 4. 代码结构
 
@@ -393,7 +388,6 @@ Web Go 缓存由 Go 函数自动接入：在 `internal/gdengine/binding/web/*_ca
 
 - `*.gen.go`
 - `*.gen.h`
-- `cmd/spx/template/platform/webworker/worker.wrap.gen.js`
 - `godot_modules/spx/web/js/engine/gdspx.js`
 - `godot_modules/spx/web/godot_js_spx.cpp`
 - `godot_modules/spx/gdextension_spx_ext.h`

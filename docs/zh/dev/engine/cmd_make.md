@@ -56,7 +56,7 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 | `DEMO_INDEX` | `3` | demo 命令选择的 tutorial 索引。 |
 | `PORT` | `8106` | Web demo 命令使用的端口。 |
 
-`MODE` 可选 `normal`、`worker`、`minigame` 和 `miniprogram`。同一套 Web 环境的准备、构建、运行和导出应保持相同模式，避免 template 与 runtime 不匹配。
+`MODE` 可选 `normal`、`minigame` 和 `miniprogram`。同一套 Web 环境的准备、构建、运行和导出应保持相同模式，避免 template 与 runtime 不匹配。
 
 `GODOT_SRC` 和 `SPX_MODULE_SRC` 都支持绝对路径或相对路径；相对路径从 SPX 仓库根目录解析。使用仓库外的 Godot checkout 时，建议为 `GODOT_SRC` 传绝对路径。通常应保持 `SPX_MODULE_SRC` 的默认值，让仓库自有的外置模块及其构建 profile 成为唯一模块来源。
 
@@ -90,8 +90,8 @@ spx run --path tutorial/00-Hello
 ### Web 开发
 
 ```sh
-make setup-web MODE=worker
-make runwebworker DEMO_INDEX=2
+make setup-web MODE=normal
+make runweb DEMO_INDEX=2
 ```
 
 本地和普通 CI 继承 `godot_modules/spx/spx_scons_profile.json` 中的 `web_link_optimize=no`，默认快速链接。测量包体积、加载速度或运行性能时，开启完整优化：
@@ -144,14 +144,14 @@ VS Code 的 Microsoft C/C++ 扩展可通过 `.vscode/settings.json` 使用它，
 make buildctl
 
 ./.bin/buildctl setup host --published-runtime
-./.bin/buildctl setup web --mode worker
+./.bin/buildctl setup web --mode normal
 ./.bin/buildctl setup full --mode normal
 ./.bin/buildctl doctor
 
 ./.bin/buildctl build dev --mode normal
 ./.bin/buildctl build editor
 ./.bin/buildctl build desktop
-./.bin/buildctl build web --mode worker
+./.bin/buildctl build web --mode normal
 ./.bin/buildctl build android
 ./.bin/buildctl build ios
 ```
@@ -167,7 +167,6 @@ make run DEMO_INDEX=2
 make runnative DEMO_INDEX=2
 make rune DEMO_INDEX=2
 make runweb DEMO_INDEX=2 PORT=8106
-make runwebworker DEMO_INDEX=2 PORT=8106
 
 make export-pack
 make export-web MODE=normal

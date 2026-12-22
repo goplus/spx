@@ -70,7 +70,7 @@ func TestRunWebCommandOrderAndErrors(t *testing.T) {
 	}
 }
 
-func TestHasInstalledWebRuntimeAssetsIsModeSpecific(t *testing.T) {
+func TestHasInstalledWebRuntimeAssetsRequiresNormalTemplate(t *testing.T) {
 	goBinPath := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(goBinPath, "ispx"), 0755); err != nil {
 		t.Fatalf("mkdir ispx: %v", err)
@@ -78,16 +78,15 @@ func TestHasInstalledWebRuntimeAssetsIsModeSpecific(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(goBinPath, "ispx.wasm"), []byte("wasm"), 0644); err != nil {
 		t.Fatalf("write ispx.wasm: %v", err)
 	}
+	cmd := CmdTool{GoBinPath: goBinPath, Version: "2.0.0"}
+	if cmd.hasInstalledWebRuntimeAssets() {
+		t.Fatal("found web runtime without the normal template")
+	}
 	if err := os.MkdirAll(filepath.Join(goBinPath, "gdspxrt2.0.0_webnormal"), 0755); err != nil {
 		t.Fatalf("mkdir webnormal template dir: %v", err)
 	}
-
-	cmd := CmdTool{GoBinPath: goBinPath, Version: "2.0.0"}
-	if !cmd.hasInstalledWebRuntimeAssets(webNormalMode) {
-		t.Fatal("hasInstalledWebRuntimeAssets(normal) = false, want true")
-	}
-	if cmd.hasInstalledWebRuntimeAssets(webWorkerMode) {
-		t.Fatal("hasInstalledWebRuntimeAssets(worker) = true, want false")
+	if !cmd.hasInstalledWebRuntimeAssets() {
+		t.Fatal("installed web runtime not found")
 	}
 }
 
@@ -100,7 +99,6 @@ func TestCommandRuntimeMode(t *testing.T) {
 		{name: "run interpreted", cmdName: "run", want: false},
 		{name: "runnative", cmdName: "runnative", want: true},
 		{name: "runweb", cmdName: "runweb", want: true},
-		{name: "runwebworker", cmdName: "runwebworker", want: true},
 		{name: "exportweb", cmdName: "exportweb", want: false},
 	}
 
@@ -126,8 +124,6 @@ func TestWebCommandSetup(t *testing.T) {
 		{name: "buildweb", cmdName: "buildweb", setup: projectSetup, build: wasmBuild},
 		{name: "exportweb", cmdName: "exportweb", setup: webExportSetup},
 		{name: "runweb", cmdName: "runweb", setup: webExportSetup},
-		{name: "runwebworker", cmdName: "runwebworker", setup: webExportSetup},
-		{name: "exportwebworker", cmdName: "exportwebworker", setup: webExportSetup},
 		{name: "exportminigame", cmdName: "exportminigame", setup: webExportSetup},
 		{name: "exportminiprogram", cmdName: "exportminiprogram", setup: webExportSetup},
 		{name: "exporttemplateweb", cmdName: "exporttemplateweb", setup: resourceSetup},
@@ -642,29 +638,20 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 }
 
 func TestRunWebExportsBeforeStartingServer(t *testing.T) {
-	for _, mode := range []string{webNormalMode, webWorkerMode} {
-		t.Run(mode, func(t *testing.T) {
-			cmd := newWebExportFixture(t, mode)
-			t.Setenv("SPX_SERVER_EXPECTED", filepath.Join(cmd.WebDir, "game.zip"))
-			installCommandTestTools(t, map[string]string{
-				"go":     `printf '%s\n' "$SPX_WEB_GOROOT"`,
-				"python": `test -f "$SPX_SERVER_EXPECTED"; exit 0`,
-			})
-			// The fake server must finish checking the export before the startup
-			// grace period elapses, even when launching a shell takes over 500ms.
-			synctest.Test(t, func(t *testing.T) {
-				var err error
-				if mode == webNormalMode {
-					err = cmd.RunWeb()
-				} else {
-					err = cmd.RunWebWorker()
-				}
-				if err == nil || !strings.Contains(err.Error(), "exited unexpectedly without an error") {
-					t.Fatalf("runweb result = %v, want successful export before test server exits", err)
-				}
-			})
-		})
-	}
+	cmd := newWebExportFixture(t, webNormalMode)
+	t.Setenv("SPX_SERVER_EXPECTED", filepath.Join(cmd.WebDir, "game.zip"))
+	installCommandTestTools(t, map[string]string{
+		"go":     `printf '%s\n' "$SPX_WEB_GOROOT"`,
+		"python": `test -f "$SPX_SERVER_EXPECTED"; exit 0`,
+	})
+	// The fake server must finish checking the export before the startup
+	// grace period elapses, even when launching a shell takes over 500ms.
+	synctest.Test(t, func(t *testing.T) {
+		err := cmd.RunWeb()
+		if err == nil || !strings.Contains(err.Error(), "exited unexpectedly without an error") {
+			t.Fatalf("runweb result = %v, want successful export before test server exits", err)
+		}
+	})
 }
 
 func TestInstallRepoWebRuntimeUsesOnlyMissingAssets(t *testing.T) {
@@ -692,7 +679,7 @@ func TestInstallRepoWebRuntimeUsesOnlyMissingAssets(t *testing.T) {
 					writeCommandTestFile(t, filepath.Join(bin, name), "installed")
 				}
 			}
-			err := cmd.installRepoWebRuntime(webNormalMode)
+			err := cmd.installRepoWebRuntime()
 			if (err != nil) != (scenario == "installer failure") {
 				t.Fatalf("installer error = %v, scenario %s", err, scenario)
 			}

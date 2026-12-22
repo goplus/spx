@@ -13,7 +13,7 @@ spx exportminigame -build=fast  # 本地调试时跳过 Brotli 压缩
 
 ## 当前适配边界
 
-- 小游戏构建使用单线程；不能把普通 Web Worker 构建直接当作小游戏构建。
+- 小游戏构建使用单线程。
 - 音频、文件系统、`WXWebAssembly` 和 Go WASM 启动由模板适配层共同处理。
 - Go WASM 的兼容 facade 说明见[微信小游戏 Go WASM 兼容层](./wxgame_go_wasm_adapter.md)。
 - 真机字符串解码问题见[Go WASM 微信小游戏字符串解码排查](./wechat_minigame_go_wasm_panic.md)。

@@ -8,7 +8,7 @@ import string
 import sys
 
 PLATFORM_ASSETS = {
-    "web": ("spx_web.zip", "spx_web_worker.zip", "spx_web_minigame.zip", "spx_web_miniprogram.zip"),
+    "web": ("spx_web.zip", "spx_web_minigame.zip", "spx_web_miniprogram.zip"),
     "macos": ("spx-standalone-darwin-x64.zip", "spx-standalone-darwin-arm64.zip"),
     "windows": ("spx-standalone-windows-x64.zip",),
     "linux": ("spx-standalone-linux-x64.zip",),

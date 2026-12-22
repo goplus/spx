@@ -2,21 +2,12 @@
 #include "spx_web_bridge.h"
 
 #include "core/extension/gdextension_interface.h"
-#include "core/object/callable_method_pointer.h"
-#include "core/os/thread.h"
 #include "../spx.h"
 #include "../spx_engine.h"
 #include "../spx_res_mgr.h"
 
 static void _spx_web_request_reset() {
 	Spx::reset(0);
-}
-
-static void _spx_web_apply_game_data(const String &p_path, const Vector<String> &p_file_paths) {
-	SpxEngine *engine = SpxEngine::get_singleton();
-	if (engine != nullptr && engine->get_res() != nullptr) {
-		engine->get_res()->set_game_datas(p_path, p_file_paths);
-	}
 }
 
 static void _spx_web_game_data_callback(const char *p_path, const char **p_file_paths, int p_size) {
@@ -26,13 +17,10 @@ static void _spx_web_game_data_callback(const char *p_path, const char **p_file_
 		file_paths.push_back(String::utf8(p_file_paths[i]));
 	}
 
-#ifdef PROXY_TO_PTHREAD_ENABLED
-	if (!Thread::is_main_thread()) {
-		callable_mp_static(_spx_web_apply_game_data).bind(path, file_paths).call_deferred();
-		return;
+	SpxEngine *engine = SpxEngine::get_singleton();
+	if (engine != nullptr && engine->get_res() != nullptr) {
+		engine->get_res()->set_game_datas(path, file_paths);
 	}
-#endif
-	_spx_web_apply_game_data(path, file_paths);
 }
 
 void spx_web_register_callbacks() {

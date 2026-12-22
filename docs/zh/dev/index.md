@@ -47,8 +47,7 @@
 - [SPX 坐标系统与 Godot 边界](./engine/coordinate_system.md) - 了解逻辑、资产、渲染、物理和 Godot 坐标的所有权与转换规则
 - [代码生成器说明](./engine/code_generator.md) - 了解生成代码和接口绑定规则
 - [物理 API 设计草案](./engine/physic_api.md) - 了解物理 API 的历史设计和当前实现差异
-- [Web 平台模式说明](./engine/web.md) - 了解 normal、worker、minigame 和 miniprogram 模式
-- [Web Worker 方案说明](./engine/web_worker_mode.md) - 了解 worker 模式的实现和历史方案
+- [Web 平台模式说明](./engine/web.md) - 了解 normal、minigame 和 miniprogram 模式
 - [Web Sync Batch](./engine/web_sync_batch.md) - 了解 Web 批量同步协议
 - [小游戏 Go WASM 兼容层](./engine/web_minigame_go_wasm_adapter.md) - 兼容层文档入口
 - [小游戏 Go WASM panic 排查](./engine/web_minigame_go_wasm_panic.md) - 字符串解码排查文档入口

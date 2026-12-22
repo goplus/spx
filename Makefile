@@ -13,8 +13,8 @@ OPTIONAL_GO_SUM := $(wildcard go.sum)
 RUNTIME_LOCK_SNAPSHOTS := $(wildcard internal/release/runtime_locks/*.json)
 BUILDCTL_SOURCES := go.mod $(OPTIONAL_GO_SUM) $(MACOS_GO_TOOLCHAIN) internal/release/runtime.lock.json $(RUNTIME_LOCK_SNAPSHOTS) $(shell find cmd internal -type f -name '*.go' ! -name '*_test.go' | LC_ALL=C sort)
 BUILDCTL_CMD := $(BUILDCTL_BIN)
-BUILDCTL_TARGETS := setup setup-web dev doctor list-demos install clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb runwebworker export-pack export-web stop
-PRIMARY_HELP_TARGETS := setup setup-web dev doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb runwebworker format generate help-advanced
+BUILDCTL_TARGETS := setup setup-web dev doctor list-demos install clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb export-pack export-web stop
+PRIMARY_HELP_TARGETS := setup setup-web dev doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb format generate help-advanced
 LOCKED_GO_VERSION = $(shell python3 -c 'import json; print(json.load(open("internal/release/runtime.lock.json"))["toolchain"]["go"])')
 LOCKED_GO_HOST_GOOS := $(shell go env GOHOSTOS)
 LOCKED_GO = env GOTOOLCHAIN=go$(LOCKED_GO_VERSION) go
@@ -43,7 +43,7 @@ VALID_INSTALL_WEB_TRUE_VALUES := 1 true TRUE yes YES on ON
 VALID_INSTALL_WEB_FALSE_VALUES := 0 false FALSE no NO off OFF
 VALID_INSTALL_WEB_VALUES := $(VALID_INSTALL_WEB_TRUE_VALUES) $(VALID_INSTALL_WEB_FALSE_VALUES)
 
-validate-platform-required = $(if $(strip $(PLATFORM)),,$(error PLATFORM is required. Usage: make download-engine PLATFORM=android|ios|web [MODE=normal|worker|minigame|miniprogram]))
+validate-platform-required = $(if $(strip $(PLATFORM)),,$(error PLATFORM is required. Usage: make download-engine PLATFORM=android|ios|web [MODE=normal|minigame|miniprogram]))
 validate-install-web = $(if $(filter $(strip $(WEB)),$(VALID_INSTALL_WEB_VALUES)),,$(error invalid WEB "$(WEB)". Expected one of: $(VALID_INSTALL_WEB_TRUE_VALUES) $(VALID_INSTALL_WEB_FALSE_VALUES)))
 install-web-flag = $(if $(filter $(strip $(WEB)),$(VALID_INSTALL_WEB_TRUE_VALUES)),--web)
 web-build-flags = --mode "$(WEB_MODE)"$(if $(strip $(WEB_LINK_OPTIMIZE)), --web-link-optimize="$(strip $(WEB_LINK_OPTIMIZE))")
@@ -137,7 +137,6 @@ help-advanced: ## Show all commands, including low-level targets
 			echo "  make run DEMO_INDEX=$$i            # Run interpreted $$demo"; \
 			echo "  make runnative DEMO_INDEX=$$i      # Run $$demo"; \
 			echo "  make runweb DEMO_INDEX=$$i         # Run web $$demo"; \
-			echo "  make runwebworker DEMO_INDEX=$$i   # Run web-worker $$demo"; \
 			echo "  make rune DEMO_INDEX=$$i           # Run editor runtime $$demo"; \
 			i=$$((i+1)); \
 		fi; \
@@ -149,10 +148,10 @@ help-advanced: ## Show all commands, including low-level targets
 setup: ## Set up the host SPX development environment
 	$(BUILDCTL_CMD) setup host --published-runtime
 
-setup-web: ## Set up Web assets. Usage: make setup-web [MODE=normal|worker|minigame|miniprogram]
+setup-web: ## Set up Web assets. Usage: make setup-web [MODE=normal|minigame|miniprogram]
 	$(BUILDCTL_CMD) setup web --mode "$(WEB_MODE)"
 
-dev: ## Build and test the host SPX module, then build the complete local stack. Usage: make dev [MODE=normal|worker|minigame|miniprogram]
+dev: ## Build and test the host SPX module, then build the complete local stack. Usage: make dev [MODE=normal|minigame|miniprogram]
 	$(BUILDCTL_CMD) build dev $(web-build-flags)
 
 doctor: ## Validate and print the resolved build configuration
@@ -170,7 +169,7 @@ clean-assets: ## Remove installed SPX/Godot runtime assets from GOPATH/bin
 download: ## Download engines
 	$(BUILDCTL_CMD) engine download --runtime
 
-download-engine: ## Download engine templates for specific platform. Usage: make download-engine PLATFORM=android|ios|web [MODE=normal|worker|minigame|miniprogram]
+download-engine: ## Download engine templates for specific platform. Usage: make download-engine PLATFORM=android|ios|web [MODE=normal|minigame|miniprogram]
 	@echo "Downloading engine templates for platform: $(PLATFORM)"
 	@set --; \
 	if [ -n "$(PLATFORM)" ]; then \
@@ -191,7 +190,7 @@ build-editor: ## Build editor mode engine
 build-desktop: ## Build desktop engine
 	$(BUILDCTL_CMD) build desktop
 
-build-web: ## Build web engine template. Usage: make build-web [MODE=normal|worker|minigame|miniprogram] [WEB_LINK_OPTIMIZE=1]
+build-web: ## Build web engine template. Usage: make build-web [MODE=normal|minigame|miniprogram] [WEB_LINK_OPTIMIZE=1]
 	$(BUILDCTL_CMD) build web $(web-build-flags)
 
 build-wasm: ## Build wasm
@@ -233,9 +232,6 @@ rune: ## Run demo in editor runtime mode (spx rune): make rune DEMO_INDEX=N
 runweb: ## Run demo on web: make runweb DEMO_INDEX=N
 	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web --port "$(PORT)"
 
-runwebworker: ## Run demo on web worker: make runwebworker DEMO_INDEX=N
-	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web-worker --port "$(PORT)"
-
 stop: ## Stop running processes
 	$(BUILDCTL_CMD) workflow stop-web
 
@@ -272,5 +268,5 @@ clean-projects: ## Delete generated artifacts (.temp/, project/, .gdspx_web_serv
 export-pack: ## Export runtime asset bundle
 	$(BUILDCTL_CMD) runtime export-pack
 
-export-web: ## Export web engine. Usage: make export-web MODE=normal (MODE: normal|worker|minigame|miniprogram)
+export-web: ## Export web engine. Usage: make export-web MODE=normal (MODE: normal|minigame|miniprogram)
 	$(BUILDCTL_CMD) runtime export-web --mode "$(WEB_MODE)"

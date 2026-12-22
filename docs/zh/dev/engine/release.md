@@ -67,7 +67,7 @@ git diff --check
 此外至少完成以下验证：
 
 - 使用 lock 的最终 Godot SHA，以 `tests=yes` 编译并执行 Godot callback/module 测试。
-- native editor 与 runtime demo smoke；Web normal、worker、minigame、miniprogram 模式 smoke。
+- native editor 与 runtime demo smoke；Web normal、minigame、miniprogram 模式 smoke。
 - 录屏 live/offline、音频、SVG/复杂字体回归；Android/iOS 真机 smoke。
 - Windows 发布要求 ANGLE 时，确认 ANGLE 下载失败会使构建失败，而不是静默降级。
 

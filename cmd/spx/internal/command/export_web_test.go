@@ -30,7 +30,7 @@ import (
 	"testing"
 )
 
-//go:embed template/project/* template/project/.godot/* template/platform/web/* template/platform/webnormal/* template/platform/webworker/* template/platform/webminigame/game.json template/platform/webminiprogram/*
+//go:embed template/project/* template/project/.godot/* template/platform/web/* template/platform/webnormal/* template/platform/webminigame/game.json template/platform/webminiprogram/*
 var webExportTestFS embed.FS
 
 //go:embed template/platform/web/*
@@ -44,7 +44,6 @@ var webExportModes = []struct {
 	export func(*CmdTool) error
 }{
 	{webNormalMode, (*CmdTool).ExportWeb},
-	{webWorkerMode, (*CmdTool).ExportWebWorker},
 	{webMinigameMode, (*CmdTool).ExportMinigame},
 	{webMiniprogramMode, (*CmdTool).ExportMiniprogram},
 }
@@ -213,7 +212,7 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 }
 
 func TestWebLogicAssetsUseInstalledInterpreter(t *testing.T) {
-	for _, mode := range []string{webNormalMode, webWorkerMode, webMinigameMode, webMiniprogramMode} {
+	for _, mode := range []string{webNormalMode, webMinigameMode, webMiniprogramMode} {
 		for _, sibling := range []string{"absent", "stale", "invalid"} {
 			t.Run(mode+"/"+sibling, func(t *testing.T) {
 				cmd := CmdTool{GoBinPath: t.TempDir(), WebDir: t.TempDir()}
@@ -344,66 +343,6 @@ cat "$4" >> "$4.br"
 				if matches, err := filepath.Glob(filepath.Join(paths.engineDir, "*.br")); err != nil || len(matches) != 0 {
 					t.Fatalf("fast build exported compressed wasm: %v, %v", matches, err)
 				}
-			}
-		})
-	}
-}
-
-func TestWebWorkerBundleAndEnginePatch(t *testing.T) {
-	cmd := &CmdTool{WebDir: t.TempDir()}
-	ext := filepath.Join(cmd.WebDir, "worker")
-	for name, content := range map[string]string{
-		"go.wasm.exec.js":         "runtime();",
-		"worker/a.js":             "first();",
-		"worker/z.js":             "last();",
-		"worker/readme":           "ignored text",
-		"worker/sub.js/nested.js": "ignored nested code",
-	} {
-		writeCommandTestFile(t, filepath.Join(cmd.WebDir, name), content)
-	}
-	bundle, err := cmd.readWebWorkerBundle(ext)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "\n\n\nfirst();\n\n\nruntime();\n\n\nlast();"; bundle != want {
-		t.Fatalf("worker bundle = %q, want %q", bundle, want)
-	}
-	if _, err := os.Stat(filepath.Join(cmd.WebDir, "go.wasm.exec.js")); !os.IsNotExist(err) {
-		t.Fatalf("runtime script was not moved to bundle directory: %v", err)
-	}
-	const hook = "{if(initializedJS){checkMailbox()}}"
-	const end = ";throw ex}}self.onmessage=handleMessage}"
-	engine := filepath.Join(cmd.WebDir, "engine.js")
-	writeCommandTestFile(t, engine, "before"+hook+"middle"+end+"after")
-	if err := cmd.patchWebWorkerEngine(bundle); err != nil {
-		t.Fatal(err)
-	}
-	want := "before" + hook + "else if(e.data._gameRunnerMessageId) {handleGameRunnerMessage(e.data);}" + "middle" + end + bundle + "after"
-	if got := readTestFile(t, engine); got != want {
-		t.Fatalf("patched worker = %q, want %q", got, want)
-	}
-}
-
-func TestWebWorkerReportsMissingRuntimeAndAnchors(t *testing.T) {
-	cmd := &CmdTool{WebDir: t.TempDir()}
-	if _, err := cmd.readWebWorkerBundle(t.TempDir()); err == nil || !strings.Contains(err.Error(), "failed to move go.wasm.exec.js") {
-		t.Fatalf("missing runtime error = %v", err)
-	}
-	if err := cmd.patchWebWorkerEngine(""); err == nil || !strings.Contains(err.Error(), "failed to read engine.js") {
-		t.Fatalf("missing engine error = %v", err)
-	}
-	for _, tt := range []struct{ name, content, want string }{
-		{"message anchor", "original engine", "missing worker hook anchor"},
-		{"bundle anchor", "{if(initializedJS){checkMailbox()}}", "missing worker bundle anchor"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			engine := filepath.Join(cmd.WebDir, "engine.js")
-			writeCommandTestFile(t, engine, tt.content)
-			if err := cmd.patchWebWorkerEngine("injected();"); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("invalid engine error = %v, want %q", err, tt.want)
-			}
-			if got := readTestFile(t, engine); got != tt.content {
-				t.Fatalf("failed patch changed engine: %q", got)
 			}
 		})
 	}
@@ -559,14 +498,6 @@ func TestWebExportModeWorkflows(t *testing.T) {
 			assertWorkingDirectory(t, before)
 			archivePath := filepath.Join(cmd.WebDir, "game.zip")
 			switch mode {
-			case webWorkerMode:
-				engine := readTestFile(t, filepath.Join(cmd.WebDir, "engine.js"))
-				if !strings.Contains(engine, "handleGameRunnerMessage(e.data)") || !strings.Contains(engine, "runtime();") || !strings.Contains(engine, "workerOverlay();") {
-					t.Fatalf("worker engine lacks runtime/message handler: %s", engine)
-				}
-				if _, err := os.Stat(filepath.Join(cmd.WebDir, "__worker")); !os.IsNotExist(err) {
-					t.Fatalf("worker staging directory retained: %v", err)
-				}
 			case webMinigameMode:
 				if got := readTestFile(t, filepath.Join(cmd.WebDir, "game.json")); got != "{\"deviceOrientation\":\"landscape\"}\n" {
 					t.Fatalf("minigame overlay = %q", got)
@@ -796,27 +727,13 @@ func TestWebExportCommonFailuresStopBeforeBuildAndPack(t *testing.T) {
 	}
 }
 
-func TestWebExportFailureCleanup(t *testing.T) {
-	for _, scenario := range []string{"worker overlay", "worker bundle", "worker patch", "minigame overlay", "minigame workspace", "minigame engine", "minigame JS"} {
+func TestMinigameExportFailureCleanup(t *testing.T) {
+	for _, scenario := range []string{"minigame overlay", "minigame workspace", "minigame engine", "minigame JS"} {
 		t.Run(scenario, func(t *testing.T) {
-			mode := webMinigameMode
-			if strings.HasPrefix(scenario, "worker") {
-				mode = webWorkerMode
-			}
-			cmd := newWebExportFixture(t, mode)
-			template := filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+mode)
+			cmd := newWebExportFixture(t, webMinigameMode)
+			template := filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+webMinigameMode)
 			want := ""
 			switch scenario {
-			case "worker overlay":
-				writeCommandTestFile(t, filepath.Join(template, "__worker", "worker.js", "keep"), "conflicting directory")
-				want = "failed to copy web overlay"
-			case "worker bundle":
-				// A directory cannot be replaced by the runtime script during bundling.
-				writeCommandTestFile(t, filepath.Join(template, "__worker", "go.wasm.exec.js", "keep"), "original")
-				want = "failed to move go.wasm.exec.js"
-			case "worker patch":
-				writeCommandTestFile(t, filepath.Join(template, "engine.js"), "unrecognized engine")
-				want = "missing worker hook anchor"
 			case "minigame workspace":
 				cmd.PlatformFS = conflictingMinigamePlatformFS
 				want = "failed to create "
@@ -832,12 +749,7 @@ func TestWebExportFailureCleanup(t *testing.T) {
 				writeCommandTestFile(t, filepath.Join(template, "header.js", "keep"), "invalid script directory")
 				want = "failed to merge JS files"
 			}
-			var err error
-			if mode == webWorkerMode {
-				err = cmd.ExportWebWorker()
-			} else {
-				err = cmd.ExportMinigame()
-			}
+			err := cmd.ExportMinigame()
 			if err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("export error = %v, want %q", err, want)
 			}
@@ -1096,39 +1008,6 @@ func TestMinigameWorkspacePreservesExistingBackup(t *testing.T) {
 	}
 }
 
-func TestWebWorkerReportsProtectedInputs(t *testing.T) {
-	for _, scenario := range []string{"bundle directory", "bundle script", "engine output"} {
-		t.Run(scenario, func(t *testing.T) {
-			cmd := &CmdTool{WebDir: t.TempDir()}
-			ext := filepath.Join(cmd.WebDir, "worker")
-			writeCommandTestFile(t, filepath.Join(cmd.WebDir, "go.wasm.exec.js"), "runtime();")
-			writeCommandTestFile(t, filepath.Join(ext, "worker.js"), "worker();")
-			engine := filepath.Join(cmd.WebDir, "engine.js")
-			const original = "{if(initializedJS){checkMailbox()}};throw ex}}self.onmessage=handleMessage}"
-			writeCommandTestFile(t, engine, original)
-			var err error
-			switch scenario {
-			case "bundle directory":
-				// Moving the runtime is allowed, but listing the directory is not.
-				restrictCommandTestPath(t, ext, 0o300)
-				_, err = cmd.readWebWorkerBundle(ext)
-			case "bundle script":
-				restrictCommandTestPath(t, filepath.Join(ext, "worker.js"), 0)
-				_, err = cmd.readWebWorkerBundle(ext)
-			case "engine output":
-				restrictCommandTestPath(t, engine, 0o400)
-				err = cmd.patchWebWorkerEngine("worker();")
-				if got := readTestFile(t, engine); got != original {
-					t.Fatalf("failed engine write changed source: %q", got)
-				}
-			}
-			if !errors.Is(err, os.ErrPermission) {
-				t.Fatalf("protected input error = %v, want permission denied", err)
-			}
-		})
-	}
-}
-
 func TestMinigameJSReportsFilesystemFailures(t *testing.T) {
 	for _, scenario := range []string{"move script", "open script", "remove script", "remove raw assets"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -1210,7 +1089,7 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 		filepath.Join(root, "assets", "index.json"):              "{}",
 		filepath.Join(templateDir, "engine.html"):                "web entry",
 		filepath.Join(templateDir, "engine.wasm"):                "engine wasm",
-		filepath.Join(templateDir, "engine.js"):                  "{if(initializedJS){checkMailbox()}};throw ex}}self.onmessage=handleMessage}",
+		filepath.Join(templateDir, "engine.js"):                  "engine();",
 		filepath.Join(cmd.GoBinPath, "ispx", "game.js"):          "game();",
 		filepath.Join(cmd.GoBinPath, "ispx", "lab", "debug.txt"): "debug only",
 		filepath.Join(cmd.GoBinPath, "ispx.wasm"):                "interpreter wasm",

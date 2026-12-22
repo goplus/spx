@@ -42,7 +42,7 @@ for another contributor to reproduce the problem:
 - the operating system and target platform;
 - the Go and XGo versions;
 - the runtime path used, such as interpreted, native, editor, or Web;
-- the Web mode (`normal`, `worker`, `minigame`, or `miniprogram`), when relevant;
+- the Web mode (`normal`, `minigame`, or `miniprogram`), when relevant;
 - the expected and actual behavior, including complete error output; and
 - a minimal reproduction project or a link to a small repository.
 
@@ -139,7 +139,7 @@ when possible and use a relevant type and optional scope, for example:
 ```text
 fix(audio): clean up completed playback IDs
 feat(runtime): add condition event trigger
-docs(engine): explain Web worker synchronization
+docs(engine): explain Web input synchronization
 ```
 
 Use the commit body to explain why a non-obvious change is needed and note

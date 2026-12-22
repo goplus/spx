@@ -92,9 +92,9 @@ SPX communicates with Godot through generated native bindings. Runtime assets an
 
 ### 2. Web platform
 
-Web builds contain a Go WASM module, a Godot Web export, and JavaScript glue. SPX supports four modes: `normal`, `worker`, `minigame`, and `miniprogram`. The same mode must be used while preparing, building, and exporting assets.
+Web builds contain a Go WASM module, a Godot Web export, and JavaScript glue. SPX supports `normal`, `minigame`, and `miniprogram` modes. The same mode must be used while preparing, building, and exporting assets.
 
-Normal mode runs the host integration on the browser main thread. Worker mode moves the engine workload to a worker and uses message-based bridges where direct browser access is unavailable. Mini-game and mini-program modes add platform-specific adapters.
+Normal mode runs the host integration on the browser main thread. Mini-game and mini-program modes add platform-specific adapters.
 
 ### 3. Android platform
 

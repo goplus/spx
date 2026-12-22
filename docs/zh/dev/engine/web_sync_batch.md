@@ -189,7 +189,7 @@ Tilemap 本身已有数组型批量接口空间，适合继续二进制化：
 5. 如果 ring slot 不可用，自动回退到旧的 `Uint8Array` scratch 再拷贝到 Godot wasm heap。
 6. 对 Godot -> SPX 的固定 primitive 返回值，JS 使用独立的 return ring slot，避免覆盖同一次调用中的入参 slot。
 
-该方案减少了一次中间 `Uint8Array -> Module.HEAPU8` 拷贝。在线程版 Godot Web 构建中，Godot wasm heap 的底层 buffer 是 `SharedArrayBuffer`；非线程构建中是普通 `ArrayBuffer`，但协议和调用路径保持一致。
+该方案减少了一次中间 `Uint8Array -> Module.HEAPU8` 拷贝。Godot WASM 堆的底层缓冲区是普通的 `ArrayBuffer`。
 
 变换和删除批次的 Go 序列化仍使用旧协议，将精灵 ID 作为数值存储在 `float32` 中。序列化要求 ID 非负且能够精确往返转换；非法 ID 会在提交数据包之前触发包含原始 ID 的 panic。引擎回调的 panic 处理器会报告错误并请求运行时退出或重置。保留的底层视觉批次也使用数值 ID；底层物理批次使用两个位通道无损编码 ID。本次 Go 封装清理不改变这些 ABI。
 

@@ -119,11 +119,11 @@ func TestParseSetupCommandArgs(t *testing.T) {
 	}{
 		{name: "host", args: []string{"host"}, want: setupConfig{target: "host"}},
 		{name: "web default", args: []string{"web"}, want: setupConfig{target: "web", mode: "normal"}},
-		{name: "full mode", args: []string{"full", "--mode", "worker"}, want: setupConfig{target: "full", mode: "worker"}},
+		{name: "full mode", args: []string{"full", "--mode", "minigame"}, want: setupConfig{target: "full", mode: "minigame"}},
 		{name: "local assets", args: []string{"web", "--asset-dir", "artifacts/runtime"}, want: setupConfig{target: "web", mode: "normal", assetDir: "artifacts/runtime"}},
 		{name: "published host", args: []string{"host", "--published-runtime"}, want: setupConfig{target: "host", publishedRuntime: true}},
 		{name: "published full", args: []string{"full", "--published-runtime"}, want: setupConfig{target: "full", mode: "normal", publishedRuntime: true}},
-		{name: "web bundle", args: []string{"web", "--mode", "worker", "--asset-dir", "runtime-assets", "--export-bundle"}, want: setupConfig{target: "web", mode: "worker", assetDir: "runtime-assets", exportBundle: true}},
+		{name: "web bundle", args: []string{"web", "--mode", "minigame", "--asset-dir", "runtime-assets", "--export-bundle"}, want: setupConfig{target: "web", mode: "minigame", assetDir: "runtime-assets", exportBundle: true}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -140,7 +140,7 @@ func TestParseSetupCommandArgs(t *testing.T) {
 	invalid := [][]string{
 		{},
 		{"unknown"},
-		{"host", "--mode", "worker"},
+		{"host", "--mode", "minigame"},
 		{"web", "--mode", "unknown"},
 		{"web", "--published-runtime"},
 		{"host", "--asset-dir", "artifacts", "--published-runtime"},
@@ -164,9 +164,9 @@ func TestParseBuildCommandArgs(t *testing.T) {
 		{args: []string{"dev"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal"}},
 		{args: []string{"dev", "--mode", "miniprogram"}, want: workflow.BuildConfig{Target: "dev", Mode: "miniprogram"}},
 		{args: []string{"web"}, want: workflow.BuildConfig{Target: "web", Mode: "normal"}},
-		{args: []string{"web", "--mode", "worker"}, want: workflow.BuildConfig{Target: "web", Mode: "worker"}},
+		{args: []string{"web", "--mode", "minigame"}, want: workflow.BuildConfig{Target: "web", Mode: "minigame"}},
 		{args: []string{"web", "--web-link-optimize"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &webLinkOptimize}},
-		{args: []string{"dev", "--mode", "worker", "--web-link-optimize=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "worker", WebLinkOptimize: &webLinkOptimize}},
+		{args: []string{"dev", "--mode", "minigame", "--web-link-optimize=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "minigame", WebLinkOptimize: &webLinkOptimize}},
 		{args: []string{"web", "--web-link-optimize=false"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
 		{args: []string{"dev", "--web-link-optimize=0"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
 		{args: []string{"editor"}, want: workflow.BuildConfig{Target: "editor"}},
@@ -187,7 +187,7 @@ func TestParseBuildCommandArgs(t *testing.T) {
 	invalid := [][]string{
 		{},
 		{"unknown"},
-		{"editor", "--mode", "worker"},
+		{"editor", "--mode", "minigame"},
 		{"desktop", "--mode", "normal"},
 		{"android", "--mode", "normal"},
 		{"ios", "--mode", "normal"},
@@ -479,7 +479,7 @@ func (r *setupTestRunner) RunCommand(dir, name string, args ...string) error {
 	case "exporttemplateweb":
 		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.pck"), []byte("web pack"))
 		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.js"), []byte("engine code"))
-	case "exportweb", "exportwebworker", "exportminigame", "exportminiprogram":
+	case "exportweb", "exportminigame", "exportminiprogram":
 		mustWriteFile(r.t, filepath.Join(dst, "web", "index.html"), []byte("web bundle"))
 	default:
 		r.t.Fatalf("unexpected export operation: %q", args[2])

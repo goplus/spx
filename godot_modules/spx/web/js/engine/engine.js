@@ -208,9 +208,6 @@ const Engine = (function () {
 			preloadFile: function (file, path) {
 				return preloader.preload(file, path, this.config.fileSizes[file]);
 			},
-			getPThread:function () {
-				return this.rtenv['getPThread']()
-			},
 			unpackEngineData:async function (dir, pckName, pckData) {
 				let datas = []
 				if ( pckName != "" ){
@@ -412,7 +409,6 @@ const Engine = (function () {
 		Engine.prototype['init'] = Engine.prototype.init;
 		Engine.prototype['discardStartup'] = Engine.prototype.discardStartup;
 		Engine.prototype['preloadFile'] = Engine.prototype.preloadFile;
-		Engine.prototype['getPThread'] = Engine.prototype.getPThread;
 		Engine.prototype['unpackEngineData'] = Engine.prototype.unpackEngineData;
 		Engine.prototype['updateAssetsData'] = Engine.prototype.updateAssetsData;
 		Engine.prototype['deleteAssetsData'] = Engine.prototype.deleteAssetsData;

@@ -227,10 +227,10 @@ with open(os.environ["TRACE"], "a") as trace:
         script.write_text(step["run"])
         for assets in ("", str(self.root / "engine assets")):
             with self.subTest(assets=assets):
-                result = self.run_script(script, BUILDCTL=str(buildctl), WEB_MODE="worker", ENGINE_ASSET_DIR=assets,
+                result = self.run_script(script, BUILDCTL=str(buildctl), WEB_MODE="minigame", ENGINE_ASSET_DIR=assets,
                                          GOWORK=step["env"]["GOWORK"], SPX_ISPX_PROFILE=step["env"]["SPX_ISPX_PROFILE"])
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = ["setup", "web", "--mode", "worker", "--export-bundle"]
+                expected = ["setup", "web", "--mode", "minigame", "--export-bundle"]
                 if assets:
                     expected += ["--asset-dir", assets]
                 self.assertEqual(self.calls()[-1], {"args": expected, "gowork": "off", "profile": "base"})
