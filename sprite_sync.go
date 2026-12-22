@@ -460,7 +460,7 @@ func (p *Game) pullPhysicsPositions() {
 
 func (p *visualObject) applyLayerUpdate() {
 	applyDirtyUpdate(&p.runtimeState.isLayerDirty, func() {
-		if !engine.HasLayerSortMethod() {
+		if !engine.LayerSortingEnabled() {
 			p.runtimeState.proxy.SetZIndex(int64(p.runtimeState.layer))
 		}
 	})

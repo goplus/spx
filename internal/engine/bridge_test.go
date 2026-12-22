@@ -120,7 +120,7 @@ func TestBackendAdaptersForwardResourcesCameraAndLayerMode(t *testing.T) {
 	}
 	for _, mode := range []project.LayerSortMode{project.LayerSortVertical, project.LayerSortNone} {
 		SetLayerSortMode(mode)
-		if HasLayerSortMethod() != (mode == project.LayerSortVertical) {
+		if LayerSortingEnabled() != (mode == project.LayerSortVertical) {
 			t.Fatalf("layer mode %d", mode)
 		}
 	}

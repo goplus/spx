@@ -21,6 +21,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 
@@ -33,9 +34,6 @@ type projectFontBridge interface {
 	ApplyProjectFonts(defaultPath string, paths, families, preferences engine.Array) string
 }
 
-// -----------------------------------------------------------------------------
-// Loading
-// -----------------------------------------------------------------------------
 func (p *Game) loadGame(resource any, generation uint64) (err error) {
 	opened, err := openGameResources(resource, nil)
 	if err != nil {
@@ -55,16 +53,14 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 		}
 	}()
 
-	conf, proj := &opened.Config, &opened.Project
-	parseCommandLineFlags(conf)
-	gamer := reflect.ValueOf(p.gamer)
-	if gamer.IsValid() {
-		gamer = gamer.Elem()
-	}
-	plan, err := p.prepareProject(opened.FS, proj, gamer)
+	parseCommandLineFlags(&opened.Config)
+	gamer := reflect.Indirect(reflect.ValueOf(p.gamer))
+	plan, err := p.prepareProject(opened.FS, &opened.Project, gamer)
 	if err != nil {
 		return err
 	}
+	plan.display.Fullscreen = plan.display.Fullscreen || opened.Config.FullScreen
+
 	if opened.AssetDir != "" {
 		engine.SetAssetDir(opened.AssetDir)
 	}
@@ -73,13 +69,13 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 		return fmt.Errorf("apply project fonts: %w", err)
 	}
 
-	title := p.applyRuntimeConfig(conf, proj)
+	title := p.applyRuntimeConfig(opened.Config)
 	p.applySystemSettings(plan.settings)
 	p.startLoad(opened.FS)
 	p.applySpriteFields(gamer, &plan)
 	p.tilemapMgr.g, p.tilemapMgr.fs = p, opened.FS
 	p.tilemapMgr.applyLoadedMap(plan.tilemap)
-	p.applyPreparedStage(gamer, proj, generation, &plan)
+	p.applyPreparedStage(gamer, &opened.Project, generation, &plan)
 	opened.FS = nil // The game now owns the directory.
 
 	scheduler.Create("logicLoop", p.logicLoop)
@@ -95,37 +91,31 @@ func (p *Game) startLoad(fs spxfs.Dir) {
 }
 
 // applyRuntimeConfig applies startup settings and returns the window title.
-func (p *Game) applyRuntimeConfig(conf *Config, proj *coreproject.ProjectConfig) string {
-	if conf == nil {
-		conf = &Config{}
+func (p *Game) applyRuntimeConfig(conf Config) string {
+	p.displayState.WindowWidth, p.displayState.WindowHeight = conf.Width, conf.Height
+	if conf.ScreenshotKey != "" {
+		if err := os.Setenv("SPX_SCREENSHOT_KEY", conf.ScreenshotKey); err != nil {
+			engine.Panic(err)
+		}
+	}
+
+	if conf.Title != "" {
+		return conf.Title
 	}
 	// Desktop sessions run from a temporary directory, separate from the project.
 	projectDir := os.Getenv("SPX_PROJECT_DIR")
 	if projectDir == "" {
 		projectDir, _ = os.Getwd()
 	}
-	runtimeCfg := coreproject.ResolveRuntimeConfig(conf, proj, projectDir, os.Getenv("SPX_SCREENSHOT_KEY"))
-	proj.FullScreen = runtimeCfg.FullScreen
-	p.physicsEnabled = runtimeCfg.PhysicsEnabled
-	p.displayState.WindowHeight = runtimeCfg.WindowHeight
-	p.displayState.WindowWidth = runtimeCfg.WindowWidth
-
-	if runtimeCfg.ScreenshotKey != "" {
-		if err := os.Setenv("SPX_SCREENSHOT_KEY", runtimeCfg.ScreenshotKey); err != nil {
-			engine.Panic(err)
-		}
-	}
-	return runtimeCfg.Title
+	return filepath.Base(projectDir) + " (by spx)"
 }
 
-// -----------------------------------------------------------------------------
-// Setup
-// -----------------------------------------------------------------------------
-func (g *Game) applySystemSettings(settings coreproject.SystemSettings) {
+func (p *Game) applySystemSettings(settings coreproject.SystemSettings) {
 	engine.SetLayerSortMode(settings.LayerSortMode)
-	g.applyPathFinderSettings(settings)
-	g.applyAudioSettings(settings)
-	g.applyPhysicsSettings(settings)
+	p.pathfindingState.cellSize = settings.PathCellSize
+	p.audioState.Attenuation = settings.AudioAttenuation
+	p.audioState.MaxDistance = settings.AudioMaxDistance
+	p.applyPhysicsSettings(settings)
 }
 
 func parseCommandLineFlags(conf *Config) {

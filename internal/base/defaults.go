@@ -16,16 +16,10 @@
 
 package base
 
-func OrDefault[T any](pval *T, defaultValue T) T {
-	if pval == nil {
-		return defaultValue
+// OrDefault preserves explicit zero values and falls back only for nil pointers.
+func OrDefault[T any](value *T, fallback T) T {
+	if value == nil {
+		return fallback
 	}
-	return *pval
-}
-
-func SetDefaultIfZero[T comparable](pval *T, defaultValue T) {
-	var zero T
-	if *pval == zero {
-		*pval = defaultValue
-	}
+	return *value
 }

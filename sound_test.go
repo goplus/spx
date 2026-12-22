@@ -194,7 +194,7 @@ func TestSoundControlChanges(t *testing.T) {
 
 func TestGamePlayUsesStageAudioParameters(t *testing.T) {
 	backend := &fakeAudioBackend{}
-	var g Game
+	g := Game{audioState: gameAudioState{Attenuation: 0.35, MaxDistance: 640}}
 	g.soundMgr.Init(backend)
 	g.sounds = map[string]sound{
 		"stage": &coreproject.SoundConfig{Path: "sounds/stage.wav"},
@@ -205,8 +205,8 @@ func TestGamePlayUsesStageAudioParameters(t *testing.T) {
 		t.Fatalf("plays = %d, want one stage playback", len(backend.plays))
 	}
 	call := backend.plays[0]
-	if call.owner != 0 || call.attenuation != 0 || call.maxDistance != defaultAudioMaxDist {
-		t.Fatalf("stage playback parameters = %+v, want owner 0, attenuation 0, max distance %v", call, defaultAudioMaxDist)
+	if call.owner != 0 || call.attenuation != 0 || call.maxDistance != coreproject.DefaultAudioMaxDistance {
+		t.Fatalf("stage playback parameters = %+v, want owner 0, attenuation 0, max distance %v", call, coreproject.DefaultAudioMaxDistance)
 	}
 	if g.audioState.SoundObj != 77 || backend.createCalls != 1 {
 		t.Fatalf("game sound object = %d with %d allocations, want 77 and 1", g.audioState.SoundObj, backend.createCalls)
@@ -396,8 +396,8 @@ func TestSoundPlayAndComponentPlayUseSamePlaybackParameters(t *testing.T) {
 	anim := newTestAnimationComponent()
 	backend := &animationAudioBackend{}
 	initTestAnimationAudio(anim, backend)
-	anim.sprite.g.audioState.AudioAttenuation = 0.35
-	anim.sprite.g.audioState.AudioMaxDistance = 640
+	anim.sprite.g.audioState.Attenuation = 0.35
+	anim.sprite.g.audioState.MaxDistance = 640
 	anim.sprite.runtimeState.proxy.Id = 42
 
 	anim.sprite.Play__1("walk", true)
@@ -433,8 +433,8 @@ func TestSpritePlayAndWaitResumesAfterPlaybackFinishes(t *testing.T) {
 	initTestAnimationAudio(anim, backend)
 	sprite := anim.sprite
 	sprite.runtimeState.proxy.Id = 42
-	sprite.g.audioState.AudioAttenuation = 0.35
-	sprite.g.audioState.AudioMaxDistance = 640
+	sprite.g.audioState.Attenuation = 0.35
+	sprite.g.audioState.MaxDistance = 640
 	finished := false
 	thread := currentScheduler.Create(sprite, func(coroutine.Thread) {
 		sprite.PlayAndWait("walk")

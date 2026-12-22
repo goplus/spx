@@ -26,6 +26,7 @@ import (
 	_ "github.com/goplus/spx/v4/fs/asset"
 	_ "github.com/goplus/spx/v4/fs/zip"
 	"github.com/goplus/spx/v4/internal/core/clock"
+	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/ui"
@@ -110,15 +111,9 @@ type Game struct {
 }
 
 type gameDisplayState struct {
-	WorldWidth        int
-	WorldHeight       int
-	MinWorldX         int
-	MinWorldY         int
+	coreproject.StageMetrics
 	MapMode           int
-	WindowWidth       int
-	WindowHeight      int
 	WindowScale       float64
-	StretchMode       bool
 	atlasRepeatWarned bool
 }
 

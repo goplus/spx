@@ -73,7 +73,7 @@ func SetLayerSortMode(mode project.LayerSortMode) {
 	Managers().ExtMgr.SetLayerSorterMode(int64(mode))
 }
 
-func HasLayerSortMethod() bool {
+func LayerSortingEnabled() bool {
 	return state.layerSortMode != project.LayerSortNone
 }
 

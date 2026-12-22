@@ -681,7 +681,7 @@ func TestRuntimeStateResetPreservesRegistrationsAndMapViews(t *testing.T) {
 	oldPosition := oldSprite.position
 
 	resetRuntimeState()
-	if len(sprites) != 0 || len(nodes) != 0 || bridge.TimeSinceGameStarted() != 0 || HasLayerSortMethod() {
+	if len(sprites) != 0 || len(nodes) != 0 || bridge.TimeSinceGameStarted() != 0 || LayerSortingEnabled() {
 		t.Fatal("session reset retained objects, elapsed time, or layer sorting")
 	}
 	if len(state.jobs.timers) != 0 || len(state.jobs.tweens) != 0 {

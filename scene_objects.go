@@ -177,7 +177,7 @@ func (s *sceneObjects) activateShape(child Shape) {
 }
 
 func (s *sceneObjects) goBackLayers(spr *SpriteImpl, n int) {
-	if engine.HasLayerSortMethod() {
+	if engine.LayerSortingEnabled() {
 		spxlog.Debug("Cannot manually set sprite layer when a layer sort mode is active.")
 		return
 	}
@@ -206,7 +206,7 @@ func (s *sceneObjects) goBackLayers(spr *SpriteImpl, n int) {
 func (s *sceneObjects) updateRenderLayers() {
 	// Automatic sorting may defer renumbering while shapes are added or removed.
 	s.layersDirty = true
-	if engine.HasLayerSortMethod() {
+	if engine.LayerSortingEnabled() {
 		return
 	}
 

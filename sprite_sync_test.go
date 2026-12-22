@@ -1779,14 +1779,7 @@ func TestRemovingSpriteReindexesRemainingLayersAbovePen(t *testing.T) {
 }
 
 func TestSceneObjectsLayerSortPreservesAutomaticOrder(t *testing.T) {
-	setupImmediateEngineCalls(t)
-	previous := pkgengine.ExtMgr
-	pkgengine.ExtMgr = &shapeLayerSortManager{}
-	mode := project.LayerSortNone
-	if engine.HasLayerSortMethod() {
-		mode = project.LayerSortVertical
-	}
-	t.Cleanup(func() { engine.SetLayerSortMode(mode); pkgengine.ExtMgr = previous })
+	setupLayerSorting(t)
 	game, sprites := newLayerOrderTestGame("a", "b")
 	game.scene.goBackLayers(&SpriteImpl{}, 1)
 	engine.SetLayerSortMode(project.LayerSortVertical)
@@ -1799,7 +1792,7 @@ func TestSceneObjectsLayerSortPreservesAutomaticOrder(t *testing.T) {
 }
 
 func TestSetLayerPublicAPI(t *testing.T) {
-	spriteType := reflect.TypeOf((*Sprite)(nil)).Elem()
+	spriteType := reflect.TypeFor[Sprite]()
 	if _, ok := spriteType.MethodByName("ChangeLayer"); ok {
 		t.Fatal("Sprite should not expose ChangeLayer")
 	}
@@ -1807,7 +1800,7 @@ func TestSetLayerPublicAPI(t *testing.T) {
 		t.Fatal("Sprite should keep SetLayer__1 for overload dispatch")
 	}
 
-	spriteImplType := reflect.TypeOf((*SpriteImpl)(nil))
+	spriteImplType := reflect.TypeFor[*SpriteImpl]()
 	if _, ok := spriteImplType.MethodByName("ChangeLayer"); ok {
 		t.Fatal("SpriteImpl should not expose ChangeLayer")
 	}
@@ -1882,10 +1875,7 @@ func TestLayerMovesMatchFullRenumbering(t *testing.T) {
 }
 
 func TestLayerMovesRenumberAfterAutomaticSortMutations(t *testing.T) {
-	setupImmediateEngineCalls(t)
-	previous := pkgengine.ExtMgr
-	pkgengine.ExtMgr = &shapeLayerSortManager{}
-	t.Cleanup(func() { engine.SetLayerSortMode(project.LayerSortNone); pkgengine.ExtMgr = previous })
+	setupLayerSorting(t)
 	game, sprites := newLayerOrderTestGame("A", "B", "C", "D", "E")
 	engine.SetLayerSortMode(project.LayerSortVertical)
 	game.scene.removeShape(sprites["A"])
@@ -1907,6 +1897,21 @@ func TestLayerMovesRenumberNewlyAddedSprites(t *testing.T) {
 	game.scene.add(added)
 	sprites["A"].SetLayer__1(Forward, 1)
 	assertLayerOrder(t, game, []string{"B", "A", "C", "added"})
+}
+
+func setupLayerSorting(t *testing.T) {
+	t.Helper()
+	setupImmediateEngineCalls(t)
+	previous := pkgengine.ExtMgr
+	pkgengine.ExtMgr = &shapeLayerSortManager{}
+	mode := project.LayerSortNone
+	if engine.LayerSortingEnabled() {
+		mode = project.LayerSortVertical
+	}
+	t.Cleanup(func() {
+		engine.SetLayerSortMode(mode)
+		pkgengine.ExtMgr = previous
+	})
 }
 
 type shapeLayerSortManager struct{ pkgengine.IExtMgr }

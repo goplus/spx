@@ -21,14 +21,12 @@ import (
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/base/numeric"
-	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
 type gamePathfindingState struct {
-	once          sync.Once
-	PathCellSizeX int
-	PathCellSizeY int
+	once     sync.Once
+	cellSize mathf.Vec2
 }
 
 func (p *Game) SetupPathFinder__0() {
@@ -62,14 +60,8 @@ func (p *Game) FindPath__2(fromX, fromY, toX, toY float64, withDebug, withJump b
 	return numeric.ConvertFloatSlice[float64](result)
 }
 
-// Path Finding.
-func (p *Game) applyPathFinderSettings(settings coreproject.SystemSettings) {
-	p.pathfindingState.PathCellSizeX = settings.PathCellSizeX
-	p.pathfindingState.PathCellSizeY = settings.PathCellSizeY
-}
-
 func (p *Game) setupPathFinder(withJump, withDebug bool) {
-	cellSize := mathf.NewVec2(float64(p.pathfindingState.PathCellSizeX), float64(p.pathfindingState.PathCellSizeY))
+	cellSize := p.pathfindingState.cellSize
 	gridSize := mathf.NewVec2(float64(p.displayState.WorldWidth), float64(p.displayState.WorldHeight)).Div(cellSize)
 	engine.Managers().NavigationMgr.SetupPathFinderWithSize(gridSize, cellSize, withJump, withDebug)
 }

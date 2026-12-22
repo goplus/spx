@@ -86,39 +86,21 @@ func (p *Game) ClearGraphicEffects() {
 
 func (p *Game) setupWorldAndWindow(proj *coreproject.ProjectConfig) {
 	hasTilemap := p.tilemapMgr.hasData()
-	proj.Map = coreproject.ResolveMapConfig(proj.Map, hasTilemap, baseScreenWidth, baseScreenHeight)
-
-	p.displayState.WorldWidth = proj.Map.Width
-	p.displayState.WorldHeight = proj.Map.Height
-
-	if backdrops := proj.GetBackdrops(); !hasTilemap && len(backdrops) > 0 {
-		p.visualObject.initBackdrops(backdrops, proj.GetBackdropIndex())
+	mapConfig := coreproject.ResolveMapConfig(proj.Map, hasTilemap, baseScreenWidth, baseScreenHeight)
+	display := &p.displayState
+	display.WorldWidth, display.WorldHeight = mapConfig.Width, mapConfig.Height
+	if !hasTilemap && len(proj.Backdrops) > 0 {
+		p.visualObject.initBackdrops(proj.Backdrops, proj.BackdropIndex)
 		p.ensureWorldSize()
 	} else {
-		p.visualObject.initWithSize(p.displayState.WorldWidth, p.displayState.WorldHeight)
+		p.visualObject.initWithSize(mapConfig.Width, mapConfig.Height)
 	}
-	spxlog.Debug("SetWorldSize: %d, %d", p.displayState.WorldWidth, p.displayState.WorldHeight)
+	spxlog.Debug("SetWorldSize: %d, %d", display.WorldWidth, display.WorldHeight)
 
 	p.ensureWindowSize()
-	metrics := coreproject.ResolveWorldWindowMetrics(
-		p.displayState.WorldWidth,
-		p.displayState.WorldHeight,
-		p.displayState.WindowWidth,
-		p.displayState.WindowHeight,
-		coreproject.ToMapMode(proj.Map.Mode),
-	)
-	p.applyWorldWindowMetrics(metrics)
-	spxlog.Debug("SetWindowSize: %d, %d", p.displayState.WindowWidth, p.displayState.WindowHeight)
-}
-
-func (p *Game) applyWorldWindowMetrics(metrics coreproject.WorldWindowMetrics) {
-	p.displayState.WorldWidth = metrics.WorldWidth
-	p.displayState.WorldHeight = metrics.WorldHeight
-	p.displayState.MinWorldX = metrics.MinWorldX
-	p.displayState.MinWorldY = metrics.MinWorldY
-	p.displayState.MapMode = metrics.MapMode
-	p.displayState.WindowWidth = metrics.WindowWidth
-	p.displayState.WindowHeight = metrics.WindowHeight
+	display.MapMode = coreproject.ToMapMode(mapConfig.Mode)
+	display.FitToWorld()
+	spxlog.Debug("SetWindowSize: %d, %d", display.WindowWidth, display.WindowHeight)
 }
 
 // Backdrop.

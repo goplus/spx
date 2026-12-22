@@ -17,7 +17,7 @@
 package project
 
 import (
-	"math"
+	"cmp"
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/base"
@@ -26,15 +26,16 @@ import (
 type DisplaySettings struct {
 	WindowScale float64
 	StretchMode bool
+	Fullscreen  bool
+	MaxFPS      int
 	Debug       bool
 }
 
-type WorldWindowMetrics struct {
+type StageMetrics struct {
 	WorldWidth   int
 	WorldHeight  int
 	MinWorldX    int
 	MinWorldY    int
-	MapMode      int
 	WindowWidth  int
 	WindowHeight int
 }
@@ -75,28 +76,25 @@ func ResolveDisplaySettings(proj *ProjectConfig) DisplaySettings {
 	return DisplaySettings{
 		WindowScale: windowScale,
 		StretchMode: base.OrDefault(proj.StretchMode, true),
+		Fullscreen:  proj.FullScreen,
+		MaxFPS:      proj.MaxFPS,
 		Debug:       proj.Debug,
 	}
 }
 
 func ResolveMapConfig(cfg MapConfig, hasTilemap bool, defaultWidth, defaultHeight int) MapConfig {
 	if hasTilemap {
-		base.SetDefaultIfZero(&cfg.Width, defaultWidth)
-		base.SetDefaultIfZero(&cfg.Height, defaultHeight)
+		cfg.Width = cmp.Or(cfg.Width, defaultWidth)
+		cfg.Height = cmp.Or(cfg.Height, defaultHeight)
 	}
 	return cfg
 }
 
-func ResolveWorldWindowMetrics(worldWidth, worldHeight, windowWidth, windowHeight int, mapMode int) WorldWindowMetrics {
-	return WorldWindowMetrics{
-		WorldWidth:   worldWidth,
-		WorldHeight:  worldHeight,
-		MinWorldX:    -worldWidth / 2,
-		MinWorldY:    -worldHeight / 2,
-		MapMode:      mapMode,
-		WindowWidth:  min(windowWidth, worldWidth),
-		WindowHeight: min(windowHeight, worldHeight),
-	}
+// FitToWorld centers the world at the origin and limits the window to its bounds.
+func (m *StageMetrics) FitToWorld() {
+	m.MinWorldX, m.MinWorldY = -m.WorldWidth/2, -m.WorldHeight/2
+	m.WindowWidth = min(m.WindowWidth, m.WorldWidth)
+	m.WindowHeight = min(m.WindowHeight, m.WorldHeight)
 }
 
 func ResolvePlatformLayout(in PlatformLayoutInput) PlatformLayout {
@@ -106,7 +104,7 @@ func ResolvePlatformLayout(in PlatformLayoutInput) PlatformLayout {
 	if fullscreen || in.IsWeb {
 		scaleX := in.CurrentWindowSize.X / float64(in.WindowWidth)
 		scaleY := in.CurrentWindowSize.Y / float64(in.WindowHeight)
-		scale = math.Min(scaleX, scaleY)
+		scale = min(scaleX, scaleY)
 	}
 
 	layout := PlatformLayout{

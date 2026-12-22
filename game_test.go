@@ -81,45 +81,27 @@ func setupImmediateEngineCalls(t testing.TB) {
 func TestApplyRuntimeConfig(t *testing.T) {
 	t.Setenv("SPX_PROJECT_DIR", filepath.Join(t.TempDir(), "my-project"))
 	for _, tt := range []struct {
-		name       string
-		config     *Config
-		project    coreproject.ProjectConfig
-		wantTitle  string
-		wantKey    string
-		wantWidth  int
-		wantHeight int
-		wantFull   bool
+		name      string
+		config    Config
+		wantTitle string
+		wantKey   string
 	}{
-		{name: "defaults reset previous config", wantTitle: "my-project (by spx)", wantKey: "F8"},
-		{
-			name: "explicit settings", config: &Config{Title: "Game", Width: 640, Height: 360, FullScreen: true, ScreenshotKey: "F9"},
-			project: coreproject.ProjectConfig{Physics: true}, wantTitle: "Game", wantKey: "F9", wantWidth: 640, wantHeight: 360, wantFull: true,
-		},
-		{
-			name: "project fullscreen and environment key", config: &Config{Width: 480, Height: 320},
-			project: coreproject.ProjectConfig{FullScreen: true}, wantTitle: "my-project (by spx)", wantKey: "F8", wantWidth: 480, wantHeight: 320, wantFull: true,
-		},
+		{"defaults reset previous size", Config{}, "my-project (by spx)", "F8"},
+		{"explicit settings", Config{Title: "Game", Width: 640, Height: 360, ScreenshotKey: "F9"}, "Game", "F9"},
+		{"inherit screenshot key", Config{Width: 480, Height: 320}, "my-project (by spx)", "F8"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Setenv("SPX_SCREENSHOT_KEY", "F8")
-			game := &Game{}
+			var game Game
 			game.displayState.WindowWidth, game.displayState.WindowHeight = 99, 88
-			var original Config
-			if tt.config != nil {
-				original = *tt.config
+			if title := game.applyRuntimeConfig(tt.config); title != tt.wantTitle {
+				t.Fatalf("title = %q, want %q", title, tt.wantTitle)
 			}
-			title := game.applyRuntimeConfig(tt.config, &tt.project)
-			if title != tt.wantTitle || game.displayState.WindowWidth != tt.wantWidth || game.displayState.WindowHeight != tt.wantHeight {
-				t.Fatalf("runtime config = title %q, window %dx%d; want %q, %dx%d", title, game.displayState.WindowWidth, game.displayState.WindowHeight, tt.wantTitle, tt.wantWidth, tt.wantHeight)
-			}
-			if tt.project.FullScreen != tt.wantFull || game.physicsEnabled != tt.project.Physics {
-				t.Fatalf("fullscreen/physics = %v/%v, want %v/%v", tt.project.FullScreen, game.physicsEnabled, tt.wantFull, tt.project.Physics)
+			if d := game.displayState; d.WindowWidth != tt.config.Width || d.WindowHeight != tt.config.Height {
+				t.Fatalf("window = %dx%d, want %dx%d", d.WindowWidth, d.WindowHeight, tt.config.Width, tt.config.Height)
 			}
 			if got := os.Getenv("SPX_SCREENSHOT_KEY"); got != tt.wantKey {
 				t.Fatalf("screenshot key = %q, want %q", got, tt.wantKey)
-			}
-			if tt.config != nil && *tt.config != original {
-				t.Fatalf("caller config mutated: got %+v, want %+v", *tt.config, original)
 			}
 		})
 	}
@@ -130,7 +112,7 @@ func TestRuntimeConfigTitleFallsBackToWorkingDirectory(t *testing.T) {
 	t.Setenv("SPX_SCREENSHOT_KEY", "")
 	dir := t.TempDir()
 	t.Chdir(dir)
-	got := new(Game).applyRuntimeConfig(nil, &coreproject.ProjectConfig{})
+	got := new(Game).applyRuntimeConfig(Config{})
 	if want := filepath.Base(dir) + " (by spx)"; got != want {
 		t.Fatalf("title = %q, want %q", got, want)
 	}
@@ -399,7 +381,9 @@ func TestResolveTargetPosition(t *testing.T) {
 }
 
 func TestResolveRandomTargetUsesWorldBoundsAndSeed(t *testing.T) {
-	game := &Game{displayState: gameDisplayState{WorldWidth: 5, WorldHeight: 3, WindowWidth: 1, WindowHeight: 1}}
+	game := &Game{}
+	game.displayState.WorldWidth, game.displayState.WorldHeight = 5, 3
+	game.displayState.WindowWidth, game.displayState.WindowHeight = 1, 1
 	t.Cleanup(ResetRandomSeed)
 	sequence := func() [32][2]float64 {
 		SetRandomSeed(42)
@@ -603,7 +587,7 @@ func (m *gameBackdropSpriteMgr) SetPosition(_ pkgengine.Object, pos mathf.Vec2) 
 func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) {
 	for _, tt := range []struct {
 		name          string
-		display       gameDisplayState
+		display       coreproject.StageMetrics
 		window, world [2]int
 	}{
 		{
@@ -611,12 +595,12 @@ func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) 
 		},
 		{
 			name:    "configured window",
-			display: gameDisplayState{WindowWidth: 384, WindowHeight: 216},
+			display: coreproject.StageMetrics{WindowWidth: 384, WindowHeight: 216},
 			window:  [2]int{384, 216}, world: [2]int{320, 240},
 		},
 		{
 			name:    "configured world",
-			display: gameDisplayState{WorldWidth: 1024, WorldHeight: 768},
+			display: coreproject.StageMetrics{WorldWidth: 1024, WorldHeight: 768},
 			window:  [2]int{320, 240}, world: [2]int{1024, 768},
 		},
 	} {
@@ -627,7 +611,7 @@ func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) 
 					ImageHeight:      481.25,
 					BitmapResolution: 2,
 				})}},
-				displayState: tt.display,
+				displayState: gameDisplayState{StageMetrics: tt.display},
 			}
 
 			windowW, windowH := game.windowSize()
@@ -639,6 +623,21 @@ func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) 
 				t.Fatalf("worldSize() = %v, want %v", got, tt.world)
 			}
 		})
+	}
+}
+
+func TestSetupWorldAndWindowUsesTilemapDefaults(t *testing.T) {
+	var game Game
+	game.tilemapMgr.usesNativeParser = true
+	var proj coreproject.ProjectConfig
+	game.setupWorldAndWindow(&proj)
+
+	if d := game.displayState; d.WorldWidth != baseScreenWidth || d.WorldHeight != baseScreenHeight ||
+		d.WindowWidth != baseScreenWidth || d.WindowHeight != baseScreenHeight {
+		t.Fatalf("unexpected tilemap defaults: %+v", d.StageMetrics)
+	}
+	if proj.Map != (coreproject.MapConfig{}) {
+		t.Fatalf("map defaults changed the project config: %+v", proj.Map)
 	}
 }
 
@@ -1420,7 +1419,8 @@ func TestGamePathFinderConfigurationAndQueries(t *testing.T) {
 	manager := &gameNavigationMgr{}
 	pkgengine.NavigationMgr = manager
 	t.Cleanup(func() { pkgengine.NavigationMgr = previous })
-	game := &Game{displayState: gameDisplayState{WorldWidth: 480, WorldHeight: 360}, pathfindingState: gamePathfindingState{PathCellSizeX: 24, PathCellSizeY: 12}}
+	game := &Game{pathfindingState: gamePathfindingState{cellSize: mathf.NewVec2(24, 12)}}
+	game.displayState.WorldWidth, game.displayState.WorldHeight = 480, 360
 	game.SetupPathFinder__0()
 	if manager.grid != mathf.NewVec2(20, 30) || manager.cell != mathf.NewVec2(24, 12) || !manager.jump || manager.debug {
 		t.Fatalf("default navigation=%+v", manager)
@@ -1596,8 +1596,8 @@ func TestApplyPhysicsSettingsForwardsCollisionMode(t *testing.T) {
 	spriteMgr.pixelCollisionSamplingSteps = nil
 	for _, byShape := range []bool{false, true, false} {
 		game.applyPhysicsSettings(coreproject.SystemSettings{
-			TouchByShape:            byShape,
-			PixelCollisionPrecision: collision.PixelPrecisionHigh,
+			TouchByShape:      byShape,
+			PixelSamplingStep: collision.PixelPrecisionHigh,
 		})
 		if game.touchByShape != byShape {
 			t.Fatalf("runtime shape mode = %v, want %v", game.touchByShape, byShape)
@@ -3580,9 +3580,7 @@ func testMonitorShape(t *testing.T, fields coreproject.StageShape) coreproject.M
 		"target": "", "val": "score", "name": "score", "label": "score",
 		"mode": 1.0, "x": 0.0, "y": 0.0, "visible": true,
 	}
-	for key, value := range fields {
-		shape[key] = value
-	}
+	maps.Copy(shape, fields)
 	parsed, err := coreproject.ParseMonitorShape(shape)
 	if err != nil {
 		t.Fatal(err)

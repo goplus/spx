@@ -17,6 +17,7 @@
 package spx
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -24,7 +25,6 @@ import (
 	"slices"
 
 	spxfs "github.com/goplus/spx/v4/fs"
-	"github.com/goplus/spx/v4/internal/base"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	tm "github.com/goplus/spx/v4/internal/core/tilemap"
 )
@@ -33,6 +33,7 @@ import (
 // fields nor allocates engine objects; applying it consumes the same input.
 type projectPlan struct {
 	settings coreproject.SystemSettings
+	display  coreproject.DisplaySettings
 	sprites  map[string]spritePlan
 	stage    []stageEntry
 	tilemap  tm.LoadResult
@@ -64,16 +65,18 @@ type stageSprite struct {
 }
 
 func (p *Game) prepareProject(fs spxfs.Dir, proj *coreproject.ProjectConfig, gamer reflect.Value) (projectPlan, error) {
-	for i, backdrop := range proj.Backdrops {
-		if backdrop == nil {
-			return projectPlan{}, fmt.Errorf("project config: backdrops[%d] is null", i)
-		}
+	if i := slices.Index(proj.Backdrops, nil); i >= 0 {
+		return projectPlan{}, fmt.Errorf("project config: backdrops[%d] is null", i)
 	}
 	settings, err := coreproject.ResolveSystemSettings(proj)
 	if err != nil {
 		return projectPlan{}, fmt.Errorf("project config: %w", err)
 	}
-	plan := projectPlan{settings: settings, sprites: make(map[string]spritePlan)}
+	plan := projectPlan{
+		settings: settings,
+		display:  coreproject.ResolveDisplaySettings(proj),
+		sprites:  make(map[string]spritePlan),
+	}
 	// Allocate pointer/interface fields on a copy so stage target validation
 	// sees their eventual types without publishing partially loaded fields.
 	var preview reflect.Value
@@ -260,9 +263,9 @@ func prepareFrameAnimations(animations map[string]*coreproject.AniConfig, layout
 		}
 
 		definition := *animation
-		base.SetDefaultIfZero(&definition.FrameFps, 25)
-		base.SetDefaultIfZero(&definition.TurnToDuration, 1.0)
-		base.SetDefaultIfZero(&definition.StepDuration, 0.01)
+		definition.FrameFps = cmp.Or(animation.FrameFps, 25)
+		definition.TurnToDuration = cmp.Or(animation.TurnToDuration, 1)
+		definition.StepDuration = cmp.Or(animation.StepDuration, 0.01)
 		definition.IFrameFrom = frameFrom
 		definition.IFrameTo = frameTo
 		definition.Speed = 1

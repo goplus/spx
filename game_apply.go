@@ -38,9 +38,9 @@ func (p *Game) applySpriteFields(gamer reflect.Value, plan *projectPlan) {
 }
 
 func (p *Game) applyPreparedStage(g reflect.Value, proj *coreproject.ProjectConfig, generation uint64, plan *projectPlan) {
-	p.setupDisplayConfig(proj)
+	p.applyDebugMode(plan.display.Debug)
 	p.setupWorldAndWindow(proj)
-	p.setupPlatformAndCamera(proj)
+	p.setupPlatformAndCamera(plan.display)
 	p.setupAudioAndTilemap(proj)
 	sprites := p.applyStageEntries(g, plan)
 	p.setupStageBootstrap(sprites, proj, g, generation)
@@ -59,7 +59,7 @@ func (p *Game) applySpritePrototype(name string, gamer reflect.Value, plan *proj
 // The plan validates the layout and owner before application allocates live sprites.
 func (p *Game) loadPreparedSprite(sprite Sprite, name string, gamer reflect.Value, prepared *spritePlan) {
 	vSpr := reflect.ValueOf(sprite).Elem()
-	vSpr.Set(reflect.Zero(vSpr.Type()))
+	vSpr.SetZero()
 	coreproject.WritableField(vSpr.Field(spriteOwnerField)).Set(gamer.Addr())
 	base := prepared.base(vSpr)
 	// Paths in config are already normalized by coreproject.LoadSpriteConfig.
@@ -79,27 +79,24 @@ func (p *Game) loadPreparedSprite(sprite Sprite, name string, gamer reflect.Valu
 }
 
 // Display Setup.
-func (p *Game) setupDisplayConfig(proj *coreproject.ProjectConfig) {
-	display := coreproject.ResolveDisplaySettings(proj)
-	p.displayState.WindowScale = display.WindowScale
-	p.displayState.StretchMode = display.StretchMode
-	p.debugState.Debug = display.Debug
-	if p.debugState.Debug {
+func (p *Game) applyDebugMode(enabled bool) {
+	p.debugState.Debug = enabled
+	if enabled {
 		spxlog.SetLevel(spxlog.LevelDebug)
 	} else {
 		spxlog.SetLevel(spxlog.LevelInfo)
 	}
-	engine.SetDebugMode(p.debugState.Debug)
+	engine.SetDebugMode(enabled)
 }
 
-func (p *Game) setupPlatformAndCamera(proj *coreproject.ProjectConfig) {
+func (p *Game) setupPlatformAndCamera(display coreproject.DisplaySettings) {
 	platformMgr := engine.Managers().PlatformMgr
 
 	layout := coreproject.ResolvePlatformLayout(coreproject.PlatformLayoutInput{
 		WindowWidth:       p.displayState.WindowWidth,
 		WindowHeight:      p.displayState.WindowHeight,
-		WindowScale:       p.displayState.WindowScale,
-		Fullscreen:        proj.FullScreen,
+		WindowScale:       display.WindowScale,
+		Fullscreen:        display.Fullscreen,
 		IsMobile:          platform.IsMobile(),
 		IsWeb:             platform.IsWeb(),
 		CurrentWindowSize: platformMgr.GetWindowSize(),
@@ -109,14 +106,14 @@ func (p *Game) setupPlatformAndCamera(proj *coreproject.ProjectConfig) {
 	}
 	p.displayState.WindowScale = layout.WindowScale
 	platformMgr.SetWindowSize(layout.WindowWidth, layout.WindowHeight, true)
-	platformMgr.SetMaxFps(int64(proj.MaxFPS))
-	platformMgr.SetStretch(p.displayState.StretchMode, layout.ContentWidth, layout.ContentHeight)
+	platformMgr.SetMaxFps(int64(display.MaxFPS))
+	platformMgr.SetStretch(display.StretchMode, layout.ContentWidth, layout.ContentHeight)
 
 	p.camera = &cameraImpl{}
 	p.Camera = p.camera
 	p.camera.init(p)
 
-	engine.SetWindowScale(p.displayState.WindowScale)
+	engine.SetWindowScale(layout.WindowScale)
 	ui.SetBaseScreenSize(baseScreenWidth, baseScreenHeight)
 
 	p.runtimeState.proxy = engine.NewBackdropProxy(p, p.getCostumePath(), p.getCostumeRenderScale())
@@ -126,7 +123,7 @@ func (p *Game) setupPlatformAndCamera(proj *coreproject.ProjectConfig) {
 // Stage Items.
 func (p *Game) setupAudioAndTilemap(proj *coreproject.ProjectConfig) {
 	p.applyTilemap()
-	p.ensureSoundObject(&p.audioState.SoundObj)
+	p.stageSoundObject()
 	if proj.Bgm != "" {
 		p.Play__1(proj.Bgm, true)
 	}
