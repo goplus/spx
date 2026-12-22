@@ -277,6 +277,7 @@ func TestLoadGameFontFailureDoesNotStartScripts(t *testing.T) {
 func TestLoadGameProjectValidationClosesResources(t *testing.T) {
 	for _, test := range []struct{ name, project, want string }{
 		{"physics settings", `{"physics":true}`, "autoSetCollisionLayer and physics"},
+		{"layer sort mode", `{"layerSortMode":"vertcial"}`, `unknown layerSortMode "vertcial"`},
 		{"null backdrop", `{"backdrops":[{"name":"valid"},null]}`, "backdrops[1] is null"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

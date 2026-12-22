@@ -19,6 +19,7 @@ package engine
 import (
 	"reflect"
 
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
@@ -29,7 +30,7 @@ type runtimeState struct {
 	sprites        map[Object]gdx.ISpriter
 	uiNodes        map[Object]gdx.IUiNode
 	timeSinceStart float64
-	layerSortMode  layerSortMode
+	layerSortMode  project.LayerSortMode
 	jobs           frameJobs
 }
 
