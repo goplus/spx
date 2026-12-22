@@ -1856,6 +1856,12 @@ func (t *TilemapparserMgrImpl) LoadTilemap(json_path string) {
 		binding.target().LoadTilemap(json_path)
 	})
 }
+func (t *TilemapparserMgrImpl) ReplaceTilemap(json_path string) bool {
+	binding := t.resolve()
+	return CallInMainThreadValue(func() bool {
+		return binding.target().ReplaceTilemap(json_path)
+	})
+}
 func (t *TilemapparserMgrImpl) UnloadTilemap(name string) {
 	binding := t.resolve()
 	CallInMainThread(func() {

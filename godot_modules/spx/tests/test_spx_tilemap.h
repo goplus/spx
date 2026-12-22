@@ -143,7 +143,7 @@ TEST_CASE("[SPX] Tilemap files reject missing malformed and empty documents") {
 	ERR_PRINT_OFF;
 	CHECK_FALSE(SpxTileMapData::parse_from_file(files.file("missing.json"), map));
 	ERR_PRINT_ON;
-	for (const String &contents : { String("{"), String(""), String("{}") }) {
+	for (const String &contents : { String("{"), String(""), String("{}"), String("[]"), String("null") }) {
 		files.write("invalid.json", contents);
 		ERR_PRINT_OFF;
 		CHECK_FALSE(SpxTileMapData::parse_from_file(files.file("invalid.json"), map));
@@ -203,6 +203,45 @@ TEST_CASE("[SceneTree][SPX] Tilemap loader consumes the editor export and owns i
 	CHECK(loader->get_tilemap_layer_count("exported") == 0);
 	CHECK(ground->is_queued_for_deletion());
 	CHECK(disabled->is_queued_for_deletion());
+}
+
+TEST_CASE("[SceneTree][SPX] Tilemap replacement preserves active layers on failure and supports reloading the same name") {
+	TestSpx::TempDirectory files("spx_tilemap_replace");
+	const CharString path = files.file("map.json").utf8();
+	TestSpx::EngineScene scene;
+	auto *loader = scene.engine->get_tilemapparser();
+	files.write("map.json", R"({"name":"active","layers":[{"name":"ground"}]})");
+	REQUIRE(loader->replace_tilemap(path.get_data()));
+	auto *ground = Object::cast_to<TileMapLayer>(scene.root->get_node_or_null(NodePath("ground")));
+	REQUIRE(ground);
+	const int child_count = scene.root->get_child_count();
+
+	files.write("map.json", "{}");
+	ERR_PRINT_OFF;
+	CHECK_FALSE(loader->replace_tilemap(path.get_data()));
+	ERR_PRINT_ON;
+	CHECK_FALSE(ground->is_queued_for_deletion());
+
+	files.write("map.json", R"({"name":"active","layers":[{"name":"first"},{"name":"second"}]})");
+	scene.engine->set_root_node(SceneTree::get_singleton(), nullptr);
+	ERR_PRINT_OFF;
+	CHECK_FALSE(loader->replace_tilemap(path.get_data()));
+	ERR_PRINT_ON;
+	scene.engine->set_root_node(SceneTree::get_singleton(), scene.root);
+	CHECK(loader->get_tilemap_layer_count("active") == 1);
+	CHECK_FALSE(ground->is_queued_for_deletion());
+	CHECK(scene.root->get_child_count() == child_count);
+
+	REQUIRE(loader->replace_tilemap(path.get_data()));
+	CHECK(ground->is_queued_for_deletion());
+	CHECK(loader->get_tilemap_layer_count("active") == 2);
+	auto *first = Object::cast_to<TileMapLayer>(scene.root->get_node_or_null(NodePath("first")));
+	REQUIRE(first);
+	files.write("map.json", R"({"name":"next","layers":[]})");
+	REQUIRE(loader->replace_tilemap(path.get_data()));
+	CHECK_FALSE(loader->has_tilemap("active"));
+	CHECK(first->is_queued_for_deletion());
+	CHECK(loader->has_tilemap("next"));
 }
 
 TEST_CASE("[SceneTree][SPX] Tilemap indices tolerate externally removed layers and reload") {

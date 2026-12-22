@@ -1220,6 +1220,10 @@ static void gdextension_spx_tilemapparser_load_tilemap(GdString json_path) {
 	tilemapparserMgr->load_tilemap(json_path);
 }
 
+static void gdextension_spx_tilemapparser_replace_tilemap(GdString json_path, GdBool *ret_val) {
+	*ret_val = tilemapparserMgr->replace_tilemap(json_path);
+}
+
 static void gdextension_spx_tilemapparser_unload_tilemap(GdString name) {
 	tilemapparserMgr->unload_tilemap(name);
 }
@@ -1733,6 +1737,7 @@ void gdextension_spx_setup_interface() {
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemap_close_draw_tiles);
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemap_exit_tilemap_editor_mode);
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemapparser_load_tilemap);
+	REGISTER_SPX_INTERFACE_FUNC(spx_tilemapparser_replace_tilemap);
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemapparser_unload_tilemap);
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemapparser_destroy_all_tilemaps);
 	REGISTER_SPX_INTERFACE_FUNC(spx_tilemapparser_has_tilemap);

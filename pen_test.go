@@ -1187,12 +1187,14 @@ func TestTilemapSyncsPenCanvasAfterWorldSize(t *testing.T) {
 	}{
 		{"setup", func(t *testing.T, game *Game, path string) {
 			project := &coreproject.ProjectConfig{TilemapPath: path}
-			plan, err := game.prepareProject(game.tilemapMgr.fs, project, reflect.Value{})
+			plan, err := game.prepareProject(game.fs, project, reflect.Value{})
 			if err != nil {
 				t.Fatal(err)
 			}
-			game.tilemapMgr.applyLoadedMap(plan.tilemap)
-			game.setupAudioAndTilemap(project)
+			if err := game.installTilemap(plan.tilemap); err != nil {
+				t.Fatal(err)
+			}
+			game.applyTilemap(plan.tilemap)
 		}, []string{"tiles", "canvas"}},
 		{"dynamic load", func(_ *testing.T, game *Game, path string) {
 			game.penSyncBuffer = internalengine.NewPenSyncBuffer(1)
@@ -1244,12 +1246,6 @@ func (m *penCanvasCameraMgr) SetCameraLimit(side, limit int64) {
 
 func (*penCanvasCameraMgr) SetCameraSmoothing(bool) {}
 
-type penCanvasAudioBackend struct {
-	soundBackend
-}
-
-func (*penCanvasAudioBackend) CreateAudio() engine.Object { return 1 }
-
 func newPenCanvasTilemapTestGame(t *testing.T) (*Game, *spyPenMgr, *penCanvasCameraMgr, string) {
 	t.Helper()
 
@@ -1277,11 +1273,8 @@ func newPenCanvasTilemapTestGame(t *testing.T) (*Game, *spyPenMgr, *penCanvasCam
 	game := &Game{fs: fs}
 	game.displayState.WorldWidth = 480
 	game.displayState.WorldHeight = 360
-	game.tilemapMgr.g = game
-	game.tilemapMgr.fs = fs
 	game.camera = &cameraImpl{g: game}
 	game.Camera = game.camera
-	game.soundMgr.Init(&penCanvasAudioBackend{})
 	return game, spy, cameraSpy, tilemapPath
 }
 

@@ -27,6 +27,7 @@ import (
 	_ "github.com/goplus/spx/v4/fs/zip"
 	"github.com/goplus/spx/v4/internal/core/clock"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
+	"github.com/goplus/spx/v4/internal/core/tilemap"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/ui"
@@ -95,11 +96,11 @@ type Game struct {
 	touchEntries    []touchEntry
 	autoTouchLayers bool
 
-	inputMgr   inputManager
-	inputSlot  inputSessionSlot
-	soundMgr   soundManager
-	scene      sceneObjects
-	tilemapMgr tilemapManager
+	inputMgr      inputManager
+	inputSlot     inputSessionSlot
+	soundMgr      soundManager
+	scene         sceneObjects
+	activeTilemap tilemap.Info
 
 	syncBuffer    *engine.SpriteSyncBuffer
 	physicsPull   physicsPullBuffer

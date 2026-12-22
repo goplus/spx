@@ -26,7 +26,7 @@ import (
 
 	spxfs "github.com/goplus/spx/v4/fs"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
-	tm "github.com/goplus/spx/v4/internal/core/tilemap"
+	"github.com/goplus/spx/v4/internal/core/tilemap"
 )
 
 // projectPlan owns parsed input. Preparing it neither changes live game
@@ -36,7 +36,7 @@ type projectPlan struct {
 	display  coreproject.DisplaySettings
 	sprites  map[string]spritePlan
 	stage    []stageEntry
-	tilemap  tm.LoadResult
+	tilemap  tilemap.LoadResult
 }
 
 type spritePlan struct {
@@ -98,7 +98,7 @@ func (p *Game) prepareProject(fs spxfs.Dir, proj *coreproject.ProjectConfig, gam
 			plan.sprites[name] = prepared
 		}
 	}
-	plan.tilemap, err = tm.Load(fs, proj.TilemapPath)
+	plan.tilemap, err = tilemap.Load(fs, proj.TilemapPath)
 	if err != nil {
 		return plan, fmt.Errorf("load tilemap %q: %w", proj.TilemapPath, err)
 	}

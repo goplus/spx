@@ -329,6 +329,7 @@ type GDExtensionInterface struct {
 	SpxTilemapCloseDrawTiles                    js.Value
 	SpxTilemapExitTilemapEditorMode             js.Value
 	SpxTilemapparserLoadTilemap                 js.Value
+	SpxTilemapparserReplaceTilemap              js.Value
 	SpxTilemapparserUnloadTilemap               js.Value
 	SpxTilemapparserDestroyAllTilemaps          js.Value
 	SpxTilemapparserHasTilemap                  js.Value
@@ -676,6 +677,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxTilemapCloseDrawTiles = resolveJSFunc("gdspx_tilemap_close_draw_tiles")
 	x.SpxTilemapExitTilemapEditorMode = resolveJSFunc("gdspx_tilemap_exit_tilemap_editor_mode")
 	x.SpxTilemapparserLoadTilemap = resolveJSFunc("gdspx_tilemapparser_load_tilemap")
+	x.SpxTilemapparserReplaceTilemap = resolveJSFunc("gdspx_tilemapparser_replace_tilemap")
 	x.SpxTilemapparserUnloadTilemap = resolveJSFunc("gdspx_tilemapparser_unload_tilemap")
 	x.SpxTilemapparserDestroyAllTilemaps = resolveJSFunc("gdspx_tilemapparser_destroy_all_tilemaps")
 	x.SpxTilemapparserHasTilemap = resolveJSFunc("gdspx_tilemapparser_has_tilemap")

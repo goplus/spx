@@ -17,7 +17,7 @@
 package tilemap
 
 import (
-	"encoding/json"
+	"fmt"
 	"math"
 	"path"
 	"strings"
@@ -31,15 +31,22 @@ type DecoratorJSON struct {
 	Decorators []DecoratorNode `json:"decorators"`
 }
 
+// Info is all the game retains after applying a tilemap.
+type Info struct {
+	Name     string
+	JSONPath string
+	Native   bool
+}
+
+func (m Info) IsLoaded() bool { return m.JSONPath != "" }
+
+// LoadResult keeps the decoded content alive only until placement.
 type LoadResult struct {
-	Data          *TscnMapData
-	DecoratorData *DecoratorJSON
-	DecoratorErr  error
-	UseNewLoader  bool
-	TilemapDir    string
-	CurrentMap    string
-	TilemapPath   string
-	DecoratorPath string
+	Info
+	Legacy       *LegacyMap
+	DecoratorDir string
+	Decorators   []DecoratorNode
+	DecoratorErr error
 }
 
 type WorldBounds struct {
@@ -49,69 +56,74 @@ type WorldBounds struct {
 	WorldHeight int
 }
 
+// Godot reads the tile data. Let encoding/json check the syntax without
+// copying each layer's payload into a json.RawMessage during preflight.
+type ignoredJSONValue struct{}
+
+func (*ignoredJSONValue) UnmarshalJSON([]byte) error { return nil }
+
 func Load(fs spxfs.Dir, mapPath string) (LoadResult, error) {
 	if mapPath == "" {
 		return LoadResult{}, nil
 	}
 
 	if configPath := ConfigPath(mapPath); configPath != mapPath {
-		decoratorPath := path.Join(mapPath, "decorator.json")
-		var tilemapJSON json.RawMessage
-		if err := coreproject.LoadJSON(&tilemapJSON, fs, configPath); err != nil {
+		// Match the non-empty object required by SpxTileMapData::parse_from_file.
+		var fields map[string]ignoredJSONValue
+		if err := coreproject.LoadJSON(&fields, fs, configPath); err != nil {
 			return LoadResult{}, err
 		}
-		decoratorData, decoratorErr := loadDecoratorJSON(fs, decoratorPath)
-		return LoadResult{
-			DecoratorData: decoratorData,
-			DecoratorErr:  decoratorErr,
-			UseNewLoader:  true,
-			TilemapDir:    mapPath,
-			CurrentMap:    path.Base(mapPath),
-			TilemapPath:   configPath,
-			DecoratorPath: decoratorPath,
-		}, nil
+		if len(fields) == 0 {
+			return LoadResult{}, fmt.Errorf("%s: expected a non-empty tilemap object", configPath)
+		}
+		loaded := LoadResult{
+			Info:         Info{Name: path.Base(mapPath), JSONPath: configPath, Native: true},
+			DecoratorDir: mapPath,
+		}
+		file := path.Join(mapPath, "decorator.json")
+		var data DecoratorJSON
+		if err := coreproject.LoadJSON(&data, fs, file); err != nil {
+			loaded.DecoratorErr = fmt.Errorf("%s: %w", file, err)
+		} else {
+			loaded.Decorators = data.Decorators
+		}
+		return loaded, nil
 	}
 
-	var data TscnMapData
+	var data LegacyMap
 	if err := coreproject.LoadJSON(&data, fs, mapPath); err != nil {
 		return LoadResult{}, err
 	}
 	return LoadResult{
-		Data:       &data,
-		TilemapDir: path.Dir(mapPath),
-		CurrentMap: strings.TrimSuffix(path.Base(mapPath), ".json"),
+		Info:         Info{Name: strings.TrimSuffix(path.Base(mapPath), ".json"), JSONPath: mapPath},
+		Legacy:       &data,
+		DecoratorDir: tilemapRelDir,
+		Decorators:   data.Decorators,
 	}, nil
 }
 
-// CalcWorldBounds reports tile bounds representable by the runtime's int coordinates.
+// WorldBounds reports tile bounds representable by the runtime's int coordinates.
 // Empty maps and bounds whose size or edges exceed that range return false.
-func CalcWorldBounds(data *TscnMapData) (WorldBounds, bool) {
-	if data == nil || len(data.TileMap.Layers) == 0 {
+func (m *LegacyMap) WorldBounds() (WorldBounds, bool) {
+	if m == nil {
 		return WorldBounds{}, false
 	}
 
-	tileSizeX := int64(data.TileMap.TileSize.Width)
-	tileSizeY := int64(data.TileMap.TileSize.Height)
+	tileSizeX := int64(m.TileMap.TileSize.Width)
+	tileSizeY := int64(m.TileMap.TileSize.Height)
 
-	var minX, maxX, minY, maxY int64
-	hasAnyTiles := false
+	var minX, minY int64 = math.MaxInt64, math.MaxInt64
+	var maxX, maxY int64 = math.MinInt64, math.MinInt64
 
-	for _, layer := range data.TileMap.Layers {
-		for i := 0; i+4 < len(layer.TileData); i += 5 {
-			tileX := int64(layer.TileData[i+1])
-			tileY := int64(layer.TileData[i+2])
-			if !hasAnyTiles {
-				minX, maxX = tileX, tileX
-				minY, maxY = tileY, tileY
-				hasAnyTiles = true
-				continue
-			}
+	for _, layer := range m.TileMap.Layers {
+		for tile := range layer.tiles {
+			tileX, tileY := int64(tile.X), int64(tile.Y)
 			minX, maxX = min(minX, tileX), max(maxX, tileX)
 			minY, maxY = min(minY, tileY), max(maxY, tileY)
 		}
 	}
 
-	if !hasAnyTiles {
+	if minX > maxX {
 		return WorldBounds{}, false
 	}
 
@@ -140,12 +152,4 @@ func ConfigPath(mapPath string) string {
 		return mapPath
 	}
 	return path.Join(mapPath, "tilemap.json")
-}
-
-func loadDecoratorJSON(fs spxfs.Dir, decoratorPath string) (*DecoratorJSON, error) {
-	var data DecoratorJSON
-	if err := coreproject.LoadJSON(&data, fs, decoratorPath); err != nil {
-		return nil, err
-	}
-	return &data, nil
 }

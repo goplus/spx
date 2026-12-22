@@ -199,11 +199,22 @@ func (*gameTestResMgr) GetBoundFromAlpha(string) mathf.Rect2 {
 type gameTestTilemapparserMgr struct {
 	pkgengine.ITilemapparserMgr
 	loadedPath   string
+	reject       bool
 	destroyCalls int
 }
 
-func (m *gameTestTilemapparserMgr) LoadTilemap(path string) {
+func setupTilemapParser(t *testing.T) *gameTestTilemapparserMgr {
+	t.Helper()
+	previous := pkgengine.TilemapparserMgr
+	parser := &gameTestTilemapparserMgr{}
+	pkgengine.TilemapparserMgr = parser
+	t.Cleanup(func() { pkgengine.TilemapparserMgr = previous })
+	return parser
+}
+
+func (m *gameTestTilemapparserMgr) ReplaceTilemap(path string) bool {
 	m.loadedPath = path
+	return !m.reject
 }
 
 func (m *gameTestTilemapparserMgr) DestroyAllTilemaps() { m.destroyCalls++ }
@@ -254,7 +265,6 @@ func setupGameTestRuntime(t *testing.T, files gameTestFS, game Gamer, sprites []
 	base.gamer = game
 	base.startLoad(files)
 	base.soundMgr.Init(&fakeAudioBackend{})
-	base.tilemapMgr.g, base.tilemapMgr.fs = base, files
 	base.physicsEnabled = physics
 	base.lifecycle.loaded.Store(true)
 
@@ -689,9 +699,9 @@ func TestPrepareProjectReadsTilemapOnceAndKeepsDecoratorOptional(t *testing.T) {
 		missing   bool
 	}{
 		{"legacy", "map.json", map[string]string{"map.json": `{}`}, []string{"map.json"}, false, false},
-		{"new", "map", map[string]string{"map/tilemap.json": `{}`, "map/decorator.json": `{}`}, []string{"map/tilemap.json", "map/decorator.json"}, false, false},
-		{"missing decorator", "map", map[string]string{"map/tilemap.json": `{}`}, []string{"map/tilemap.json", "map/decorator.json"}, true, true},
-		{"invalid decorator", "map", map[string]string{"map/tilemap.json": `{}`, "map/decorator.json": `{`}, []string{"map/tilemap.json", "map/decorator.json"}, true, false},
+		{"new", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{}`}, []string{"map/tilemap.json", "map/decorator.json"}, false, false},
+		{"missing decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`}, []string{"map/tilemap.json", "map/decorator.json"}, true, true},
+		{"invalid decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{`}, []string{"map/tilemap.json", "map/decorator.json"}, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			game := &projectTestGame{}
@@ -708,10 +718,10 @@ func TestPrepareProjectReadsTilemapOnceAndKeepsDecoratorOptional(t *testing.T) {
 			if (plan.tilemap.DecoratorErr != nil) != test.decorator || test.missing && !errors.Is(plan.tilemap.DecoratorErr, os.ErrNotExist) {
 				t.Fatalf("decorator error = %v", plan.tilemap.DecoratorErr)
 			}
-			if len(plan.stage) != 1 || plan.tilemap.UseNewLoader != (test.path == "map") {
+			if len(plan.stage) != 1 || plan.tilemap.Native != (test.path == "map") {
 				t.Fatal("tilemap preparation did not retain its format or proceed to stage preparation")
 			}
-			if test.path == "map.json" && plan.tilemap.Data == nil {
+			if test.path == "map.json" && plan.tilemap.Legacy == nil {
 				t.Fatal("legacy tilemap data was not retained")
 			}
 		})

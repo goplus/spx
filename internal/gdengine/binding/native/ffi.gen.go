@@ -325,6 +325,7 @@ type GDExtensionInterface struct {
 	SpxTilemapCloseDrawTiles                    GDExtensionSpxTilemapCloseDrawTiles
 	SpxTilemapExitTilemapEditorMode             GDExtensionSpxTilemapExitTilemapEditorMode
 	SpxTilemapparserLoadTilemap                 GDExtensionSpxTilemapparserLoadTilemap
+	SpxTilemapparserReplaceTilemap              GDExtensionSpxTilemapparserReplaceTilemap
 	SpxTilemapparserUnloadTilemap               GDExtensionSpxTilemapparserUnloadTilemap
 	SpxTilemapparserDestroyAllTilemaps          GDExtensionSpxTilemapparserDestroyAllTilemaps
 	SpxTilemapparserHasTilemap                  GDExtensionSpxTilemapparserHasTilemap
@@ -672,6 +673,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxTilemapCloseDrawTiles = (GDExtensionSpxTilemapCloseDrawTiles)(resolveCFunc("spx_tilemap_close_draw_tiles"))
 	x.SpxTilemapExitTilemapEditorMode = (GDExtensionSpxTilemapExitTilemapEditorMode)(resolveCFunc("spx_tilemap_exit_tilemap_editor_mode"))
 	x.SpxTilemapparserLoadTilemap = (GDExtensionSpxTilemapparserLoadTilemap)(resolveCFunc("spx_tilemapparser_load_tilemap"))
+	x.SpxTilemapparserReplaceTilemap = (GDExtensionSpxTilemapparserReplaceTilemap)(resolveCFunc("spx_tilemapparser_replace_tilemap"))
 	x.SpxTilemapparserUnloadTilemap = (GDExtensionSpxTilemapparserUnloadTilemap)(resolveCFunc("spx_tilemapparser_unload_tilemap"))
 	x.SpxTilemapparserDestroyAllTilemaps = (GDExtensionSpxTilemapparserDestroyAllTilemaps)(resolveCFunc("spx_tilemapparser_destroy_all_tilemaps"))
 	x.SpxTilemapparserHasTilemap = (GDExtensionSpxTilemapparserHasTilemap)(resolveCFunc("spx_tilemapparser_has_tilemap"))
