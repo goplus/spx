@@ -782,6 +782,8 @@ func TestWebExportPublicationFailures(t *testing.T) {
 		cause      error
 	}{
 		{"staging", "create web export stage", fs.ErrPermission},
+		{"engine copy", "copy Web engine", fs.ErrPermission},
+		{"wasm destination conflict", "failed to copy interpreter wasm", nil},
 		{"lock", "lock web export", fs.ErrNotExist},
 		{"template conflict", "template path conflicts", nil},
 		{"inspect server", "install web project template", fs.ErrPermission},
@@ -795,6 +797,10 @@ func TestWebExportPublicationFailures(t *testing.T) {
 			switch tc.name {
 			case "staging":
 				restrictCommandTestPath(t, filepath.Dir(cmd.WebDir), 0o500)
+			case "engine copy":
+				restrictCommandTestPath(t, filepath.Join(cmd.webRuntime(webNormalMode).templateDir, "engine.wasm"), 0)
+			case "wasm destination conflict":
+				writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx", "ispx.wasm", "keep"), "conflict")
 			case "lock":
 				if err := os.Remove(setInitTestTemp(t)); err != nil {
 					t.Fatal(err)

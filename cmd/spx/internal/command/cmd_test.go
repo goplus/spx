@@ -21,6 +21,7 @@ import (
 	"embed"
 	"errors"
 	"flag"
+	"go/build"
 	"io"
 	"os"
 	"os/exec"
@@ -33,6 +34,20 @@ import (
 
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 )
+
+func TestRunCmdRejectsEmptyGOPATH(t *testing.T) {
+	t.Setenv("GOPATH", "")
+	saved := build.Default.GOPATH
+	t.Cleanup(func() { build.Default.GOPATH = saved })
+	build.Default.GOPATH = ""
+	setTestCommandLine(t, "spx", "build")
+
+	cmd := &CmdTool{}
+	err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
+	if err == nil || !strings.Contains(err.Error(), "GOPATH is empty") {
+		t.Fatalf("RunCmd with no GOPATH = %v", err)
+	}
+}
 
 func TestRunCmdRejectsInvalidFlags(t *testing.T) {
 	for _, args := range [][]string{

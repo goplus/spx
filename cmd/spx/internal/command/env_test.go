@@ -515,7 +515,10 @@ func TestSPXRoot(t *testing.T) {
 }
 
 func TestPrepareCommandRejectsInvalidPlatformEngineAndSession(t *testing.T) {
-	for _, scenario := range []string{"unsupported architecture", "invalid engine path", "missing target directory", "blocked session directory", "missing project template"} {
+	for _, scenario := range []string{
+		"unsupported architecture", "invalid engine path", "missing target directory",
+		"blocked session directory", "missing project template", "blocked module",
+	} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Setenv("GOARCH", "amd64")
 			t.Setenv("PATH", t.TempDir())
@@ -542,6 +545,10 @@ func TestPrepareCommandRejectsInvalidPlatformEngineAndSession(t *testing.T) {
 				want = "failed to create temp directory"
 			case "missing project template":
 				want = "prepare project files"
+			case "blocked module":
+				cmd.ProjectFS = webExportTestFS
+				writeCommandTestFile(t, filepath.Join(root, "go.mod", "keep"), "existing directory")
+				want = "prepare project module"
 			}
 			err := cmd.prepareCommand(commandSpec{setup: projectSetup}, "template/project", "project")
 			if err == nil || !strings.Contains(err.Error(), want) {
