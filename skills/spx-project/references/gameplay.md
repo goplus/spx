@@ -61,35 +61,3 @@ An impulse changes a dynamic body's velocity by impulse divided by mass on
 the next physics tick. Positive Y points up. Use `isOnFloor` for grounded
 state and `onTouchStart` for the start of an overlap, such as collecting a
 coin. [Sprite sensing](scratch.md#gameplay)
-
-## Builder AI interactions
-
-For an XBuilder Web game that uses `ai.Player`, the AI-enabled interpreter
-provides the `ai` package and the host provides the interaction service.
-In a guide sprite, register a command that displays a hint. Its exported
-fields define the arguments the AI can supply.
-
-```spx
-type GiveHint struct {
-    Text string
-}
-
-var guide ai.Player
-
-guide.setRole "Trail guide"
-guide.onCmd GiveHint, cmd => {
-    say cmd.Text
-    return ai.Break
-}
-guide.onErr err => { println err }
-
-onClick => {
-    guide.think "Give me a hint", {"place": "forest"}
-}
-```
-
-`think` accepts a message and optional game context, and waits for the
-interaction to finish. A command can return `nil` to allow another turn,
-`ai.Break` to end the interaction, or an error to tell the AI why the
-command failed. `onErr` handles errors that end the interaction.
-[Builder AI interaction guide](https://github.com/goplus/builder/blob/dev/gui/src/utils/spx/skills/spx-project/references/ai-interaction.md) · [SPX Web interpreter profiles](https://github.com/goplus/spx/blob/dev/cmd/ispx/README.md)

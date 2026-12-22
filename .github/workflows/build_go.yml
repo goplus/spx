@@ -56,7 +56,7 @@ jobs:
       - name: Build cmd/ispx
         if: runner.os == 'Linux'
         working-directory: cmd/ispx
-        run: ./build.sh --base
+        run: ./build.sh
 
       - name: Build cmd/ispxnative
         shell: bash

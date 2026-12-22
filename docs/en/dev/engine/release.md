@@ -8,7 +8,8 @@ go run ./.github/cmd/runtime-version --json
 
 SPX `v4.0.1` uses the Go module `github.com/goplus/spx/v4`, paired with runtime `4.0.1` and runtime ABI `4`. Projects migrating from v3 must update the module path in `go.mod`, Go imports, and `gox.mod`. `AtFrame`, `CurrentFrame`, and `XGot_Game_Reload` have been removed, and `Rand__0` now returns `int`; callers must adapt accordingly. The runtime callback table layout and exported symbols have also changed, so v3 runtimes cannot be mixed with v4 products.
 
-SPX Web release bundles and npm packages include only the base interpreter. Builder builds its own AI-enabled interpreter. See [interpreter development](../../../../cmd/ispx/README.md) for local builds, generation, and testing.
+Web release bundles and npm packages include the spx Web interpreter. See
+[interpreter development](../../../../cmd/ispx/README.md) for local builds, generation, and testing.
 
 The same tool supports `--spx-version`, `--runtime-tag`, and the default runtime-version-only output for scripts that need one value. Release CI uses `--github-output` so the validated lock and release mapping are described once rather than reconstructed with separate JSON queries.
 
