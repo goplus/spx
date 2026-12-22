@@ -128,7 +128,7 @@ const (
 	KeyControl      Key = pkgengine.KeyControl
 	KeyShift        Key = pkgengine.KeyShift
 	KeyMax          Key = -2
-	KeyAny          Key = -1
+	KeyAny          Key = engine.KeyAny
 )
 
 const (
@@ -333,7 +333,7 @@ func (p *inputManager) effectiveKeyPressed(key Key) bool {
 	if state, replaying := p.g.currentInputSession().playbackInput(key); replaying {
 		return state.keyPressed
 	}
-	return engine.Managers().InputMgr.GetKey(int64(key))
+	return engine.IsKeyPressed(int64(key))
 }
 
 func (p *inputManager) effectiveMousePos() mathf.Vec2 {

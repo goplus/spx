@@ -42,17 +42,13 @@ class SpxInputProxy : public Node {
 	// Buttons whose presses reached SPX and still need matching releases.
 	BitField<MouseButtonMask> mouse_buttons_awaiting_release;
 
-	struct GameKey {
-		Key logical;
-		Key label;
-		GdInt event_code;
-	};
-	HashMap<Vector2i, GameKey> game_keys;
+	// Stable key identity -> normalized code forwarded on the initial press.
+	HashMap<Vector2i, GdInt> keys_awaiting_release;
 	void release_key(const Vector2i &p_id);
 
 public:
-	bool has_game_keys() const { return !game_keys.is_empty(); }
-	bool is_game_key_pressed(Key p_key) const;
+	bool has_game_keys() const { return !keys_awaiting_release.is_empty(); }
+	bool is_game_key_pressed(GdInt p_key) const;
 
 protected:
 	void _notification(int p_what);

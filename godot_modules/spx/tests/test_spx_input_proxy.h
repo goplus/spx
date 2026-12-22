@@ -183,6 +183,7 @@ TEST_CASE("[SceneTree][SPX] Input proxy normalizes key codes in priority order")
 		window->push_input(key, true);
 		REQUIRE_EQ(key_presses.size(), 1);
 		CHECK_EQ(key_presses[0], (GdInt)test_case.expected);
+		CHECK(fixture.input->get_key(key_presses[0]));
 		CHECK(key_releases.is_empty());
 
 		key->set_pressed(false);
@@ -190,6 +191,7 @@ TEST_CASE("[SceneTree][SPX] Input proxy normalizes key codes in priority order")
 		CHECK_EQ(key_presses.size(), 1);
 		REQUIRE_EQ(key_releases.size(), 1);
 		CHECK_EQ(key_releases[0], (GdInt)test_case.expected);
+		CHECK_FALSE(fixture.input->get_key(key_releases[0]));
 	}
 }
 
@@ -241,8 +243,8 @@ TEST_CASE("[SceneTree][SPX] Input proxy preserves shifted symbols and shared mod
 	key->set_unicode(U'!');
 	key->set_pressed(true);
 	fixture.window->push_input(key, true);
-	CHECK(fixture.input->get_key(int(Key::KEY_1)));
-	CHECK_FALSE(fixture.input->get_key(int(Key::EXCLAM)));
+	CHECK_FALSE(fixture.input->get_key(int(Key::KEY_1)));
+	CHECK(fixture.input->get_key(int(Key::EXCLAM)));
 	key->set_pressed(false);
 	key->set_shift_pressed(false);
 	key->set_unicode(0);
@@ -288,7 +290,12 @@ TEST_CASE("[SceneTree][SPX] Input proxy clears KeyAny and releases held keys on 
 	key->set_pressed(true);
 	key->set_keycode(Key::A);
 	fixture.window->push_input(key, true);
-	fixture.root->propagate_notification(Node::NOTIFICATION_WM_WINDOW_FOCUS_OUT);
+	SUBCASE("Window loses focus") {
+		fixture.root->propagate_notification(Node::NOTIFICATION_WM_WINDOW_FOCUS_OUT);
+	}
+	SUBCASE("Application loses focus") {
+		fixture.root->propagate_notification(Node::NOTIFICATION_APPLICATION_FOCUS_OUT);
+	}
 	CHECK_FALSE(fixture.input->get_key(-1));
 	CHECK_EQ(key_releases.size(), 1);
 	fixture.window->push_input(key, true);

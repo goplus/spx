@@ -15,8 +15,8 @@ public:
     Control *rows_root = nullptr;
     VScrollBar *scroll = nullptr;
     Label *empty_label = nullptr;
-    PackedStringArray items;    // 完整的文本数据
-    Vector<SpxListItem *> rows; // 有限数量的 Item 控件
+    PackedStringArray items;    // Full list contents.
+    Vector<SpxListItem *> rows; // Reusable pool of row controls.
 
     int selected_index = -1;
     Color row_color = Color(1, 0.4, 0.1);
@@ -171,13 +171,11 @@ public:
     {
         const int first_index = get_first_visible_index();
 
-        // 绑定活跃节点
         for (int i = 0; i < required; ++i)
         {
             bind_row(i, first_index + i, required);
         }
 
-        // 隐藏空闲节点
         for (int i = required; i < rows.size(); ++i)
         {
             rows[i]->unbind_item();
@@ -186,7 +184,6 @@ public:
         last_first_index = first_index;
     }
 
-    // 计算节点个数
     int calculate_pool_size() const
     {
         const float height = content->get_size().y;
@@ -248,12 +245,11 @@ public:
             }
         }
 
-        // 计算允许缩容到的数量
+        // Keep a minimum pool to reuse when the viewport grows.
         const int retained = MAX(
             required,
             RETAINED_POOL_SIZE);
 
-        // 缩容
         while (rows.size() > retained)
         {
             auto row = rows[rows.size() - 1];
@@ -268,7 +264,6 @@ public:
         }
     }
 
-    // 实现控件池布局
     void layout_rows(int required)
     {
         const float width = content->get_size().x;
@@ -398,14 +393,14 @@ public:
             return;
         }
 
-        // 情况二：行内滚动
+        // Scrolling within a row only changes the offset.
         if (delta == 0)
         {
             update_scroll_offset();
             return;
         }
 
-        // 情况三：环形复用
+        // Rotate the pool and rebind only newly visible rows.
         head = (head + delta) % required;
 
         if (head < 0)
@@ -415,7 +410,6 @@ public:
 
         if (delta > 0)
         {
-            // 向下滚动
             for (int i = required - delta;
                  i < required; ++i)
             {
@@ -424,7 +418,6 @@ public:
         }
         else
         {
-            // 向上滚动
             for (int i = 0; i < -delta; ++i)
             {
                 bind_row(i, first_index + i, required);
@@ -672,7 +665,7 @@ void SpxListBody::append_item(const String &p_text)
 
     mData->update_layout();
 
-    // 自动滚动到列表底部
+    // Scroll to the last page.
     mData->scroll->set_value(
         mData->scroll->get_max() -
         mData->scroll->get_page());

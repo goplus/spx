@@ -70,6 +70,19 @@ struct PressedListener : Object {
 	}
 };
 
+TEST_CASE("[SceneTree][SPX] Ask ignores submissions when the input is not its direct parent") {
+	LineEdit *input = memnew(LineEdit);
+	Control *container = memnew(Control);
+	SpxAskButton *button = memnew(SpxAskButton);
+	input->add_child(container);
+	container->add_child(button);
+	ERR_PRINT_OFF;
+	SceneTree::get_singleton()->get_root()->add_child(input);
+	ERR_PRINT_ON;
+	CHECK_FALSE(input->has_connections(SNAME("text_submitted")));
+	memdelete(input);
+}
+
 TEST_CASE("[SceneTree][SPX] Ask forwards only its own text submissions through the bound button") {
 	Window *window = SceneTree::get_singleton()->get_root();
 	LineEdit *input = memnew(LineEdit);

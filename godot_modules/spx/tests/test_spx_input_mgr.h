@@ -98,15 +98,15 @@ TEST_CASE("[SceneTree][SPX] Input snapshots keep mouse and key states distinct")
 	Ref<InputEventKey> key;
 	key.instantiate();
 	key->set_keycode(Key::A);
-	// The layout label may differ from the logical keycode. Both are accepted.
+	// The forwarded layout label wins over the logical keycode.
 	key->set_key_label(Key::B);
 	key->set_pressed(true);
 	input->parse_input_event(key);
 	input->flush_buffered_events();
-	CHECK(manager->get_key(int(Key::A)));
+	CHECK_FALSE(manager->get_key(int(Key::A)));
 	CHECK(manager->get_key(int(Key::B)));
 	CHECK(manager->get_key_state(int(Key::B)) == 1);
-	CHECK(manager->get_key_state(int(Key::A)) == 1);
+	CHECK(manager->get_key_state(int(Key::A)) == 0);
 	CHECK(manager->get_key(-1));
 	key = key->duplicate();
 	key->set_pressed(false);

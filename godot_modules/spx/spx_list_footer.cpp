@@ -30,7 +30,6 @@ public:
         mHost->set_custom_minimum_size(
             Vector2(0, BAR_HEIGHT));
 
-        // 左侧添加按钮
         add_button = memnew(Button);
         mHost->add_child(add_button);
 
@@ -43,7 +42,6 @@ public:
         add_button->set_focus_mode(
             Control::FOCUS_NONE);
 
-        // 中间长度标签
         length_label = memnew(Label);
         length_label->set_clip_text(true);
         mHost->add_child(length_label);
@@ -60,7 +58,7 @@ public:
         length_label->add_theme_font_size_override(
             "font_size", 12);
 
-        // 右侧占位节点
+        // Match the add button width to keep the label centered.
         spacer = memnew(Control);
         mHost->add_child(spacer);
 

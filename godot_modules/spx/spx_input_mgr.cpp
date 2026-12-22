@@ -73,7 +73,7 @@ GdVec2 SpxInputMgr::get_global_mouse_pos() {
 }
 
 GdBool SpxInputMgr::get_key(GdInt key) {
-	return input_proxy && (key == KEY_ANY ? input_proxy->has_game_keys() : input_proxy->is_game_key_pressed((Key)key));
+	return input_proxy && (key == KEY_ANY ? input_proxy->has_game_keys() : input_proxy->is_game_key_pressed(key));
 }
 
 GdBool SpxInputMgr::get_mouse_state(GdInt mouse_id) {

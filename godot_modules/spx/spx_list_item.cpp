@@ -87,7 +87,6 @@ SpxListItem::SpxListItem() : mData(new Internal(this))
 
     bindSignal();
 
-    // 事件
     set_mouse_filter(MOUSE_FILTER_PASS);
 
     mData->index_label->set_mouse_filter(
@@ -318,7 +317,6 @@ void SpxListItem::buildUI()
     mData->background->add_theme_style_override(
         "panel", style);
 
-    // 文本标签
     {
         auto label = memnew(Label);
         mData->text_label = label;
@@ -344,7 +342,7 @@ void SpxListItem::buildUI()
         mData->background->add_child(button);
 
         button->set_text(String::utf8("×"));
-        button->set_flat(true); // 让 Button 在普通状态下不绘制默认按钮背景
+        button->set_flat(true); // Hide the default background while idle.
 
         button->add_theme_font_size_override(
             "font_size", 16);

@@ -69,7 +69,6 @@ public:
         header_style->set_corner_radius(
             CORNER_TOP_RIGHT, 4);
 
-        // 底部分隔线
         header_style->set_border_width(
             SIDE_BOTTOM, 1);
 
@@ -109,7 +108,7 @@ public:
 
         panel_style->set_corner_radius_all(4);
 
-        // 为边框预留内部布局空间
+        // Reserve space for the panel border.
         panel_style->set_content_margin_all(1);
 
         mHost->add_theme_style_override(

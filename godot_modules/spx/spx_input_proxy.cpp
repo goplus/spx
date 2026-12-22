@@ -56,9 +56,9 @@ static Vector2i key_identity(const Ref<InputEventKey> &p_event) {
 	return Vector2i(int(key != Key::NONE ? key : p_event->get_key_label()), int(p_event->get_location()));
 }
 
-bool SpxInputProxy::is_game_key_pressed(Key p_key) const {
-	for (const auto &entry : game_keys) {
-		if (entry.value.logical == p_key || entry.value.label == p_key) {
+bool SpxInputProxy::is_game_key_pressed(GdInt p_key) const {
+	for (const auto &entry : keys_awaiting_release) {
+		if (entry.value == p_key) {
 			return true;
 		}
 	}
@@ -66,19 +66,16 @@ bool SpxInputProxy::is_game_key_pressed(Key p_key) const {
 }
 
 void SpxInputProxy::release_key(const Vector2i &p_id) {
-	const GameKey *key = game_keys.getptr(p_id);
+	const GdInt *key = keys_awaiting_release.getptr(p_id);
 	if (!key) {
 		return;
 	}
-	const GdInt code = key->event_code;
-	game_keys.erase(p_id);
+	const GdInt code = *key;
+	keys_awaiting_release.erase(p_id);
 	// Go and the Web cache track the event code, not individual physical keys.
-	for (const auto &entry : game_keys) {
-		if (entry.value.event_code == code) {
-			return;
-		}
+	if (!is_game_key_pressed(code)) {
+		SPX_CALLBACK->func_on_key_released(code);
 	}
-	SPX_CALLBACK->func_on_key_released(code);
 }
 
 void SpxInputProxy::_notification(int p_what) {
@@ -87,8 +84,8 @@ void SpxInputProxy::_notification(int p_what) {
 		set_process_input(true);
 		set_process_unhandled_input(true);
 	} else if (p_what == NOTIFICATION_EXIT_TREE || p_what == NOTIFICATION_WM_WINDOW_FOCUS_OUT || p_what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
-		while (!game_keys.is_empty()) {
-			const Vector2i id = game_keys.begin()->key;
+		while (!keys_awaiting_release.is_empty()) {
+			const Vector2i id = keys_awaiting_release.begin()->key;
 			release_key(id);
 		}
 	}
@@ -122,11 +119,11 @@ void SpxInputProxy::unhandled_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> key_event = p_event;
 	if (key_event.is_valid() && key_event->is_pressed()) {
 		const Vector2i id = key_identity(key_event);
-		if (const GameKey *held = game_keys.getptr(id)) {
-			SPX_CALLBACK->func_on_key_pressed(held->event_code);
+		if (const GdInt *held = keys_awaiting_release.getptr(id)) {
+			SPX_CALLBACK->func_on_key_pressed(*held);
 		} else if (!key_event->is_echo()) {
 			const GdInt code = normalize_key_event_code(key_event);
-			game_keys.insert(id, GameKey{ key_event->get_keycode(), key_event->get_key_label(), code });
+			keys_awaiting_release.insert(id, code);
 			SPX_CALLBACK->func_on_key_pressed(code);
 			// Text-only IME events have no physical key or matching key-up.
 			if (id.x == int(Key::NONE)) {
