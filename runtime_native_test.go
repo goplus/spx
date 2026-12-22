@@ -35,7 +35,6 @@ import (
 	"github.com/goplus/spx/v4/fs/asset"
 	"github.com/goplus/spx/v4/internal/core/clock"
 	coreevent "github.com/goplus/spx/v4/internal/core/event"
-	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/wrap"
@@ -518,7 +517,7 @@ func TestRuntimeInvalidConfigurationAndIdentityReportErrors(t *testing.T) {
 		call func()
 	}{
 		{"invalid environment value", func() {
-			(&Game{}).applyRuntimeConfig(&Config{ScreenshotKey: "bad\x00key"}, &coreproject.ProjectConfig{})
+			(&Game{}).applyRuntimeConfig(Config{ScreenshotKey: "bad\x00key"})
 		}},
 		{"invalid script owner", func() {
 			if got := nameOf(struct{}{}); got != "" {

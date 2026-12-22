@@ -87,11 +87,15 @@ func (p *visualObject) init(configs []*coreproject.CostumeConfig, costumeIndex i
 	for i, cfg := range configs {
 		p.costumes[i] = newCostume(cfg)
 	}
-	if costumeIndex >= len(configs) || costumeIndex < 0 {
-		costumeIndex = 0
-	}
 	p.runtimeState.isLayerDirty = true
-	p.setCostumeIndex(costumeIndex)
+	p.setInitialCostumeIndex(costumeIndex)
+}
+
+func (p *visualObject) setInitialCostumeIndex(index int) {
+	if index < 0 || index >= len(p.costumes) {
+		index = 0
+	}
+	p.setCostumeIndex(index)
 }
 
 // proxyID returns the unique identifier for this sprite.
@@ -135,7 +139,7 @@ func (p *visualObject) markDestroyed() {
 // state is mutated.
 func (p *visualObject) initSpriteCostumes(sprite *coreproject.SpriteConfig, layout *coreproject.CostumeLayout) {
 	if sprite.Costumes != nil {
-		p.init(sprite.Costumes, sprite.GetCostumeIndex())
+		p.init(sprite.Costumes, sprite.CostumeIndex)
 		return
 	}
 
@@ -162,11 +166,7 @@ func (p *visualObject) initSpriteCostumes(sprite *coreproject.SpriteConfig, layo
 		p.addCostumeFrames(layout.Frames, images, cmps.FaceRight, cmps.BitmapResolution)
 	}
 
-	costumeIndex := sprite.GetCostumeIndex()
-	if costumeIndex < 0 || costumeIndex >= len(p.costumes) {
-		costumeIndex = 0
-	}
-	p.setCostumeIndex(costumeIndex)
+	p.setInitialCostumeIndex(sprite.CostumeIndex)
 }
 
 func (p *visualObject) addCostumeFrames(frames []coreproject.CostumeFrame, images []*costumeSetImage, faceRight float64, bitmapResolution int) {
@@ -183,10 +183,7 @@ func (p *visualObject) initBackdrops(configs []*coreproject.BackdropConfig, cost
 	for i, cfg := range configs {
 		p.costumes[i] = newBackdropCostume(cfg)
 	}
-	if costumeIndex >= len(configs) || costumeIndex < 0 {
-		costumeIndex = 0
-	}
-	p.setCostumeIndex(costumeIndex)
+	p.setInitialCostumeIndex(costumeIndex)
 }
 
 // initWithSize initializes with a single costume of the specified size.

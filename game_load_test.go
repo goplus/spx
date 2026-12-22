@@ -1177,17 +1177,24 @@ func TestBootstrapAppliesTouchTargetsFromMain(t *testing.T) {
 
 // Display, title and runtime fonts.
 
-type gameDisplayPlatformMgr struct {
+type loadGamePlatformMgr struct {
 	gameTestPlatformMgr
-	width, height int64
-	fullscreen    bool
+	title                 string
+	width, height, maxFPS int64
+	fullscreen, stretch   bool
 }
 
-func (m *gameDisplayPlatformMgr) SetWindowSize(width, height int64, _ bool) {
+func (m *loadGamePlatformMgr) SetWindowTitle(title string) { m.title = title }
+
+func (m *loadGamePlatformMgr) SetMaxFps(fps int64) { m.maxFPS = fps }
+
+func (m *loadGamePlatformMgr) SetStretch(enabled bool, _, _ int64) { m.stretch = enabled }
+
+func (m *loadGamePlatformMgr) SetWindowSize(width, height int64, _ bool) {
 	m.width, m.height = width, height
 }
 
-func (m *gameDisplayPlatformMgr) SetWindowFullscreen(value bool) { m.fullscreen = value }
+func (m *loadGamePlatformMgr) SetWindowFullscreen(value bool) { m.fullscreen = value }
 
 type recordingProjectFontBridge struct {
 	defaultPath string
@@ -1218,8 +1225,7 @@ func TestRuntimeTitleUsesProjectDirectory(t *testing.T) {
 	for _, title := range []string{"", "My Dragon Game"} {
 		t.Run(title, func(t *testing.T) {
 			var game Game
-			proj := coreproject.ProjectConfig{}
-			got := game.applyRuntimeConfig(&Config{Title: title}, &proj)
+			got := game.applyRuntimeConfig(Config{Title: title})
 			want := title
 			if want == "" {
 				want = "02-Dragon (by spx)"
@@ -1236,7 +1242,7 @@ func TestGameDisplayConfigurationAndBackgroundMusic(t *testing.T) {
 	game := setupStageLoadTestGame(t, gameTestFS{
 		"sounds/主题曲/index.json": `{"path":"theme.wav"}`,
 	})
-	manager := &gameDisplayPlatformMgr{}
+	manager := &loadGamePlatformMgr{}
 	pkgengine.PlatformMgr = manager
 	previousScale := engine.WindowScale()
 	t.Cleanup(func() {
@@ -1244,13 +1250,23 @@ func TestGameDisplayConfigurationAndBackgroundMusic(t *testing.T) {
 		engine.SetDebugMode(false)
 		spxlog.SetLevel(spxlog.LevelInfo)
 	})
-	project := &coreproject.ProjectConfig{Debug: true, FullScreen: true, WindowScale: 2, Bgm: "主题曲", Map: coreproject.MapConfig{Width: 480, Height: 360}}
+	project := &coreproject.ProjectConfig{
+		Debug: true, FullScreen: true, WindowScale: 2, MaxFPS: 30,
+		Bgm: "主题曲", Map: coreproject.MapConfig{Width: 480, Height: 360},
+	}
 	backend := &fakeAudioBackend{}
 	game.soundMgr.Init(backend)
-	game.setupDisplayConfig(project)
-	game.setupWorldAndWindow(project)
-	game.setupPlatformAndCamera(project)
-	game.setupAudioAndTilemap(project)
+	gamer := reflect.ValueOf(game).Elem()
+	plan, err := game.prepareProject(game.fs, project, gamer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Applying the stage must use the settings captured during preparation.
+	project.FullScreen, project.MaxFPS, project.StretchMode = false, 60, new(false)
+	game.applyPreparedStage(gamer, project, game.lifecycle.generation(), &plan)
+	if !manager.stretch || manager.maxFPS != 30 || game.displayState.WindowScale != 1 {
+		t.Fatalf("stretch=%v maxFPS=%d scale=%v", manager.stretch, manager.maxFPS, game.displayState.WindowScale)
+	}
 	if !game.debugState.Debug || !manager.fullscreen || len(backend.plays) != 1 {
 		t.Fatalf("debug=%v fullscreen=%v music plays=%v", game.debugState.Debug, manager.fullscreen, backend.plays)
 	}

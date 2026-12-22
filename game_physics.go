@@ -111,12 +111,14 @@ func (p *Game) DebugDrawLines(points []float64, color Color) {
 }
 
 func (p *Game) applyPhysicsSettings(settings coreproject.SystemSettings) {
-	p.autoTouchLayers = settings.AutoSetCollisionLayer // Legacy name for automatic touch filtering.
+	p.physicsEnabled = settings.PhysicsEnabled
+	// Project validation requires exactly one of physics and automatic touch layers.
+	p.autoTouchLayers = !settings.PhysicsEnabled
 	p.touchByShape = settings.TouchByShape
 	spxlog.Debug("TouchByShape: %v", settings.TouchByShape)
 	spxlog.Debug("AutoTouchLayers: %v", p.autoTouchLayers)
 
-	engine.Managers().SpriteMgr.SetPixelCollisionSamplingStep(settings.PixelCollisionPrecision)
+	engine.Managers().SpriteMgr.SetPixelCollisionSamplingStep(settings.PixelSamplingStep)
 
 	physics := engine.Managers().PhysicsMgr
 	physics.SetGlobalGravity(settings.GlobalGravity)

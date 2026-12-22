@@ -16,9 +16,7 @@
 
 package project
 
-import (
-	"github.com/goplus/spbase/mathf"
-)
+import "github.com/goplus/spbase/mathf"
 
 type Config struct {
 	Title              string `json:"title,omitempty"`
@@ -72,7 +70,7 @@ type ProjectConfig struct {
 	PixelCollisionPrecision *string `json:"pixelCollisionPrecision"`
 
 	Physics               bool     `json:"physics"`
-	AutoSetCollisionLayer *bool    `json:"autoSetCollisionLayer"`
+	AutoSetCollisionLayer *bool    `json:"autoSetCollisionLayer"` // Legacy name for automatic touch filtering.
 	GlobalGravity         *float64 `json:"globalGravity"`
 	GlobalFriction        *float64 `json:"globalFriction"`
 	GlobalAirDrag         *float64 `json:"globalAirDrag"`
@@ -234,14 +232,6 @@ func (p *ProjectConfig) ResourcePaths(yield func(*string) bool) {
 	yield(&p.TilemapPath)
 }
 
-func (p *ProjectConfig) GetBackdrops() []*BackdropConfig {
-	return p.Backdrops
-}
-
-func (p *ProjectConfig) GetBackdropIndex() int {
-	return p.BackdropIndex
-}
-
 // ResourcePaths yields the editable costume and atlas references in a sprite index.
 func (p *SpriteConfig) ResourcePaths(yield func(*string) bool) {
 	for _, costume := range p.Costumes {
@@ -255,10 +245,6 @@ func (p *SpriteConfig) ResourcePaths(yield func(*string) bool) {
 	if p.CostumeMPSet != nil {
 		yield(&p.CostumeMPSet.Path)
 	}
-}
-
-func (p *SpriteConfig) GetCostumeIndex() int {
-	return p.CostumeIndex
 }
 
 func (p *SoundConfig) ResourcePaths(yield func(*string) bool) {

@@ -26,6 +26,7 @@ import (
 
 	"github.com/goplus/spbase/mathf"
 	"github.com/goplus/spx/v4/internal/core/clock"
+	"github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
@@ -676,11 +677,11 @@ func TestRuntimeStateResetPreservesRegistrationsAndMapViews(t *testing.T) {
 	})
 	bridge.InternalUpdateFrame(.25, nil)
 	bridge.AdvanceTimeSinceGameStart(.25)
-	state.layerSortMode = layerSortModeVertical
+	state.layerSortMode = project.LayerSortVertical
 	oldPosition := oldSprite.position
 
 	resetRuntimeState()
-	if len(sprites) != 0 || len(nodes) != 0 || bridge.TimeSinceGameStarted() != 0 || HasLayerSortMethod() {
+	if len(sprites) != 0 || len(nodes) != 0 || bridge.TimeSinceGameStarted() != 0 || LayerSortingEnabled() {
 		t.Fatal("session reset retained objects, elapsed time, or layer sorting")
 	}
 	if len(state.jobs.timers) != 0 || len(state.jobs.tweens) != 0 {

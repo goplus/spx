@@ -440,23 +440,7 @@ func TestShapeValue(t *testing.T) {
 	}
 }
 
-func TestProjectConfigHelpers(t *testing.T) {
-	proj := &ProjectConfig{
-		Backdrops:     []*BackdropConfig{{}, {}},
-		BackdropIndex: 1,
-	}
-	if got := proj.GetBackdrops(); len(got) != 2 {
-		t.Fatalf("GetBackdrops len = %d, want 2", len(got))
-	}
-	if got := proj.GetBackdropIndex(); got != 1 {
-		t.Fatalf("GetBackdropIndex = %d, want 1", got)
-	}
-
-	sprite := &SpriteConfig{CostumeIndex: 3}
-	if got := sprite.GetCostumeIndex(); got != 3 {
-		t.Fatalf("GetCostumeIndex = %d, want 3", got)
-	}
-
+func TestToMapMode(t *testing.T) {
 	for _, tt := range []struct {
 		name string
 		want int
@@ -474,10 +458,9 @@ func TestProjectConfigHelpers(t *testing.T) {
 }
 
 func TestResolveDisplaySettings(t *testing.T) {
-	stretch := false
 	settings := ResolveDisplaySettings(&ProjectConfig{
 		WindowScale: 2,
-		StretchMode: &stretch,
+		StretchMode: new(false),
 		Debug:       true,
 	})
 	if settings.WindowScale != 2 || settings.StretchMode || !settings.Debug {
@@ -535,21 +518,25 @@ func TestResolveRuntimeFontPlan(t *testing.T) {
 	}
 }
 
-func TestResolveMapConfigAndMetrics(t *testing.T) {
-	cfg := ResolveMapConfig(MapConfig{}, true, 480, 360)
-	if cfg.Width != 480 || cfg.Height != 360 {
-		t.Fatalf("unexpected map config: %+v", cfg)
+func TestResolveMapConfig(t *testing.T) {
+	cfg := MapConfig{Width: 640, Mode: "repeat"}
+	if got := ResolveMapConfig(cfg, false, 480, 360); got != cfg {
+		t.Fatalf("map without tilemap = %+v, want %+v", got, cfg)
 	}
+	want := MapConfig{Width: 640, Height: 360, Mode: "repeat"}
+	if got := ResolveMapConfig(cfg, true, 480, 360); got != want {
+		t.Fatalf("map with tilemap = %+v, want %+v", got, want)
+	}
+}
 
-	metrics := ResolveWorldWindowMetrics(1000, 700, 1200, 600, MapModeRepeat)
+func TestStageMetricsFitToWorld(t *testing.T) {
+	metrics := StageMetrics{WorldWidth: 1000, WorldHeight: 700, WindowWidth: 1200, WindowHeight: 600}
+	metrics.FitToWorld()
 	if metrics.MinWorldX != -500 || metrics.MinWorldY != -350 {
 		t.Fatalf("unexpected min world: %+v", metrics)
 	}
 	if metrics.WindowWidth != 1000 || metrics.WindowHeight != 600 {
 		t.Fatalf("unexpected clamped window: %+v", metrics)
-	}
-	if metrics.MapMode != MapModeRepeat {
-		t.Fatalf("unexpected map mode: %+v", metrics)
 	}
 }
 
@@ -989,32 +976,6 @@ func TestOpenBuilderResourcesFailsOnInvalidConfig(t *testing.T) {
 	}
 }
 
-func TestResolveRuntimeConfig(t *testing.T) {
-	conf := &Config{
-		Width:  640,
-		Height: 480,
-	}
-	proj := &ProjectConfig{FullScreen: true, Physics: true}
-	runtime := ResolveRuntimeConfig(conf, proj, "/tmp/demo", "env-key")
-	if runtime.Title != "demo (by spx)" {
-		t.Fatalf("runtime.Title = %q", runtime.Title)
-	}
-	if !runtime.FullScreen || !runtime.PhysicsEnabled {
-		t.Fatalf("unexpected runtime flags: %+v", runtime)
-	}
-	if runtime.WindowWidth != 640 || runtime.WindowHeight != 480 {
-		t.Fatalf("unexpected runtime size: %+v", runtime)
-	}
-	if runtime.ScreenshotKey != "env-key" {
-		t.Fatalf("runtime.ScreenshotKey = %q, want env-key", runtime.ScreenshotKey)
-	}
-	conf.Title = "My Game"
-	runtime = ResolveRuntimeConfig(conf, proj, "/tmp/demo", "env-key")
-	if runtime.Title != conf.Title {
-		t.Fatalf("runtime.Title = %q, want %q", runtime.Title, conf.Title)
-	}
-}
-
 func TestLoadSpriteAndSoundConfigResolvesResourcePaths(t *testing.T) {
 	for _, tt := range []struct {
 		name, input, spritePath, soundPath string
@@ -1148,42 +1109,69 @@ func TestLoadBuilderProjectResolvesResourcePaths(t *testing.T) {
 	}
 }
 
+func mustResolveSystemSettings(t *testing.T, config *ProjectConfig) SystemSettings {
+	t.Helper()
+	settings, err := ResolveSystemSettings(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return settings
+}
+
+func TestResolveLayerSortMode(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		want LayerSortMode
+	}{{"", LayerSortNone}, {"none", LayerSortNone}, {"vertical", LayerSortVertical}} {
+		settings := mustResolveSystemSettings(t, &ProjectConfig{LayerSortMode: test.name})
+		if settings.LayerSortMode != test.want {
+			t.Errorf("layerSortMode %q = %d, want %d", test.name, settings.LayerSortMode, test.want)
+		}
+	}
+	for _, name := range []string{"Vertical", "none ", "vertcial"} {
+		if _, err := ResolveSystemSettings(&ProjectConfig{LayerSortMode: name}); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("layerSortMode %q error = %v", name, err)
+		}
+	}
+}
+
 func TestResolveSystemSettings(t *testing.T) {
-	settings := ResolveSystemSettings(&ProjectConfig{})
-	if settings.PathCellSizeX != DefaultPathCellSize || settings.PathCellSizeY != DefaultPathCellSize {
+	settings := mustResolveSystemSettings(t, &ProjectConfig{})
+	if settings.PathCellSize != mathf.NewVec2(DefaultPathCellSize, DefaultPathCellSize) {
 		t.Fatalf("unexpected path defaults: %+v", settings)
 	}
-	if settings.AudioMaxDistance != float64(DefaultAudioMaxDistance) {
+	if settings.AudioMaxDistance != DefaultAudioMaxDistance {
 		t.Fatalf("unexpected audio defaults: %+v", settings)
 	}
-	if settings.TouchByShape || !settings.AutoSetCollisionLayer {
+	if settings.TouchByShape || settings.PhysicsEnabled {
 		t.Fatalf("unexpected collision defaults: %+v", settings)
 	}
-	if settings.PixelCollisionPrecision != collision.PixelPrecisionHigh {
-		t.Fatalf("default pixel collision precision = %d, want %d", settings.PixelCollisionPrecision, collision.PixelPrecisionHigh)
+	if settings.PixelSamplingStep != collision.PixelPrecisionHigh {
+		t.Fatalf("default pixel sampling step = %d, want %d", settings.PixelSamplingStep, collision.PixelPrecisionHigh)
 	}
 
-	auto := false
-	byShape := true
-	precision := "high"
-	settings = ResolveSystemSettings(&ProjectConfig{
-		TouchByShape:            &byShape,
+	settings = mustResolveSystemSettings(t, &ProjectConfig{
+		TouchByShape:            new(true),
 		Physics:                 true,
-		AutoSetCollisionLayer:   &auto,
-		PixelCollisionPrecision: &precision,
+		AutoSetCollisionLayer:   new(false),
+		PixelCollisionPrecision: new("medium"),
+		GlobalGravity:           new(0.0),
+		AudioMaxDistance:        new(0.0),
 	})
-	if !settings.TouchByShape || settings.AutoSetCollisionLayer {
+	if !settings.TouchByShape || !settings.PhysicsEnabled || settings.PixelSamplingStep != collision.PixelPrecisionMedium {
 		t.Fatalf("unexpected collision overrides: %+v", settings)
 	}
-	if settings.PixelCollisionPrecision == 0 {
-		t.Fatalf("expected parsed precision: %+v", settings)
+	if settings.GlobalGravity != 0 || settings.AudioMaxDistance != 0 {
+		t.Fatalf("explicit zero settings replaced by defaults: %+v", settings)
 	}
 }
 
 func TestTouchSensingModeIsIndependentOfPhysics(t *testing.T) {
 	for _, physics := range []bool{false, true} {
 		for _, byShape := range []bool{false, true} {
-			settings := ResolveSystemSettings(&ProjectConfig{Physics: physics, TouchByShape: &byShape})
+			settings := mustResolveSystemSettings(t, &ProjectConfig{
+				Physics: physics, AutoSetCollisionLayer: new(!physics), TouchByShape: &byShape,
+			})
 			if settings.TouchByShape != byShape {
 				t.Fatalf("physics=%v, touchByShape=%v: shape=%v", physics, byShape, settings.TouchByShape)
 			}
@@ -1208,7 +1196,7 @@ func TestProjectTouchByShapeRoundTrip(t *testing.T) {
 			if err := json.Unmarshal([]byte(test.input), &config); err != nil {
 				t.Fatal(err)
 			}
-			if ResolveSystemSettings(&config).TouchByShape != test.want {
+			if mustResolveSystemSettings(t, &config).TouchByShape != test.want {
 				t.Fatalf("resolved shape mode != %v", test.want)
 			}
 			data, err := json.Marshal(config)
@@ -1235,8 +1223,7 @@ func TestProjectTouchByShapeRoundTrip(t *testing.T) {
 }
 
 func TestProjectTouchByShapeDecodePreservesOtherSettings(t *testing.T) {
-	byShape := true
-	config := ProjectConfig{TouchByShape: &byShape, MaxFPS: 30}
+	config := ProjectConfig{TouchByShape: new(true), AutoSetCollisionLayer: new(false), MaxFPS: 30}
 	if err := json.Unmarshal([]byte(`{"physics":true,"map":{"width":100},"bgm":"music"}`), &config); err != nil {
 		t.Fatal(err)
 	}
@@ -1246,7 +1233,7 @@ func TestProjectTouchByShapeDecodePreservesOtherSettings(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"touchByShape":null}`), &config); err != nil {
 		t.Fatal(err)
 	}
-	if config.TouchByShape != nil || ResolveSystemSettings(&config).TouchByShape {
+	if config.TouchByShape != nil || mustResolveSystemSettings(t, &config).TouchByShape {
 		t.Fatal("null must clear the shape setting and restore the pixel default")
 	}
 	for _, input := range []string{`{"touchByShape":"true"}`, `{"touchByShape":1}`} {
@@ -1277,9 +1264,10 @@ func TestParseCommandLineFlags(t *testing.T) {
 	}{
 		{name: "verbose fullscreen", args: []string{"-v", "-f"}, want: CommandLineEffects{Verbose: true}, fullscreen: true},
 		{name: "fullscreen alias", args: []string{"-fullscreen"}, fullscreen: true},
+		{name: "independent fullscreen flags", args: []string{"-f", "-fullscreen=false"}, fullscreen: true},
 		{name: "help", args: []string{"-h"}, want: CommandLineEffects{ShowHelp: true}},
 		{name: "preserve fullscreen", conf: Config{FullScreen: true}, fullscreen: true},
-		{name: "invalid flag", args: []string{"-f", "-unknown"}, wantErr: true},
+		{name: "invalid flag", args: []string{"-v", "-f", "-unknown"}, wantErr: true},
 		{name: "disabled parsing", args: []string{"-unknown"}, conf: Config{DontParseFlags: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

@@ -35,6 +35,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/goplus/spbase/mathf"
 	spxfs "github.com/goplus/spx/v4/fs"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/core/clock"
@@ -77,13 +78,6 @@ func (m *loadGameResMgr) ApplyProjectFonts(string, pkgengine.Array, pkgengine.Ar
 	m.applyCalls++
 	return m.fontError
 }
-
-type loadGamePlatformMgr struct {
-	gameTestPlatformMgr
-	title string
-}
-
-func (m *loadGamePlatformMgr) SetWindowTitle(title string) { m.title = title }
 
 type loadGameAudioMgr struct {
 	pkgengine.IAudioMgr
@@ -140,7 +134,12 @@ func isolatedGameTest(t *testing.T) bool {
 
 func TestLoadGameLoadsStageBeforeStartingScripts(t *testing.T) {
 	files := gameTestFS{
-		"index.json":                          `{"run":{"title":"loaded game"},"zorder":["DirectLoadSprite"]}`,
+		"index.json": `{
+			"run":{"title":"loaded game"}, "zorder":["DirectLoadSprite"],
+			"map":{"width":480,"height":360},
+			"pathCellSizeX":24, "pathCellSizeY":12,
+			"audioAttenuation":0.35, "audioMaxDistance":640
+		}`,
 		"sprites/DirectLoadSprite/index.json": `{"costumes":[{"name":"default","path":"sprite.png","imageWidth":10,"imageHeight":10}]}`,
 	}
 	game := &directSpriteTestGame{}
@@ -153,7 +152,7 @@ func TestLoadGameLoadsStageBeforeStartingScripts(t *testing.T) {
 	t.Cleanup(func() {
 		pkgengine.AudioMgr = previousAudio
 	})
-	setupLoadGameFlags(t)
+	setupLoadGameFlags(t, "-f")
 	base.lifecycle.loaded.Store(false)
 	resource := &loadGameFS{gameTestFS: files}
 
@@ -166,8 +165,17 @@ func TestLoadGameLoadsStageBeforeStartingScripts(t *testing.T) {
 	if game.DirectLoadSprite == nil || game.DirectLoadSprite.g != base {
 		t.Fatal("stage sprite was not bound to its game")
 	}
+	if !platform.fullscreen {
+		t.Fatal("-f did not enable fullscreen on the platform")
+	}
 	if platform.title != "loaded game" {
 		t.Fatalf("window title = %q", platform.title)
+	}
+	if size := base.pathfindingState.cellSize; size != mathf.NewVec2(24, 12) {
+		t.Fatalf("path cell size = %v, want 24x12", size)
+	}
+	if audio := base.audioState; audio.Attenuation != 0.35 || audio.MaxDistance != 640 {
+		t.Fatalf("audio attenuation/distance = %v/%v, want 0.35/640", audio.Attenuation, audio.MaxDistance)
 	}
 	if len(base.lifecycle.tasks) == 0 || base.lifecycle.bootstrapDone.Load() {
 		t.Fatal("load must queue bootstrap hooks without running them")
@@ -204,6 +212,9 @@ func TestLoadGameAppliesPhysicsBeforeLoadingSprites(t *testing.T) {
 
 				if err := base.loadGame(&loadGameFS{gameTestFS: files}, base.lifecycle.generation()); err != nil {
 					t.Fatal(err)
+				}
+				if base.physicsEnabled != physics || base.autoTouchLayers == physics {
+					t.Fatalf("physics=%v, automatic touch layers=%v, want %v/%v", base.physicsEnabled, base.autoTouchLayers, physics, !physics)
 				}
 				sprite := spriteOf(base.spritePrototypes[test.spriteName])
 				if sprite == nil || sprite.g != base {
@@ -277,6 +288,7 @@ func TestLoadGameFontFailureDoesNotStartScripts(t *testing.T) {
 func TestLoadGameProjectValidationClosesResources(t *testing.T) {
 	for _, test := range []struct{ name, project, want string }{
 		{"physics settings", `{"physics":true}`, "autoSetCollisionLayer and physics"},
+		{"layer sort mode", `{"layerSortMode":"vertcial"}`, `unknown layerSortMode "vertcial"`},
 		{"null backdrop", `{"backdrops":[{"name":"valid"},null]}`, "backdrops[1] is null"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

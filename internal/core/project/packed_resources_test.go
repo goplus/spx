@@ -247,7 +247,7 @@ func TestPackedProjectTouchByShapePrecedence(t *testing.T) {
 			if err := json.Unmarshal(index.projectRaw, &config); err != nil {
 				t.Fatal(err)
 			}
-			if (config.TouchByShape == nil) != test.wantNil || ResolveSystemSettings(&config).TouchByShape != test.want {
+			if (config.TouchByShape == nil) != test.wantNil || mustResolveSystemSettings(t, &config).TouchByShape != test.want {
 				t.Fatalf("unexpected merged shape setting: %s", index.projectRaw)
 			}
 		})

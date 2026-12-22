@@ -29,10 +29,10 @@ func ParseCommandLineFlags(fs *flag.FlagSet, args []string, conf *Config) (Comma
 		return effects, nil
 	}
 
-	verbose := fs.Bool("v", false, "print verbose information")
-	fullscreen := fs.Bool("f", false, "full screen")
-	help := fs.Bool("h", false, "show help information")
-	fullscreen2 := fs.Bool("fullscreen", false, "server mode")
+	fs.BoolVar(&effects.Verbose, "v", false, "print verbose information")
+	fs.BoolVar(&effects.ShowHelp, "h", false, "show help information")
+	shortFullscreen := fs.Bool("f", false, "full screen")
+	fullscreen := fs.Bool("fullscreen", false, "full screen")
 
 	fs.String("controller", "", "controller's name")
 	fs.Bool("servermode", false, "server mode")
@@ -48,11 +48,9 @@ func ParseCommandLineFlags(fs *flag.FlagSet, args []string, conf *Config) (Comma
 	fs.Bool("no-header", false, "disable engine's header output")
 
 	if err := fs.Parse(args); err != nil {
-		return effects, err
+		return CommandLineEffects{}, err
 	}
 
-	effects.Verbose = *verbose
-	effects.ShowHelp = *help
-	conf.FullScreen = conf.FullScreen || *fullscreen2 || *fullscreen
+	conf.FullScreen = conf.FullScreen || *shortFullscreen || *fullscreen
 	return effects, nil
 }
