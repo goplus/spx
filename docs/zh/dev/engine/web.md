@@ -16,6 +16,8 @@ make build-web MODE=normal
 make export-web MODE=normal
 ```
 
+[Web 预览自动刷新](./live_reload.md)
+
 #### 2. 小游戏模式(minigame)
 1. 单线程；当前构建配置对小游戏使用 `threads=no`。如果使用旧的 Godot 4.2.2 构建，应先确认小游戏导出兼容性；仓库当前内置版本为 Godot 4.4.1。
 2. 微信平台的包体限制可能调整，不能把 30M 当作永久规则。导出流程在压缩模式下会将 wasm 压缩为 Brotli；可用 `-build=fast` 跳过压缩以加快本地调试。

@@ -24,10 +24,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/webserver"
 )
 
 // A value receiver keeps staging paths private to this export.
@@ -56,6 +59,25 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 	}
 	if err := cmd.buildWebBundle(mode); err != nil {
 		return err
+	}
+
+	// A watch export may finish staging after its server stopped or lost
+	// ownership. Recheck under the same lock as runweb and stopweb.
+	if owner := os.Getenv("SPX_WATCH_PID"); owner != "" && cmd.Args.CmdName == "exportweb" {
+		project := webserver.Project(cmd.TargetDir)
+		lease, err := acquireProjectLock(context.Background(), project)
+		if err != nil {
+			return err
+		}
+		defer lease.Close()
+		current, err := cmd.previewState()
+		if err != nil {
+			return err
+		}
+		server := webserver.New(runtime.GOOS).For(project, webserver.Worktree(cmd.BinDir))
+		if !current.watch || strconv.Itoa(current.pid) != owner || !server.Matches(current.pid) {
+			return errors.New("web preview is no longer active")
+		}
 	}
 
 	// Keep private ACLs off the project volume. Fold the resolved output

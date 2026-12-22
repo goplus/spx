@@ -1,0 +1,15 @@
+# Web 预览自动刷新
+
+在工作树中安装并执行一次 `make link` 后，直接用 `spx runweb --watch` 启动预览。默认安装会在首次预览时补齐缺失的 Web 资源。
+
+```sh
+spx runweb tutorial/00-Hello --watch
+```
+
+在仓库根目录执行 `make runweb DEMO_INDEX=2 WATCH=1` 也能预览同一示例。需要固定端口时，给 `spx runweb` 加上 `--port 8107`。只想获取网址时，加上 `--no-browser`。
+
+保存 `.spx` 脚本，或在 `assets/` 下新增、修改、删除文件后，后台预览服务会等待连续写入结束，再用同一套 SPX 工具执行 `spx exportweb`。导出成功后浏览器会刷新页面，游戏从头运行。刷新脚本只出现在预览响应中，导出的 HTML 可以直接发布。
+
+导出失败时，浏览器会在原有游戏画面上显示错误。修正文件并再次保存即可重试。预览服务会忽略 `project/`、`.temp/`、`.spx/` 中的生成文件和 `*.import` 文件。
+
+执行 `spx stopweb tutorial/00-Hello` 同时停止预览和文件监听。执行 `spx runweb tutorial/00-Hello` 即可切回普通预览。

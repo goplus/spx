@@ -191,11 +191,14 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 }
 
 func TestParseWorkflowRunDemoArgs(t *testing.T) {
-	cfg, err := parseDemoArgs([]string{"--demo-index", "2", "--mode", "web", "--port", "8123", "--movie", "true"})
+	if _, err := parseDemoArgs([]string{"--demo-index", "2", "--watch"}); err == nil {
+		t.Fatal("accepted --watch outside Web mode")
+	}
+	cfg, err := parseDemoArgs([]string{"--demo-index", "2", "--mode", "web", "--watch=1", "--port", "8123", "--movie", "true"})
 	if err != nil {
 		t.Fatalf("parseDemoArgs returned error: %v", err)
 	}
-	if cfg.demoIndex != 2 || cfg.mode != "web" || cfg.port != 8123 || cfg.movie != "true" {
+	if cfg.demoIndex != 2 || cfg.mode != "web" || !cfg.watch || cfg.port != 8123 || cfg.movie != "true" {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 }
@@ -250,13 +253,13 @@ func TestRunDemoWorkflow(t *testing.T) {
 	for _, mode := range []string{"run", "runnative", "rune", "editor", "web"} {
 		t.Run(mode, func(t *testing.T) {
 			runner := &recordingRunner{demos: []string{"tutorial/00-Hello", "tutorial/01-Weather"}}
-			cfg := demoOptions{demoIndex: 2, mode: mode, movie: "true", port: 8105}
+			cfg := demoOptions{demoIndex: 2, mode: mode, movie: "true", port: 8105, watch: mode == "web"}
 			if err := cfg.run(runner); err != nil {
 				t.Fatal(err)
 			}
 			args := []string{mode, "-movie=true"}
 			if mode == "web" {
-				args = []string{"runweb", "--port", "8105"}
+				args = []string{"runweb", "--watch", "--port", "8105"}
 			}
 			want := []recordedCommand{{dir: runner.demos[1], name: spxpath.Executable(dir, "spx"), args: args}}
 			if !reflect.DeepEqual(runner.commands, want) || len(runner.calls) != 0 || runner.stopCalls != 0 {

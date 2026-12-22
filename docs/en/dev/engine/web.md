@@ -16,6 +16,8 @@ make build-web MODE=normal
 make export-web MODE=normal
 ```
 
+[Live reload for Web previews](./live_reload.md)
+
 ## `minigame`
 
 Targets mini-game environments whose JavaScript and WebAssembly implementations differ from a normal browser. The export includes compatibility adapters and platform packaging. The Go launcher facade is a compatibility workaround, not a native `WebAssembly.Instance`; see [the mini-game adapter guide](../wxgame_go_wasm_adapter.md).

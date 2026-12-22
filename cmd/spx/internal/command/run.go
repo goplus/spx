@@ -58,10 +58,21 @@ func (cmd *CmdTool) RunWeb() error {
 	if err := cmd.ensureWebRuntime(); err != nil {
 		return err
 	}
-	if err := cmd.ExportWeb(); err != nil {
+	port, err := cmd.publishPreview()
+	if err != nil {
 		return err
 	}
-	return cmd.startWebServer()
+	url := "http://127.0.0.1:" + strconv.Itoa(port)
+	if !cmd.Args.NoBrowser {
+		if err := openBrowser(url); err != nil {
+			logWarnf("Failed to open browser automatically: %v", err)
+		}
+	}
+	logInfof("Web server running at %s", url)
+	if cmd.Args.Watch {
+		logInfof("Watching %s for script and asset changes", cmd.TargetDir)
+	}
+	return nil
 }
 
 func (cmd *CmdTool) StopWeb() error {
@@ -71,11 +82,11 @@ func (cmd *CmdTool) StopWeb() error {
 		return err
 	}
 	defer lease.Close()
-	pid, _, err := cmd.previewState()
+	prev, err := cmd.previewState()
 	if err != nil {
 		return err
 	}
-	if _, err := webserver.New(runtime.GOOS).For(project).Stop(pid); err != nil {
+	if _, err := webserver.New(runtime.GOOS).For(project).Stop(prev.pid); err != nil {
 		return err
 	}
 	if err := os.Remove(cmd.webServerPIDPath()); !errors.Is(err, os.ErrNotExist) {
@@ -176,72 +187,66 @@ func (cmd *CmdTool) webSetupRoot() string {
 	return root
 }
 
-func (cmd *CmdTool) startWebServer() error {
-	port, err := cmd.ensureWebServer()
-	if err != nil {
-		return err
-	}
-	url := "http://127.0.0.1:" + strconv.Itoa(port)
-	if !cmd.Args.NoBrowser {
-		if err := openBrowser(url); err != nil {
-			logWarnf("Failed to open browser automatically: %v", err)
-		}
-	}
-	logInfof("Web server running at %s", url)
-	return nil
-}
-
-// Serialize PID updates separately from export. An existing server serves the
-// newly published directory on its next request, without a restart.
-func (cmd *CmdTool) ensureWebServer() (int, error) {
-	project := webserver.Project(cmd.TargetDir)
-	lease, err := acquireProjectLock(context.Background(), project)
+// Serialize publication and PID replacement with watch exports and stopweb.
+// Browser launchers can block, so open the URL after releasing the lock.
+func (cmd *CmdTool) publishPreview() (int, error) {
+	lease, err := acquireProjectLock(context.Background(), webserver.Project(cmd.TargetDir))
 	if err != nil {
 		return 0, err
 	}
 	defer lease.Close()
+	if cmd.Args.Watch {
+		// Creating the generated directory changes the project's own timestamp.
+		if err := ensureWebDirectory(cmd.ProjectDir); err != nil {
+			return 0, err
+		}
+		cmd.watchSince = time.Now().UnixNano()
+	}
+	if err := cmd.ExportWeb(); err != nil {
+		return 0, err
+	}
+	return cmd.ensureWebServer()
+}
 
-	pid, port, err := cmd.previewState()
+// The caller holds the project lock through publication and PID replacement.
+func (cmd *CmdTool) ensureWebServer() (int, error) {
+	project := webserver.Project(cmd.TargetDir)
+	prev, err := cmd.previewState()
 	if err != nil {
 		return 0, err
 	}
 	worktree := webserver.Worktree(cmd.BinDir)
 	stopper := webserver.New(runtime.GOOS)
-	if port != 0 && (cmd.ServerPort == 0 || cmd.ServerPort == port) && stopper.For(project, worktree).Matches(pid) {
-		return port, nil
+	samePort := prev.port != 0 && (cmd.ServerPort == 0 || cmd.ServerPort == prev.port)
+	if samePort && prev.watch == cmd.Args.Watch && stopper.For(project, worktree).Matches(prev.pid) {
+		return prev.port, nil
 	}
-
-	python, err := exec.LookPath("python3")
+	server, err := cmd.previewCommand(project)
 	if err != nil {
-		python, err = exec.LookPath("python")
-		if err != nil {
-			return 0, errors.New("neither python nor python3 command found in PATH")
-		}
+		return 0, err
 	}
-	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
-	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort), project, worktree)
 	owner := stopper.For(project)
-	// An explicit port can be held by this project from a different installation.
-	if port != 0 && port == cmd.ServerPort {
-		if _, err := owner.Stop(pid); err != nil {
+	// Only an explicit port requires stopping the old server before binding.
+	if samePort && cmd.ServerPort != 0 {
+		if _, err := owner.Stop(prev.pid); err != nil {
 			return 0, err
 		}
-		pid = 0
+		prev.pid = 0
 	}
-	port, err = startPreview(server)
+	port, err := startPreview(server)
 	if err != nil {
 		return 0, err
 	}
 
 	// Leave the running preview in place if the requested port was busy.
-	if pid != server.Process.Pid {
-		if _, err := owner.Stop(pid); err != nil {
+	if prev.pid != server.Process.Pid {
+		if _, err := owner.Stop(prev.pid); err != nil {
 			server.Process.Kill()
 			return 0, err
 		}
 	}
 	err = fileutil.WriteFileAtomic(cmd.webServerPIDPath(), func(f *os.File) error {
-		_, err := fmt.Fprintln(f, server.Process.Pid, port)
+		_, err := fmt.Fprintln(f, server.Process.Pid, port, cmd.Args.Watch)
 		return err
 	}, nil)
 	if err != nil {
@@ -251,18 +256,48 @@ func (cmd *CmdTool) ensureWebServer() (int, error) {
 	return port, nil
 }
 
-func (cmd *CmdTool) previewState() (pid, port int, err error) {
+func (cmd *CmdTool) previewCommand(project string) (*exec.Cmd, error) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		python, err = exec.LookPath("python")
+		if err != nil {
+			return nil, errors.New("neither python nor python3 command found in PATH")
+		}
+	}
+	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
+	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort))
+	if cmd.Args.Watch {
+		cli, err := cliPath()
+		if err != nil {
+			return nil, err
+		}
+		server.Dir = cmd.TargetDir
+		server.Env = append(os.Environ(), "SPX_BIN="+cmd.BinDir, "SPX_WATCH_SINCE="+strconv.FormatInt(cmd.watchSince, 10))
+		server.Args = append(server.Args, "--watch", cli)
+	}
+	server.Args = append(server.Args, project, webserver.Worktree(cmd.BinDir))
+	return server, nil
+}
+
+type webPreview struct {
+	pid, port int
+	watch     bool
+}
+
+func (cmd *CmdTool) previewState() (webPreview, error) {
 	data, err := os.ReadFile(cmd.webServerPIDPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, 0, nil
+		return webPreview{}, nil
 	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("failed to read web server pid: %w", err)
+		return webPreview{}, fmt.Errorf("failed to read web server pid: %w", err)
 	}
-	if _, err := fmt.Sscan(string(data), &pid, &port); err != nil || pid <= 0 || port <= 0 || port > 65535 {
-		return 0, 0, nil
+	var prev webPreview
+	_, err = fmt.Sscan(string(data), &prev.pid, &prev.port, &prev.watch)
+	if err != nil || prev.pid <= 0 || prev.port <= 0 || prev.port > 65535 {
+		return webPreview{}, nil
 	}
-	return pid, port, nil
+	return prev, nil
 }
 
 // The server reports its bound port after listen succeeds. Choosing a free

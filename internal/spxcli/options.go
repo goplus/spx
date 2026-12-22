@@ -33,6 +33,7 @@ type Options struct {
 	ServerAddr      string
 	Port            int
 	NoBrowser       bool
+	Watch           bool
 	ServerMode      bool
 	ControllerName  string
 	HeadlessMode    bool
@@ -70,6 +71,7 @@ func (o *Options) RuntimeArgs() []string {
 		}
 	}
 	addFlag("--no-browser", o.NoBrowser)
+	addFlag("--watch", o.Watch)
 	addFlag("-servermode", o.ServerMode)
 	if o.ControllerName != "" {
 		args = append(args, "-controller", o.ControllerName)
@@ -95,6 +97,7 @@ func (o *Options) Bind(f *flag.FlagSet) *bool {
 	f.BoolVar(help, "help", false, "show help information")
 
 	webserver.RegisterPort(f, &o.Port)
+	f.BoolVar(&o.Watch, "watch", false, "reload the Web preview after script or asset changes")
 	f.BoolVar(&o.NoBrowser, "no-browser", false, "serve without opening a browser")
 	f.StringVar(&o.ServerAddr, "serveraddr", "", "server address")
 	o.Path = "."
