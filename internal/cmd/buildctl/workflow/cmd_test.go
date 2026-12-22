@@ -439,10 +439,10 @@ func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 		{"dev", "dev", nil, installWeb, []string{"exportpack", "exporttemplateweb"}},
 		{"editor", "editor", nil, nil, nil},
 		{"desktop", "desktop", nil, install, []string{"exportpack"}},
-		{"web", "web", nil, install, []string{"exporttemplateweb"}},
+		{"web", "web", nil, installWeb, []string{"exporttemplateweb"}},
 		{"android", "android", nil, nil, nil},
 		{"ios", "ios", nil, nil, nil},
-		{"fast web", "web", &unoptimized, install, []string{"exporttemplateweb"}},
+		{"fast web", "web", &unoptimized, installWeb, []string{"exporttemplateweb"}},
 		{"optimized dev", "dev", &optimized, installWeb, []string{"exportpack", "exporttemplateweb"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
