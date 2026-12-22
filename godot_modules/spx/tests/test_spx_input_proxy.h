@@ -33,6 +33,7 @@
 #include "../spx_engine.h"
 #include "../spx_input_mgr.h"
 #include "core/templates/vector.h"
+#include "scene/gui/line_edit.h"
 #include "scene/gui/slider.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
@@ -190,6 +191,116 @@ TEST_CASE("[SceneTree][SPX] Input proxy normalizes key codes in priority order")
 		REQUIRE_EQ(key_releases.size(), 1);
 		CHECK_EQ(key_releases[0], (GdInt)test_case.expected);
 	}
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy filters GUI presses and pairs releases across focus changes") {
+	InputFixture fixture;
+	LineEdit *edit = memnew(LineEdit);
+	fixture.root->add_child(edit);
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_keycode(Key::A);
+	key->set_unicode(U'a');
+	key->set_pressed(true);
+	edit->grab_focus();
+	fixture.window->push_input(key, true);
+	CHECK_EQ(edit->get_text(), "a");
+	CHECK_FALSE(fixture.input->get_key(-1));
+	CHECK_FALSE(fixture.input->get_key(int(Key::A)));
+	edit->release_focus();
+	key->set_echo(true);
+	fixture.window->push_input(key, true);
+	key->set_echo(false);
+	key->set_pressed(false);
+	fixture.window->push_input(key, true);
+	CHECK(key_presses.is_empty());
+	CHECK(key_releases.is_empty());
+
+	key->set_pressed(true);
+	fixture.window->push_input(key, true);
+	key->set_echo(true);
+	fixture.window->push_input(key, true);
+	CHECK_EQ(key_presses.size(), 2);
+	CHECK(fixture.input->get_key(-1));
+	CHECK(fixture.input->get_key(int(Key::A)));
+	edit->grab_focus();
+	key->set_echo(false);
+	key->set_pressed(false);
+	fixture.window->push_input(key, true);
+	CHECK_EQ(key_releases.size(), 1);
+	CHECK_FALSE(fixture.input->get_key(-1));
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy preserves shifted symbols and shared modifier codes") {
+	InputFixture fixture;
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_physical_keycode(Key::KEY_1);
+	key->set_keycode(Key::KEY_1);
+	key->set_shift_pressed(true);
+	key->set_unicode(U'!');
+	key->set_pressed(true);
+	fixture.window->push_input(key, true);
+	CHECK(fixture.input->get_key(int(Key::KEY_1)));
+	CHECK_FALSE(fixture.input->get_key(int(Key::EXCLAM)));
+	key->set_pressed(false);
+	key->set_shift_pressed(false);
+	key->set_unicode(0);
+	fixture.window->push_input(key, true);
+	REQUIRE_EQ(key_releases.size(), 1);
+	CHECK_EQ(key_releases[0], int(Key::EXCLAM));
+	CHECK_FALSE(fixture.input->get_key(-1));
+
+	key->set_physical_keycode(Key::SHIFT);
+	key->set_keycode(Key::SHIFT);
+	key->set_pressed(true);
+	key->set_location(KeyLocation::LEFT);
+	fixture.window->push_input(key, true);
+	key->set_location(KeyLocation::RIGHT);
+	fixture.window->push_input(key, true);
+	key->set_pressed(false);
+	fixture.window->push_input(key, true);
+	CHECK(fixture.input->get_key(int(Key::SHIFT)));
+	CHECK_EQ(key_releases.size(), 1);
+	key->set_location(KeyLocation::LEFT);
+	fixture.window->push_input(key, true);
+	CHECK_EQ(key_releases.size(), 2);
+	CHECK_FALSE(fixture.input->get_key(-1));
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy does not latch text-only IME input") {
+	InputFixture fixture;
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_pressed(true);
+	key->set_unicode(U'中');
+	fixture.window->push_input(key, true);
+	REQUIRE_EQ(key_presses.size(), 1);
+	REQUIRE_EQ(key_releases.size(), 1);
+	CHECK_EQ(key_presses[0], key_releases[0]);
+	CHECK_FALSE(fixture.input->get_key(-1));
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy clears KeyAny and releases held keys on focus loss, reset and destroy") {
+	InputFixture fixture;
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_pressed(true);
+	key->set_keycode(Key::A);
+	fixture.window->push_input(key, true);
+	fixture.root->propagate_notification(Node::NOTIFICATION_WM_WINDOW_FOCUS_OUT);
+	CHECK_FALSE(fixture.input->get_key(-1));
+	CHECK_EQ(key_releases.size(), 1);
+	fixture.window->push_input(key, true);
+	fixture.input->on_reset(0);
+	CHECK_FALSE(fixture.input->get_key(-1));
+	CHECK_EQ(key_releases.size(), 2);
+	fixture.input->on_start();
+	CHECK_FALSE(fixture.input->get_key(-1));
+	fixture.window->push_input(key, true);
+	fixture.input->on_destroy();
+	CHECK_FALSE(fixture.input->get_key(-1));
+	CHECK_EQ(key_releases.size(), 3);
 }
 
 TEST_CASE("[SceneTree][SPX] Input proxy reuses its node across reset and releases it on destroy") {

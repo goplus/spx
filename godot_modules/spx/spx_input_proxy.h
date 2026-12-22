@@ -32,6 +32,7 @@
 #define SPX_INPUT_PROXY_H
 
 #include "core/input/input_enums.h"
+#include "core/templates/hash_map.h"
 #include "gdextension_spx_ext.h"
 #include "scene/main/node.h"
 
@@ -40,6 +41,18 @@ class SpxInputProxy : public Node {
 
 	// Buttons whose presses reached SPX and still need matching releases.
 	BitField<MouseButtonMask> mouse_buttons_awaiting_release;
+
+	struct GameKey {
+		Key logical;
+		Key label;
+		GdInt event_code;
+	};
+	HashMap<Vector2i, GameKey> game_keys;
+	void release_key(const Vector2i &p_id);
+
+public:
+	bool has_game_keys() const { return !game_keys.is_empty(); }
+	bool is_game_key_pressed(Key p_key) const;
 
 protected:
 	void _notification(int p_what);

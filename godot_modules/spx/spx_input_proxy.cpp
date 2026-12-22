@@ -47,22 +47,58 @@ static GdInt normalize_key_event_code(const Ref<InputEventKey> &p_event) {
 	return (GdInt)(keycode != Key::NONE ? keycode : p_event->get_physical_keycode());
 }
 
+// Unicode and modifiers can change before release. Location distinguishes left/right modifiers.
+static Vector2i key_identity(const Ref<InputEventKey> &p_event) {
+	Key key = p_event->get_physical_keycode();
+	if (key == Key::NONE) {
+		key = p_event->get_keycode();
+	}
+	return Vector2i(int(key != Key::NONE ? key : p_event->get_key_label()), int(p_event->get_location()));
+}
+
+bool SpxInputProxy::is_game_key_pressed(Key p_key) const {
+	for (const auto &entry : game_keys) {
+		if (entry.value.logical == p_key || entry.value.label == p_key) {
+			return true;
+		}
+	}
+	return false;
+}
+
+void SpxInputProxy::release_key(const Vector2i &p_id) {
+	const GameKey *key = game_keys.getptr(p_id);
+	if (!key) {
+		return;
+	}
+	const GdInt code = key->event_code;
+	game_keys.erase(p_id);
+	// Go and the Web cache track the event code, not individual physical keys.
+	for (const auto &entry : game_keys) {
+		if (entry.value.event_code == code) {
+			return;
+		}
+	}
+	SPX_CALLBACK->func_on_key_released(code);
+}
+
 void SpxInputProxy::_notification(int p_what) {
 	if (p_what == NOTIFICATION_ENTER_TREE) {
 		mouse_buttons_awaiting_release.clear();
 		set_process_input(true);
 		set_process_unhandled_input(true);
+	} else if (p_what == NOTIFICATION_EXIT_TREE || p_what == NOTIFICATION_WM_WINDOW_FOCUS_OUT || p_what == NOTIFICATION_APPLICATION_FOCUS_OUT) {
+		while (!game_keys.is_empty()) {
+			const Vector2i id = game_keys.begin()->key;
+			release_key(id);
+		}
 	}
 }
 
 void SpxInputProxy::input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> key_event = p_event;
 	if (key_event.is_valid()) {
-		const GdInt keycode = normalize_key_event_code(key_event);
-		if (key_event->is_pressed()) {
-			SPX_CALLBACK->func_on_key_pressed(keycode);
-		} else if (key_event->is_released()) {
-			SPX_CALLBACK->func_on_key_released(keycode);
+		if (!key_event->is_pressed()) {
+			release_key(key_identity(key_event));
 		}
 		return;
 	}
@@ -83,6 +119,23 @@ void SpxInputProxy::input(const Ref<InputEvent> &p_event) {
 }
 
 void SpxInputProxy::unhandled_input(const Ref<InputEvent> &p_event) {
+	Ref<InputEventKey> key_event = p_event;
+	if (key_event.is_valid() && key_event->is_pressed()) {
+		const Vector2i id = key_identity(key_event);
+		if (const GameKey *held = game_keys.getptr(id)) {
+			SPX_CALLBACK->func_on_key_pressed(held->event_code);
+		} else if (!key_event->is_echo()) {
+			const GdInt code = normalize_key_event_code(key_event);
+			game_keys.insert(id, GameKey{ key_event->get_keycode(), key_event->get_key_label(), code });
+			SPX_CALLBACK->func_on_key_pressed(code);
+			// Text-only IME events have no physical key or matching key-up.
+			if (id.x == int(Key::NONE)) {
+				release_key(id);
+			}
+		}
+		return;
+	}
+
 	Ref<InputEventMouseButton> mouse_event = p_event;
 	if (mouse_event.is_null() || !mouse_event->is_pressed()) {
 		return;
