@@ -29,6 +29,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
@@ -136,7 +137,7 @@ func TestDownloadBinariesFromZipValidatesBeforeInstalling(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			env := newEngineDownloadFixture(t, "")
-			env.cacheDir = filepath.Join(env.cacheDir, "downloads") // Created on first use.
+			env.workDir = filepath.Join(env.workDir, "downloads") // Created on first use.
 			const zipName = "binaries.zip"
 			zipPath := filepath.Join(env.assetDir, zipName)
 			if tt.files == nil {
@@ -182,95 +183,157 @@ func TestDownloadBinariesFromZipValidatesBeforeInstalling(t *testing.T) {
 	}
 }
 
-func TestFetchURLToFileLeavesDestinationUntouchedOnInterruptedDownload(t *testing.T) {
-	tempDir := t.TempDir()
-	dst := filepath.Join(tempDir, "asset.zip")
-	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
-		t.Fatalf("WriteFile(%s) returned error: %v", dst, err)
-	}
-
+func TestConcurrentEngineDownloadsShareOneCacheEntry(t *testing.T) {
+	const content = "verified"
+	manifest := newEngineAssetManifestFixture(t, content)
+	asset := manifest.Assets[0]
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hijacker, ok := w.(http.Hijacker)
-		if !ok {
-			http.Error(w, "hijacking not supported", http.StatusInternalServerError)
-			return
-		}
-		conn, buf, err := hijacker.Hijack()
-		if err != nil {
-			t.Errorf("Hijack returned error: %v", err)
-			return
-		}
-		defer conn.Close()
-		if _, err := buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"); err != nil {
-			t.Errorf("WriteString returned error: %v", err)
-			return
-		}
-		if err := buf.Flush(); err != nil {
-			t.Errorf("Flush returned error: %v", err)
-		}
+		requests.Add(1)
+		_, _ = io.WriteString(w, content)
 	}))
 	defer server.Close()
-
-	if err := fetchURLToFile(server.URL, dst); err == nil {
-		t.Fatal("expected interrupted download to fail")
+	env := engineDownloadEnv{assetCacheDir: t.TempDir(), urlPrefix: server.URL + "/", manifest: &manifest}
+	cached := filepath.Join(env.assetCacheDir, asset.CacheName())
+	paths := make([]string, 8)
+	var group sync.WaitGroup
+	for i := range paths {
+		dst := filepath.Join(t.TempDir(), "work tree", asset.Name)
+		paths[i] = dst
+		group.Go(func() {
+			if err := fetchEngineAsset(env, asset.Name, dst); err != nil {
+				t.Errorf("fetchEngineAsset: %v", err)
+			}
+		})
+	}
+	group.Wait()
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("concurrent downloads = %d, want 1", got)
+	}
+	for _, path := range paths {
+		assertFileContent(t, path, content)
 	}
 
-	content, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) returned error: %v", dst, err)
-	}
-	if string(content) != "existing" {
-		t.Fatalf("destination content = %q, want original content preserved", string(content))
-	}
+	// Editing one worktree must not change either the cache or another install.
+	mustWriteFile(t, paths[0], []byte("modified"))
+	assertFileContent(t, cached, content)
+	assertFileContent(t, paths[1], content)
 
-	if matches, err := filepath.Glob(filepath.Join(tempDir, "asset.zip.tmp-*")); err != nil {
-		t.Fatalf("Glob returned error: %v", err)
-	} else if len(matches) != 0 {
-		t.Fatalf("unexpected temporary download files left behind: %v", matches)
+	for i, bad := range []string{"tampered", "short"} {
+		mustWriteFile(t, cached, []byte(bad))
+		if err := fetchEngineAsset(env, asset.Name, paths[0]); err != nil {
+			t.Fatal(err)
+		}
+		if got := requests.Load(); got != int32(i+2) {
+			t.Fatalf("downloads after corruption %q = %d, want %d", bad, got, i+2)
+		}
+		assertFileContent(t, cached, content)
+		assertFileContent(t, paths[0], content)
 	}
 }
 
-func TestFetchURLToFileRejectsDeclaredSizeBeforeCreatingTempFile(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Length", "5")
-		_, _ = w.Write([]byte("12345"))
-	}))
-	defer server.Close()
-
-	parent := filepath.Join(t.TempDir(), "missing")
-	err := fetchURLToFileWithLimit(server.URL, filepath.Join(parent, "asset.zip"), 4)
-	if !errors.Is(err, runtimebundle.ErrArchiveLimit) {
-		t.Fatalf("fetchURLToFileWithLimit error = %v, want ErrArchiveLimit", err)
-	}
-	if _, err := os.Stat(parent); !os.IsNotExist(err) {
-		t.Fatalf("download directory was created before Content-Length rejection: %v", err)
-	}
-}
-
-func TestFetchURLToFileRejectsChunkedBodyAboveLimit(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		if flusher, ok := w.(http.Flusher); ok {
-			flusher.Flush()
+func TestCachedAssetReleasesReaderOnPanic(t *testing.T) {
+	manifest := newEngineAssetManifestFixture(t, "verified")
+	asset := manifest.Assets[0]
+	env := engineDownloadEnv{assetCacheDir: t.TempDir(), manifest: &manifest}
+	mustWriteFile(t, filepath.Join(env.assetCacheDir, asset.CacheName()), []byte("verified"))
+	var reader *runtimebundle.AcquiredFile
+	defer func() {
+		if got := recover(); got != "interrupted" {
+			t.Fatalf("consumer panic = %v", got)
 		}
-		_, _ = w.Write([]byte("12345"))
-	}))
-	defer server.Close()
-
-	tempDir := t.TempDir()
-	dst := filepath.Join(tempDir, "asset.zip")
-	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
+		defer reader.Close()
+		if _, err := reader.Stat(); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("cache reader still open after panic: %v", err)
+		}
+	}()
+	if err := env.withCachedAsset(asset.Name, func(file *runtimebundle.AcquiredFile, _ int64) error {
+		reader = file
+		panic("interrupted")
+	}); err != nil {
 		t.Fatal(err)
 	}
-	err := fetchURLToFileWithLimit(server.URL, dst, 4)
-	if !errors.Is(err, runtimebundle.ErrArchiveLimit) {
-		t.Fatalf("fetchURLToFileWithLimit error = %v, want ErrArchiveLimit", err)
+}
+
+func TestEngineAssetCacheRejectsInvalidDownloads(t *testing.T) {
+	manifest := newEngineAssetManifestFixture(t, "verified")
+	asset := manifest.Assets[0]
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, "tampered")
+	}))
+	defer server.Close()
+	env := engineDownloadEnv{assetCacheDir: t.TempDir(), urlPrefix: server.URL + "/", manifest: &manifest}
+	dst := filepath.Join(t.TempDir(), asset.Name)
+	mustWriteFile(t, dst, []byte("installed"))
+	if err := fetchEngineAsset(env, asset.Name, dst); !errors.Is(err, runtimebundle.ErrDigestMismatch) {
+		t.Fatalf("download error = %v, want digest mismatch", err)
 	}
-	if content, readErr := os.ReadFile(dst); readErr != nil || string(content) != "existing" {
-		t.Fatalf("destination content = %q, err = %v; want original content", content, readErr)
+	if _, err := os.Stat(filepath.Join(env.assetCacheDir, asset.CacheName())); !os.IsNotExist(err) {
+		t.Fatalf("invalid bytes published: %v", err)
 	}
-	if matches, globErr := filepath.Glob(filepath.Join(tempDir, "asset.zip.tmp-*")); globErr != nil || len(matches) != 0 {
-		t.Fatalf("temporary download files = %v, err = %v; want none", matches, globErr)
+	// A non-file cache entry must not be overwritten or trigger a second download.
+	mustMkdirAll(t, filepath.Join(env.assetCacheDir, asset.CacheName()))
+	if err := fetchEngineAsset(env, asset.Name, dst); !errors.Is(err, runtimebundle.ErrUnsafeArchive) {
+		t.Fatalf("directory in place of cached asset: %v", err)
+	}
+	if err := fetchEngineAsset(env, "unpublished.zip", dst); err == nil {
+		t.Fatal("unlisted asset accepted")
+	}
+	manifest.Assets[0].Size = runtimebundle.MaxArchiveBytes + 1
+	if err := fetchEngineAsset(env, asset.Name, dst); !errors.Is(err, runtimebundle.ErrArchiveLimit) {
+		t.Fatalf("oversize asset error = %v", err)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("unlisted or oversize assets triggered requests: %d", got)
+	}
+	assertFileContent(t, dst, "installed")
+}
+
+func TestFetchEngineAssetRetriesInterruptedDownload(t *testing.T) {
+	const payload = "0123456789"
+	manifest := newEngineAssetManifestFixture(t, payload)
+	asset := manifest.Assets[0]
+	for _, mode := range []string{"cached", "refresh"} {
+		t.Run(mode, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Length", "10")
+				if requests.Add(1) == 1 {
+					_, _ = io.WriteString(w, payload[:3])
+					return
+				}
+				_, _ = io.WriteString(w, payload)
+			}))
+			defer server.Close()
+
+			env := engineDownloadEnv{urlPrefix: server.URL + "/", manifest: &manifest}
+			if mode == "cached" {
+				env.assetCacheDir = t.TempDir()
+			}
+			dst := filepath.Join(t.TempDir(), asset.Name)
+			mustWriteFile(t, dst, []byte("existing"))
+			if err := fetchEngineAsset(env, asset.Name, dst); !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("interrupted download: %v", err)
+			}
+			assertFileContent(t, dst, "existing")
+			if entries, err := os.ReadDir(filepath.Dir(dst)); err != nil || len(entries) != 1 {
+				t.Fatalf("incomplete installation leaked files: %v, %v", entries, err)
+			}
+			if mode == "cached" {
+				if _, err := os.Stat(filepath.Join(env.assetCacheDir, asset.CacheName())); !os.IsNotExist(err) {
+					t.Fatalf("incomplete asset published: %v", err)
+				}
+			}
+			if err := fetchEngineAsset(env, asset.Name, dst); err != nil {
+				t.Fatal(err)
+			}
+			assertFileContent(t, dst, payload)
+			if got := requests.Load(); got != 2 {
+				t.Fatalf("download attempts = %d, want 2", got)
+			}
+		})
 	}
 }
 
@@ -280,7 +343,7 @@ func TestLoadEngineAssetManifestExplainsUnavailableRuntime(t *testing.T) {
 
 	env := engineDownloadEnv{
 		version:   release.DefaultRuntimeLock().RuntimeVersion,
-		cacheDir:  t.TempDir(),
+		workDir:   t.TempDir(),
 		urlPrefix: server.URL + "/",
 	}
 	err := loadEngineAssetManifest(&env)
@@ -303,7 +366,7 @@ func TestLoadEngineAssetManifestKeepsNonNotFoundFailuresClosed(t *testing.T) {
 
 	env := engineDownloadEnv{
 		version:   release.DefaultRuntimeLock().RuntimeVersion,
-		cacheDir:  t.TempDir(),
+		workDir:   t.TempDir(),
 		urlPrefix: server.URL + "/",
 	}
 	err := loadEngineAssetManifest(&env)
@@ -351,7 +414,7 @@ func TestLoadEngineAssetManifestRejectsOversizedDownload(t *testing.T) {
 				t.Fatal(err)
 			}
 			env := engineDownloadEnv{
-				version: release.DefaultRuntimeLock().RuntimeVersion, cacheDir: cacheDir, urlPrefix: server.URL + "/",
+				version: release.DefaultRuntimeLock().RuntimeVersion, workDir: cacheDir, urlPrefix: server.URL + "/",
 			}
 			if err := loadEngineAssetManifest(&env); !errors.Is(err, runtimebundle.ErrArchiveLimit) {
 				t.Fatalf("loadEngineAssetManifest error = %v, want ErrArchiveLimit", err)
@@ -381,7 +444,7 @@ func TestLoadEngineAssetManifestRejectsOversizedLocalFile(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	env := engineDownloadEnv{version: lock.RuntimeVersion, cacheDir: t.TempDir(), assetDir: assetDir}
+	env := engineDownloadEnv{version: lock.RuntimeVersion, workDir: t.TempDir(), assetDir: assetDir}
 	if err := loadEngineAssetManifest(&env); !errors.Is(err, runtimebundle.ErrArchiveLimit) {
 		t.Fatalf("loadEngineAssetManifest error = %v, want ErrArchiveLimit", err)
 	}
@@ -415,7 +478,7 @@ func TestLoadEngineAssetManifestAcceptsSameVersionBuildMetadata(t *testing.T) {
 	defer server.Close()
 
 	env := engineDownloadEnv{
-		version: lock.RuntimeVersion, cacheDir: t.TempDir(), urlPrefix: server.URL + "/",
+		version: lock.RuntimeVersion, workDir: t.TempDir(), urlPrefix: server.URL + "/",
 	}
 	if err := loadEngineAssetManifest(&env); err != nil {
 		t.Fatalf("same-version manifest rejected stale build metadata: %v", err)
@@ -560,7 +623,10 @@ func TestShouldRefreshPreparedAssetsAllowsExplicitEnableLocally(t *testing.T) {
 	}
 }
 
-func TestPrepareWebAssetsRejectsRelativeBin(t *testing.T) {
+func TestPrepareWebAssetsRejectsInvalidInputs(t *testing.T) {
+	if err := PrepareWebAssets(t.TempDir(), "unknown", ""); err == nil || !strings.Contains(err.Error(), "unsupported web-mode") {
+		t.Fatalf("invalid mode: %v", err)
+	}
 	t.Setenv("SPX_BIN", "relative")
 	if err := PrepareWebAssets(t.TempDir(), "normal", ""); err == nil || !strings.Contains(err.Error(), "SPX_BIN") {
 		t.Fatalf("invalid installation: %v", err)
@@ -875,7 +941,7 @@ func TestDownloadRuntimePackValidatesBeforeInstalling(t *testing.T) {
 
 func TestDownloadRuntimePackKeepsLocalArchiveInCache(t *testing.T) {
 	env := newEngineDownloadFixture(t, "")
-	env.assetDir = env.cacheDir
+	env.assetDir = env.workDir
 	archive := filepath.Join(env.assetDir, release.RuntimeAssetZipName)
 	if err := writeZipFixture(archive, map[string]string{"gdspxrt.pck": "pack", "runtime.gdextension": "extension"}); err != nil {
 		t.Fatal(err)
@@ -923,7 +989,7 @@ func TestDownloadRuntimePackPreservesInstalledFilesOnIOFailure(t *testing.T) {
 				path, mode := archive, os.FileMode(0)
 				switch failure {
 				case "read-only cache":
-					path, mode = env.cacheDir, 0o500
+					path, mode = env.workDir, 0o500
 				case "read-only install directory":
 					path, mode = env.binDir, 0o500
 				}
@@ -945,7 +1011,7 @@ func TestDownloadRuntimePackPreservesInstalledFilesOnIOFailure(t *testing.T) {
 					t.Errorf("installed asset %s = %q, %v; want %q", path, data, err, want)
 				}
 			}
-			if entries, err := os.ReadDir(env.cacheDir); err != nil || len(entries) != 0 {
+			if entries, err := os.ReadDir(env.workDir); err != nil || len(entries) != 0 {
 				t.Errorf("failed installation left cache files: %v, %v", entries, err)
 			}
 			if entries, err := os.ReadDir(env.binDir); err != nil || len(entries) != 2 {
@@ -1140,7 +1206,7 @@ func TestDownloadSizeFormatting(t *testing.T) {
 			t.Fatalf("formatDownloadSize(%d)=%q,want %q", tt.size, got, tt.want)
 		}
 	}
-	if err := fetchURLToFileWithLimit("unused", filepath.Join(t.TempDir(), "output"), 0); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
+	if err := streamDownload(t.Context(), "unused", io.Discard, 0); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
 		t.Fatalf("zero limit=%v", err)
 	}
 }
@@ -1242,10 +1308,10 @@ func newEngineDownloadFixture(t *testing.T, platform string) engineDownloadEnv {
 	root := t.TempDir()
 	env := engineDownloadEnv{
 		version: "test", platform: platform, arch: "x86_64",
-		assetDir: filepath.Join(root, "assets"), cacheDir: filepath.Join(root, "cache"),
+		assetDir: filepath.Join(root, "assets"), workDir: filepath.Join(root, "cache"),
 		binDir: filepath.Join(root, "bin"), templateDir: filepath.Join(root, "templates"),
 	}
-	for _, dir := range []string{env.assetDir, env.cacheDir, env.binDir, env.templateDir} {
+	for _, dir := range []string{env.assetDir, env.workDir, env.binDir, env.templateDir} {
 		mustMkdirAll(t, dir)
 	}
 	return env
@@ -1265,8 +1331,12 @@ func assertEngineDownloadFiles(t *testing.T, env engineDownloadEnv, want map[str
 		counts[filepath.Dir(path)]++
 		assertFileContent(t, path, content)
 	}
-	for _, dir := range []string{env.cacheDir, env.binDir, env.templateDir} {
-		if entries, err := os.ReadDir(dir); err != nil || len(entries) != counts[dir] {
+	for _, dir := range []string{env.workDir, env.binDir, env.templateDir} {
+		entries, err := os.ReadDir(dir)
+		if dir == env.workDir && errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || len(entries) != counts[dir] {
 			t.Errorf("directory %s = %v, err = %v; want %d files and no temporary artifacts", dir, entries, err, counts[dir])
 		}
 	}

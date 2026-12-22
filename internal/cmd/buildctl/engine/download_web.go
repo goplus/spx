@@ -29,16 +29,26 @@ import (
 // is missing. A source-built editor and template work offline.
 func PrepareWebAssets(repoRoot, mode, assetDir string) error {
 	editor, template, err := webInputs(repoRoot, mode, assetDir)
+	if err != nil || (!editor && !template) {
+		return err
+	}
+
+	// Both inputs share one manifest and the worktree's Web installation.
+	env, err := prepareEngineDownloadEnv(repoRoot, "web", assetDir, true)
 	if err != nil {
 		return err
 	}
 	if editor {
-		if err := PrepareHostEditorAsset(repoRoot, assetDir); err != nil {
+		env.platform, err = shared.HostPlatform()
+		if err != nil {
+			return err
+		}
+		if err := downloadDesktopAssets(env, true); err != nil {
 			return err
 		}
 	}
 	if template {
-		return DownloadEngineAssets(DownloadConfig{Platform: "web", Mode: mode, AssetDir: assetDir, SameRunArtifacts: assetDir != ""}, repoRoot)
+		return downloadWebAssets(env, mode)
 	}
 	return nil
 }

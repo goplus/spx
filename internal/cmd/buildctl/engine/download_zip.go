@@ -21,7 +21,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
+	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
 const maxEngineArchiveEntrySize int64 = 2 << 30
@@ -63,32 +63,44 @@ func installEngineBinaries(extractDir, description string, installs []binaryInst
 	return nil
 }
 
-// Each download owns both the staged archive and its extracted contents.
+// Keep extracted files private to this install, even when the archive is shared.
 func withExtractedEngineArchive(env engineDownloadEnv, zipName string, install func(string) error) error {
-	if err := os.MkdirAll(env.cacheDir, 0o755); err != nil {
+	if err := os.MkdirAll(env.workDir, 0o755); err != nil {
 		return err
 	}
-	work, err := os.MkdirTemp(env.cacheDir, "engine-zip-*")
+	work, err := os.MkdirTemp(env.workDir, "engine-zip-*")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(work)
 
-	archive := filepath.Join(work, "download")
-	if err := fetchEngineAsset(env, zipName, archive); err != nil {
-		return err
-	}
 	contents := filepath.Join(work, "contents")
-	if err := extractZip(archive, contents); err != nil {
+	if err := env.extractArchive(zipName, contents); err != nil {
 		return err
 	}
 	return install(contents)
 }
 
+func (env engineDownloadEnv) extractArchive(name, dst string) error {
+	if env.assetCacheDir != "" {
+		return env.withCachedAsset(name, func(file *runtimebundle.AcquiredFile, size int64) error {
+			_, err := runtimebundle.ExtractZipReader(file, size, dst, engineZipOptions())
+			return err
+		})
+	}
+
+	archive := filepath.Join(filepath.Dir(dst), "download")
+	if err := fetchEngineAsset(env, name, archive); err != nil {
+		return err
+	}
+	return extractZip(archive, dst)
+}
+
 func extractZip(srcZip, dstDir string) error {
-	return shared.ExtractZipWithOptions(srcZip, dstDir, shared.ZipExtractOptions{
-		Limits: shared.ZipLimits{
-			MaxEntrySize: maxEngineArchiveEntrySize,
-		},
-	})
+	_, err := runtimebundle.ExtractZip(srcZip, dstDir, engineZipOptions())
+	return err
+}
+
+func engineZipOptions() runtimebundle.VerifyOptions {
+	return runtimebundle.VerifyOptions{Limits: runtimebundle.Limits{MaxEntrySize: maxEngineArchiveEntrySize}}
 }

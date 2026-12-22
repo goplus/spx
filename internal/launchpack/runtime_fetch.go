@@ -74,7 +74,7 @@ func resolvePublishedRuntime(ctx context.Context, cacheRoot string, lock release
 }
 
 func acquireReleaseAsset(ctx context.Context, root string, asset release.RuntimeAsset, url, localDir string, offline bool, fetch runtimebundle.FetchFunc) (*runtimebundle.AcquiredFile, error) {
-	name := asset.SHA256 + "-" + asset.Name
+	name := asset.CacheName()
 	if localDir != "" {
 		if !isCleanAbsolutePath(localDir) {
 			return nil, fmt.Errorf("launchpack: %s must be an absolute clean path", runtimeAssetDirEnv)

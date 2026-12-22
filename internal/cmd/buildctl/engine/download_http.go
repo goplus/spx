@@ -17,7 +17,10 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -25,17 +28,45 @@ import (
 	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
-func fetchURLToFile(url, dst string) error {
-	return fetchURLToFileWithLimit(url, dst, runtimebundle.MaxArchiveBytes)
+// downloadSpec pins both cached downloads and forced refreshes to this manifest.
+func (env engineDownloadEnv) downloadSpec(name string) (runtimebundle.FetchSpec, error) {
+	if env.manifest == nil {
+		return runtimebundle.FetchSpec{}, fmt.Errorf("cannot download %q without a runtime manifest", name)
+	}
+	asset, ok := env.manifest.Asset(name)
+	if !ok {
+		return runtimebundle.FetchSpec{}, fmt.Errorf("runtime asset %q is not present in the manifest", name)
+	}
+	if asset.Size > runtimebundle.MaxArchiveBytes {
+		return runtimebundle.FetchSpec{}, fmt.Errorf("%w: %s size %d exceeds limit %d", runtimebundle.ErrArchiveLimit, name, asset.Size, runtimebundle.MaxArchiveBytes)
+	}
+	return runtimebundle.FetchSpec{
+		Name: asset.CacheName(), URL: env.urlPrefix + name,
+		Size: asset.Size, SHA256: asset.SHA256,
+		Fetch: func(ctx context.Context, url string, dst io.Writer) error {
+			return streamDownload(ctx, url, dst, asset.Size)
+		},
+	}, nil
 }
 
-func fetchURLToFileWithLimit(url, dst string, maxBytes int64) error {
-	if maxBytes <= 0 {
-		return fmt.Errorf("invalid download size limit %d", maxBytes)
+// withCachedAsset keeps the verified file under a read lease until use returns.
+func (env engineDownloadEnv) withCachedAsset(name string, use func(*runtimebundle.AcquiredFile, int64) error) (err error) {
+	spec, err := env.downloadSpec(name)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(os.Stdout, "Downloading %s -> %s\n", url, dst)
+	file, err := runtimebundle.AcquireFile(context.Background(), env.assetCacheDir, spec)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	return use(file, spec.Size)
+}
+
+func streamDownload(ctx context.Context, url string, dst io.Writer, maxBytes int64) error {
+	fmt.Fprintf(os.Stdout, "Downloading %s\n", url)
 	lastReport := time.Now().Add(-time.Second)
-	return shared.DownloadURL(url, dst, maxBytes, func(done, declared int64) {
+	return shared.DownloadTo(ctx, url, dst, maxBytes, func(done, declared int64) {
 		if time.Since(lastReport) >= 500*time.Millisecond || done == declared {
 			end := "\r"
 			if done == declared {

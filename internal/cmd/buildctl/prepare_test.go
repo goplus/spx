@@ -40,7 +40,7 @@ func TestPreviewSetupRepairsOnlyMissingComponents(t *testing.T) {
 	for _, scenario := range []string{"ready", "browser file", "missing interpreter", "local template", "published template", "export failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, assets := newWebBundleFixture(t)
-			requests := serveWebBundleAssets(t, assets)
+			takeRequests := serveWebBundleAssets(t, assets)
 			runner := &setupTestRunner{t: t, root: root}
 			bin := spxpath.WorktreeBin(root)
 			version := release.DefaultRuntimeLock().RuntimeVersion
@@ -93,12 +93,13 @@ func TestPreviewSetupRepairsOnlyMissingComponents(t *testing.T) {
 			if len(runner.scripts) != 0 || !slices.Equal(runner.commands, exports) {
 				t.Fatalf("unexpected installs %v or exports %v", runner.scripts, runner.commands)
 			}
+			requests := takeRequests()
 			if scenario == "published template" {
-				if !slices.Contains(*requests, spec.ReleaseTemplate) {
-					t.Fatalf("missing Web template request: %v", *requests)
+				if !slices.Contains(requests, spec.ReleaseTemplate) {
+					t.Fatalf("missing Web template request: %v", requests)
 				}
-			} else if len(*requests) != 0 {
-				t.Fatalf("unexpected downloads: %v", *requests)
+			} else if len(requests) != 0 {
+				t.Fatalf("unexpected downloads: %v", requests)
 			}
 			if scenario == "export failure" {
 				if got, err := os.ReadFile(filepath.Join(web, "engine.html")); err != nil || string(got) != "previous" {

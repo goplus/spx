@@ -17,6 +17,8 @@
 package engine
 
 import (
+	"cmp"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +26,7 @@ import (
 	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
+	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
 type engineDownloadEnv struct {
@@ -32,7 +35,8 @@ type engineDownloadEnv struct {
 	arch                 string
 	binDir               string
 	templateDir          string
-	cacheDir             string
+	workDir              string
+	assetCacheDir        string
 	urlPrefix            string
 	assetDir             string
 	allowMissingManifest bool
@@ -65,11 +69,11 @@ func prepareEngineDownloadEnv(repoRoot, platform, assetDir string, allowMissingM
 		arch:        buildEnv.Arch,
 		binDir:      buildEnv.BinDir,
 		templateDir: buildEnv.TemplateDir,
-		cacheDir:    filepath.Join(repoRoot, "internal", "cmd", "buildctl", "bin"),
+		workDir:     filepath.Join(repoRoot, "internal", "cmd", "buildctl", "bin"),
 		urlPrefix:   lock.RuntimeAssetDownloadURL(""),
 	}
 
-	for _, dir := range []string{env.binDir, env.templateDir, env.cacheDir} {
+	for _, dir := range []string{env.binDir, env.templateDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return engineDownloadEnv{}, err
 		}
@@ -78,6 +82,12 @@ func prepareEngineDownloadEnv(repoRoot, platform, assetDir string, allowMissingM
 		if err := setLocalAssetDir(&env, repoRoot, assetDir, allowMissingManifest); err != nil {
 			return engineDownloadEnv{}, err
 		}
+	} else if !ShouldRefreshPreparedAssets() {
+		root := cmp.Or(os.Getenv("SPX_RUNTIME_CACHE"), runtimebundle.DefaultCacheRoot())
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root {
+			return engineDownloadEnv{}, fmt.Errorf("SPX_RUNTIME_CACHE must be an absolute clean path: %q", root)
+		}
+		env.assetCacheDir = lock.RuntimeAssetCacheDir(root)
 	}
 	if err := loadEngineAssetManifest(&env); err != nil {
 		return engineDownloadEnv{}, err

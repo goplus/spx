@@ -18,6 +18,7 @@ package shared
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -233,6 +234,16 @@ func TestFetchURLToFileWithLimitRejectsChunkedBodyAboveLimit(t *testing.T) {
 	}
 }
 
+func TestDownloadToHonorsCancellation(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := DownloadTo(ctx, server.URL, io.Discard, 8, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("download error = %v, want context cancellation", err)
+	}
+}
+
 func TestDownloadURLReportsProgress(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "8")
@@ -323,17 +334,16 @@ func TestDownloadLimitAvoidsOverflow(t *testing.T) {
 func TestDownloadURLPreservesErrorsAndDestination(t *testing.T) {
 	failure := errors.New("response failed")
 	for _, test := range []struct {
-		name          string
-		declared      int64
-		transportErr  error
-		closeErr      error
-		wantErr       error
-		wantCommitted bool
+		name         string
+		declared     int64
+		transportErr error
+		closeErr     error
+		wantErr      error
 	}{
 		{name: "transport failure", transportErr: failure, wantErr: failure},
 		{name: "short body", declared: 4, wantErr: io.ErrUnexpectedEOF},
 		{name: "long body", declared: 2, wantErr: io.ErrUnexpectedEOF},
-		{name: "close failure after commit", declared: 3, closeErr: failure, wantErr: failure, wantCommitted: true},
+		{name: "close failure", declared: 3, closeErr: failure, wantErr: failure},
 		{name: "size error takes precedence over close", declared: 4, closeErr: failure, wantErr: io.ErrUnexpectedEOF},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -359,12 +369,8 @@ func TestDownloadURLPreservesErrorsAndDestination(t *testing.T) {
 			if calls != 1 || body.closed != (test.transportErr == nil) {
 				t.Fatalf("requests = %d, body closed = %v", calls, body.closed)
 			}
-			want := "existing"
-			if test.wantCommitted {
-				want = "new"
-			}
-			if data, err := os.ReadFile(dst); err != nil || string(data) != want {
-				t.Fatalf("destination = %q, %v; want %q", data, err, want)
+			if data, err := os.ReadFile(dst); err != nil || string(data) != "existing" {
+				t.Fatalf("failed download changed destination: %q, %v", data, err)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
 				t.Fatalf("download left temporary files: %v, %v", entries, err)
