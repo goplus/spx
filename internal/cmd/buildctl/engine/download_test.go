@@ -560,6 +560,30 @@ func TestShouldRefreshPreparedAssetsAllowsExplicitEnableLocally(t *testing.T) {
 	}
 }
 
+func TestPrepareWebAssetsRejectsRelativeBin(t *testing.T) {
+	t.Setenv("SPX_BIN", "relative")
+	if err := PrepareWebAssets(t.TempDir(), "normal", ""); err == nil || !strings.Contains(err.Error(), "SPX_BIN") {
+		t.Fatalf("invalid installation: %v", err)
+	}
+}
+
+func TestWebTemplateReuseRequiresReadableArchive(t *testing.T) {
+	t.Setenv("SPX_PREPARE_FORCE_REFRESH", "0")
+	env := newEngineDownloadFixture(t, "web")
+	env.assetDir = ""
+	path := filepath.Join(env.binDir, "gdspxtest_webpack.zip")
+	mustWriteFile(t, path, []byte("truncated"))
+	if !needWebTemplate(path) {
+		t.Fatal("truncated Web template reused")
+	}
+	if err := writeZipFixture(path, map[string]string{"godot.js": "built"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := downloadWebAssets(env, "normal"); err != nil {
+		t.Fatalf("offline reuse of local Web template: %v", err)
+	}
+}
+
 func TestDownloadWebModeAssetNames(t *testing.T) {
 	for _, tt := range []struct{ mode, release, cached string }{
 		{"", "web.zip", "gdspxtest_webpack.zip"},
@@ -1119,6 +1143,24 @@ func TestDownloadSizeFormatting(t *testing.T) {
 	if err := fetchURLToFileWithLimit("unused", filepath.Join(t.TempDir(), "output"), 0); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
 		t.Fatalf("zero limit=%v", err)
 	}
+}
+
+func TestTemplateReplacementReadOnlyParent(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires unprivileged Unix permissions")
+	}
+	src := filepath.Join(t.TempDir(), "new")
+	dst := filepath.Join(t.TempDir(), "installed")
+	mustWriteFile(t, src, []byte("new"))
+	mustWriteFile(t, dst, []byte("previous"))
+	if err := os.Chmod(filepath.Dir(dst), 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Dir(dst), 0o755) })
+	if err := linkOrCopyFile(src, dst); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("replace read-only template: %v", err)
+	}
+	assertFileContent(t, dst, "previous")
 }
 
 func TestLocalAssetLinkFailures(t *testing.T) {

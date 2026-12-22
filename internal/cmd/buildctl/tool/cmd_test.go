@@ -235,6 +235,25 @@ func TestCleanInstalledAssetsPreservesUnrelatedFiles(t *testing.T) {
 	}
 }
 
+func TestCleanInstalledAssetsReportsFailures(t *testing.T) {
+	bin := t.TempDir()
+	cli := filepath.Join(bin, "spx")
+	writeToolFixture(t, cli, "original", 0o644)
+	if err := cleanInstalledAssets(cli); err == nil {
+		t.Fatal("accepted a file as the installation directory")
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return // POSIX directory permissions are required below.
+	}
+	if err := os.Chmod(bin, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(bin, 0o755)
+	if err := cleanInstalledAssets(bin); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("cleanup in read-only bin: %v", err)
+	}
+}
+
 func TestCleanInstalledAssetsTreatsPathLiterally(t *testing.T) {
 	root := t.TempDir()
 	bin := filepath.Join(root, "tree[1]")

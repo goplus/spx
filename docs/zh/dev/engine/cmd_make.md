@@ -172,6 +172,8 @@ make dev MODE=normal
 
 如果只需要构建某个平台，可将 `dev` 换成 `build-editor`、`build-desktop`、`build-web MODE=...`、`build-android` 或 `build-ios`。
 
+在 Linux 和 Windows 上，Godot 的发布预设直接指向所选安装目录中的桌面引擎。已有项目执行一次 `spx editor` 即可更新预设。以后重新构建桌面引擎时，预设会继续使用该路径下的新文件。
+
 `make build-editor`、`make build-android` 和 `make build-ios` 只构建对应引擎目标，不安装 SPX CLI，也不下载已有运行时。需要安装 CLI 时运行 `make install`；需要完整构建并安装时运行 `make dev`。
 
 `make dev` 和 `make build-editor` 会在本机 editor 构建时自动生成 `GODOT_SRC/compile_commands.json`，包含 Godot 和 `SPX_MODULE_SRC` 外置模块的实际编译参数。后续 desktop、Web 和移动端 template 构建不会覆盖这份本机编译数据库。新增源文件或调整构建参数后，重新运行其中一个命令即可更新。

@@ -46,16 +46,10 @@ func runExport(runner shared.ScriptRunner, command string, publish func(buildDir
 	defer os.RemoveAll(workspace)
 
 	project := filepath.Join(workspace, runtimeWorkspaceProjectName)
-	assets := filepath.Join(project, "assets")
-	for _, dir := range []string{assets, binDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-	}
-	if err := os.WriteFile(filepath.Join(assets, "index.json"), []byte(runtimeIndexJSON), 0o644); err != nil {
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(project, "main.spx"), nil, 0o644); err != nil {
+	if err := writeRuntimeProject(project); err != nil {
 		return err
 	}
 	args := []string{"run", "./cmd/spx", command, "--path", project}
@@ -63,4 +57,15 @@ func runExport(runner shared.ScriptRunner, command string, publish func(buildDir
 		return err
 	}
 	return publish(filepath.Join(project, "project", ".builds"), binDir)
+}
+
+func writeRuntimeProject(project string) error {
+	assets := filepath.Join(project, "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(assets, "index.json"), []byte(runtimeIndexJSON), 0o644); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(project, "main.spx"), nil, 0o644)
 }

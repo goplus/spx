@@ -83,33 +83,37 @@ func installWeb(root string, buildWASM bool) error {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		return err
 	}
+	return fileutil.ReplaceDir(dir, func(stage string) error {
+		if err := stageBrowserFiles(root, stage); err != nil || !buildWASM {
+			return err
+		}
+		return buildInterpreter(root, bin, stage)
+	})
+}
+
+func buildInterpreter(root, bin, stage string) error {
 	wasm := filepath.Join(bin, "ispx.wasm")
 	for _, dst := range []string{wasm, wasm + ".br"} {
 		if err := fileutil.CheckFileDestination(dst); err != nil {
 			return err
 		}
 	}
-	return fileutil.ReplaceDir(dir, func(stage string) error {
-		if err := stageBrowserFiles(root, stage); err != nil || !buildWASM {
-			return err
-		}
-		output := filepath.Join(stage, "ispx.wasm")
-		cmd := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", output, "./cmd/ispx")
-		cmd.Dir = root
-		cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return err
-		}
-		if err := spxpath.CheckRuntimeFiles(output); err != nil {
-			return err
-		}
-		// An old compressed interpreter would take precedence over the new one.
-		if err := os.Remove(wasm + ".br"); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		return fileutil.ReplaceFile(output, wasm)
-	})
+	output := filepath.Join(stage, "ispx.wasm")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-trimpath", "-ldflags=-s -w", "-o", output, "./cmd/ispx")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	if err := spxpath.CheckRuntimeFiles(output); err != nil {
+		return err
+	}
+	// An old compressed interpreter would take precedence over the new one.
+	if err := os.Remove(wasm + ".br"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return fileutil.ReplaceFile(output, wasm)
 }
 
 // BrowserSources returns the loader and scripts in webmode.InterpreterFiles order.
@@ -122,14 +126,13 @@ func BrowserSources(root string) ([]string, error) {
 		return nil, fmt.Errorf("locate Go WASM loader: %w", err)
 	}
 	loader := filepath.Join(strings.TrimSpace(string(goRoot)), "lib", "wasm", "wasm_exec.js")
-	files := webmode.InterpreterFiles(webmode.Normal)
-	for i, name := range files {
-		files[i] = filepath.Join(root, "cmd", "ispx", "web", name)
-		if name == "go.wasm.exec.js" {
+	files := spxpath.BrowserFiles(filepath.Join(root, "cmd", "ispx", "web"), webmode.Normal)
+	for i, path := range files {
+		if filepath.Base(path) == "go.wasm.exec.js" {
 			files[i] = loader
 		}
 	}
-	return files, nil
+	return files, spxpath.CheckRuntimeFiles(files...)
 }
 
 func stageBrowserFiles(root, stage string) error {
@@ -138,11 +141,7 @@ func stageBrowserFiles(root, stage string) error {
 		return err
 	}
 	for i, name := range webmode.InterpreterFiles(webmode.Normal) {
-		src := files[i]
-		if err := spxpath.CheckRuntimeFiles(src); err != nil {
-			return err
-		}
-		if err := fileutil.CopyFile(src, filepath.Join(stage, name)); err != nil {
+		if err := fileutil.CopyFile(files[i], filepath.Join(stage, name)); err != nil {
 			return err
 		}
 	}

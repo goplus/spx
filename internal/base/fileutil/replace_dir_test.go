@@ -32,6 +32,9 @@ func TestReplaceDir(t *testing.T) {
 	publish := func(dir string) error {
 		return os.WriteFile(filepath.Join(dir, "data"), []byte("original"), 0o644)
 	}
+	if err := ReplaceDir(filepath.Join(dst, "nested"), publish); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing parent: %v", err)
+	}
 	if err := ReplaceDir(dst, publish); err != nil {
 		t.Fatal(err)
 	}

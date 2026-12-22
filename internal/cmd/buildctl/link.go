@@ -53,12 +53,12 @@ func runLink(args []string) error {
 	if err != nil {
 		return err
 	}
-	dst := spxpath.Executable(global, "spx")
-	if err := installDispatcher(root, dst); err != nil {
-		return err
-	}
 	registry, err := spxlink.Open()
 	if err != nil {
+		return err
+	}
+	dst := spxpath.Executable(global, "spx")
+	if err := installDispatcher(root, dst); err != nil {
 		return err
 	}
 	if err := registry.Register(root, bin); err != nil {
@@ -73,10 +73,7 @@ func runLink(args []string) error {
 
 // Never replace a standalone spx or an unrelated command in the user's bin.
 func installDispatcher(root, dst string) error {
-	if err := fileutil.CheckFileDestination(dst); err != nil {
-		return err
-	}
-	if _, err := os.Stat(dst); err == nil {
+	if _, err := os.Lstat(dst); err == nil {
 		if !shared.IsDispatcher(dst) {
 			return fmt.Errorf("%s already exists; move the existing command before running make link", dst)
 		}

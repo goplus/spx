@@ -17,7 +17,9 @@
 package command
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +31,10 @@ func TestDoctorWebOnly(t *testing.T) {
 	if err := cmd.doctor(); err != nil {
 		t.Fatalf("Web-only setup: %v", err)
 	}
+	cmd.Args.Mode = "unknown"
+	if err := cmd.doctor(); err == nil || !strings.Contains(err.Error(), "unsupported web-mode") {
+		t.Fatalf("invalid Web mode: %v", err)
+	}
 	cmd.Args.Mode = webmode.Minigame
 	if err := cmd.doctor(); err == nil || !strings.Contains(err.Error(), "setup-web MODE=minigame") {
 		t.Fatalf("missing mode: %v", err)
@@ -39,5 +45,46 @@ func TestDoctorWebOnly(t *testing.T) {
 	}
 	if err := cmd.doctor(); err == nil || !strings.Contains(err.Error(), "build-wasm") {
 		t.Fatalf("missing Web interpreter: %v", err)
+	}
+}
+
+func TestDoctorDetectsIncompleteDesktopAlongsideWeb(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	names, err := cmd.runtimeNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A Web-only setup also installs the native bridge.
+	writeCommandTestFile(t, filepath.Join(cmd.BinDir, names.Bridge), "bridge")
+	if err := cmd.doctor(); err != nil {
+		t.Fatal(err)
+	}
+	engine := filepath.Join(cmd.BinDir, names.Engine)
+	if err := os.Mkdir(engine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.doctor(); err == nil || !strings.Contains(err.Error(), names.Engine) {
+		t.Fatalf("invalid engine hidden by working Web installation: %v", err)
+	}
+	if err := os.Remove(engine); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{names.Engine, names.Pack} {
+		writeCommandTestFile(t, filepath.Join(cmd.BinDir, name), "installed")
+	}
+	if err := cmd.doctor(); err != nil {
+		t.Fatalf("complete desktop and Web runtimes: %v", err)
+	}
+	for _, missing := range []string{names.Engine, names.Pack, names.Bridge} {
+		t.Run(missing, func(t *testing.T) {
+			path := filepath.Join(cmd.BinDir, missing)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { writeCommandTestFile(t, path, "restored") })
+			if err := cmd.doctor(); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), missing) {
+				t.Fatalf("missing %s with a complete Web runtime: %v", missing, err)
+			}
+		})
 	}
 }

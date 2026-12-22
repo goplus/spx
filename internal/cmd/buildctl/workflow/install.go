@@ -38,21 +38,26 @@ func Install(cfg InstallConfig, runner shared.ScriptRunner) error {
 	if err != nil {
 		return err
 	}
+	// Web setup must neither fetch desktop assets nor strip an existing runtime.
+	tools := tool.InstallConfig{Web: cfg.Mode != ""}
+	if cfg.WebOnly {
+		tools.NoEmbedRuntime = spxpath.CheckRuntimeFiles(s.desktopFiles()...) != nil
+	}
+	// Validate tool inputs before downloading or exporting assets.
+	plan, err := s.planTools(tools, false)
+	if err != nil {
+		return err
+	}
 	if cfg.Mode != "" && s.webChanged(cfg.Mode, engine.ShouldRefreshPreparedAssets()) {
 		if err := PrepareWebRuntime(cfg.Mode, runner); err != nil {
 			return err
 		}
 	}
-	// Web setup must neither fetch desktop assets nor strip an existing runtime.
-	tools := tool.InstallConfig{Web: cfg.Mode != ""}
-	if cfg.WebOnly {
-		tools.NoEmbedRuntime = spxpath.CheckRuntimeFiles(filepath.Join(s.bin, s.names.Engine), filepath.Join(s.bin, s.names.Pack)) != nil
-	}
-	plan, err := s.planTools(tools, false)
-	if err != nil {
-		return err
-	}
 	return s.install(plan, runner)
+}
+
+func (s *buildState) desktopFiles() []string {
+	return []string{filepath.Join(s.bin, s.names.Engine), filepath.Join(s.bin, s.names.Pack)}
 }
 
 type toolPlan struct {
@@ -77,7 +82,7 @@ func (s *buildState) planTools(cfg tool.InstallConfig, runtimeChanged bool) (too
 	if embed {
 		// The installer may supply a missing runtime on the first run. Capture
 		// exactly the installed files after a successful build, including local builds.
-		outputs = append(outputs, filepath.Join(s.bin, s.names.Engine), filepath.Join(s.bin, s.names.Pack))
+		outputs = append(outputs, s.desktopFiles()...)
 	}
 	plan.cli = s.changed("spx", cli, buildBridge || embed && runtimeChanged, outputs...)
 	if !cfg.Web {
@@ -98,8 +103,8 @@ func (s *buildState) planTools(cfg tool.InstallConfig, runtimeChanged bool) (too
 	}
 	// Both WASM installation paths already stage the browser files.
 	plan.cfg.Web = s.changed("ispx.wasm", wasm, false, filepath.Join(s.bin, "ispx.wasm"))
-	scripts := s.changed("browser files", browser, plan.cfg.Web, spxpath.BrowserFiles(filepath.Join(s.bin, "ispx"), webmode.Normal)...)
-	plan.syncBrowser = scripts && !plan.cfg.Web
+	scripts := spxpath.BrowserFiles(filepath.Join(s.bin, "ispx"), webmode.Normal)
+	plan.syncBrowser = s.changed("browser files", browser, plan.cfg.Web, scripts...) && !plan.cfg.Web
 	return plan, nil
 }
 

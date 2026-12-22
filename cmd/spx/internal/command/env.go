@@ -58,6 +58,9 @@ func (cmd *CmdTool) prepareBuild(templateDir string) error {
 	if err := util.CopyDir(cmd.ProjectFS, templateDir, cmd.ProjectDir, true); err != nil {
 		return fmt.Errorf("prepare project files: %w", err)
 	}
+	if err := cmd.configureDesktopTemplate(runtime.GOOS, runtime.GOARCH); err != nil {
+		return err
+	}
 	if err := cmd.prepareModule(); err != nil {
 		return err
 	}

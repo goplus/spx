@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/workflow"
 	"github.com/goplus/spx/v4/internal/release"
@@ -52,7 +53,6 @@ func TestRunDispatchesUsageAndUnknownCommands(t *testing.T) {
 		{name: "missing command", wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"help"}},
 		{name: "unknown", args: []string{"unknown"}, contains: `unknown command "unknown"`},
-		{name: "install help", args: []string{"install", "--help"}},
 		{name: "invalid install mode", args: []string{"install", "--web=unknown"}, contains: "unsupported web-mode"},
 		{name: "invalid install flag", args: []string{"install", "--force=maybe"}, contains: "invalid boolean value"},
 		{name: "runtime help", args: []string{"runtime", "help"}},
@@ -236,6 +236,8 @@ func TestInspectBuildConfiguration(t *testing.T) {
 	t.Setenv("GODOT_SRC", filepath.Join(repoRoot, "missing-godot"))
 	t.Setenv("SPX_MODULE_SRC", moduleSource)
 
+	cli := spxpath.Executable(spxpath.WorktreeBin(repoRoot), "spx")
+	writeBuildctlTool(t, cli, "exit 0")
 	var output bytes.Buffer
 	if err := inspectBuildConfiguration(repoRoot, &output); err != nil {
 		t.Fatalf("inspectBuildConfiguration returned error: %v", err)
@@ -248,7 +250,7 @@ func TestInspectBuildConfiguration(t *testing.T) {
 		"SCons profile: " + filepath.Join(moduleSource, "spx_scons_profile.json") + " (valid)",
 		"Toolchain:",
 		"scons=",
-		"Configuration: OK", "CLI:",
+		"Configuration: OK", "CLI: " + cli + " (run spx doctor",
 	} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("doctor output missing %q:\n%s", text, output.String())
@@ -274,19 +276,19 @@ func TestInspectBuildConfigurationRejectsStaleEmbeddedLock(t *testing.T) {
 }
 
 func TestRootCommandEntryPoints(t *testing.T) {
-	for _, command := range []string{"setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
+	for _, command := range []string{"link", "install", "setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
 		t.Run(command+"/help", func(t *testing.T) {
 			if err := run([]string{command, "--help"}); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	for _, args := range [][]string{{"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
+	for _, args := range [][]string{{"link", "other"}, {"setup", "preview", "other"}, {"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
 		if err := run(args); err == nil {
 			t.Fatalf("run(%q) accepted invalid arguments", args)
 		}
 	}
-	for _, args := range [][]string{{"setup", "host"}, {"build", "dev"}, {"doctor"}} {
+	for _, args := range [][]string{{"link"}, {"install"}, {"setup", "host"}, {"build", "dev"}, {"doctor"}} {
 		t.Run(strings.Join(args, "/")+"/missing-repository", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := run(args); err == nil || !strings.Contains(err.Error(), "repository root") {

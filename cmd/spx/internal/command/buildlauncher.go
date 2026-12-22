@@ -23,7 +23,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxlink"
 	"github.com/goplus/spx/v4/internal/launchpack"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 )
@@ -31,6 +35,18 @@ import (
 const spxModulePath = "github.com/goplus/spx/v4"
 
 type launcherBuilder func(context.Context, launchpack.Config) (launchpack.Result, error)
+
+// Only the resolved source checkout can opt into the CLI's registered location.
+// Leave the environment captured for module graph verification unchanged.
+func (s launcherSource) runtimeEnv(bin string) []string {
+	if !s.sourceMode || os.Getenv("SPX_BIN") != "" || !spxlink.IsLinkedOverride(s.root, bin) {
+		return s.env
+	}
+	env := slices.DeleteFunc(slices.Clone(s.env), func(entry string) bool {
+		return entry == "SPX_BIN=" || runtime.GOOS == "windows" && strings.EqualFold(entry, "SPX_BIN=")
+	})
+	return append(env, "SPX_BIN="+bin)
+}
 
 func (cmd *CmdTool) runBuildLauncher() error {
 	// A launcher is a host executable; target, runtime, and multiplayer flags
@@ -90,7 +106,7 @@ func (cmd *CmdTool) runBuildLauncher() error {
 		GoCommand: source.goCommand, WorkDir: source.workDir, GoWork: source.goWork,
 		GraphFlags: source.graphFlags, BuildFlags: buildLauncherBuildFlags(cmd.Args), Output: stage,
 		BridgePackage: spxModulePath + "/cmd/ispxnative", VerifyGraph: source.verifyGraph,
-		IO: launchpack.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: source.env},
+		IO: launchpack.IO{Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Env: source.runtimeEnv(cmd.BinDir)},
 	}
 	builder := cmd.launcherBuilder
 	if builder == nil {

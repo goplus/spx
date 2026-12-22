@@ -19,6 +19,7 @@ package main
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -36,7 +37,7 @@ func TestPreviewSetupRepairsOnlyMissingComponents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, scenario := range []string{"ready", "browser file", "local template", "published template", "export failure"} {
+	for _, scenario := range []string{"ready", "browser file", "missing interpreter", "local template", "published template", "export failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			root, assets := newWebBundleFixture(t)
 			requests := serveWebBundleAssets(t, assets)
@@ -54,13 +55,19 @@ func TestPreviewSetupRepairsOnlyMissingComponents(t *testing.T) {
 			var exports []string
 			var failure error
 			switch scenario {
-			case "ready", "browser file":
+			case "ready", "browser file", "missing interpreter":
 				// A complete export needs neither an editor nor its template ZIP.
 				for _, name := range []string{"engine.html", "engine.js", "engine.wasm", "engine.zip"} {
 					mustWriteFile(t, filepath.Join(web, name), []byte("engine"))
 				}
 				if scenario == "browser file" {
 					omitPreviewRunner(t, root, bin)
+				} else if scenario == "missing interpreter" {
+					if err := os.Remove(wasm); err != nil {
+						t.Fatal(err)
+					}
+					// No Go toolchain is available. Preserve the working Web export.
+					failure = exec.ErrNotFound
 				}
 			case "local template", "export failure":
 				editor := spxpath.Executable(bin, "gdspx"+version)
@@ -93,7 +100,7 @@ func TestPreviewSetupRepairsOnlyMissingComponents(t *testing.T) {
 			} else if len(*requests) != 0 {
 				t.Fatalf("unexpected downloads: %v", *requests)
 			}
-			if failure != nil {
+			if scenario == "export failure" {
 				if got, err := os.ReadFile(filepath.Join(web, "engine.html")); err != nil || string(got) != "previous" {
 					t.Fatalf("lost previous page: %q, %v", got, err)
 				}

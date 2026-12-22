@@ -17,6 +17,7 @@
 package tool
 
 import (
+	"errors"
 	"io/fs"
 	"maps"
 	"os"
@@ -43,9 +44,16 @@ func TestInstallWeb(t *testing.T) {
 	}
 
 	for _, tt := range []struct{ name, wantErr string }{
+		{"fresh install", ""},
 		{"repair interpreter", ""},
+		{"sync scripts", ""},
+		{"invalid bin", "absolute path"},
+		{"interpreter is a file", "expected a Web runtime directory"},
+		{"missing Go", "locate Go WASM loader"},
+		{"empty build", "is empty"},
 		{"failed build", "exit status 23"},
 		{"missing source", "capture.js"},
+		{"unreadable source", "capture.js"},
 		{"empty source", "is empty"},
 		{"unrelated file", "user.txt"},
 		{"ambiguous directory", "unrecognized"},
@@ -67,7 +75,7 @@ set -eu
 if [ "$*" = "env GOROOT" ]; then echo "$FAKE_GOROOT"; exit 0; fi
 [ "$1" = build ] && [ "$GOOS/$GOARCH" = js/wasm ] || exit 1
 while [ "$1" != -o ]; do shift; done
-printf wasm > "$2"
+printf %s "${FAKE_WASM-wasm}" > "$2"
 exit "${FAKE_BUILD_EXIT:-0}"
 `, 0o755)
 
@@ -75,18 +83,38 @@ exit "${FAKE_BUILD_EXIT:-0}"
 				"spx": "desktop CLI", "gdspxrt4.0.5.pck": "desktop pack",
 				"ispx/game.js": "old script", "ispx/go.wasm.exec.js": "old loader", "ispx.wasm": "old wasm", "ispx.wasm.br": "old compressed wasm",
 			}
+			syncOnly := tt.name == "sync scripts"
 			switch tt.name {
+			case "fresh install":
+				clear(want)
+			case "invalid bin":
+				t.Setenv("SPX_BIN", "relative")
+			case "interpreter is a file":
+				delete(want, "ispx/game.js")
+				delete(want, "ispx/go.wasm.exec.js")
+				want["ispx"] = "keep"
+			case "missing Go":
+				t.Setenv("PATH", t.TempDir())
+			case "empty build":
+				t.Setenv("FAKE_WASM", "")
 			case "failed build":
 				t.Setenv("FAKE_BUILD_EXIT", "23")
 			case "empty source":
 				writeToolFixture(t, filepath.Join(repo, "cmd/ispx/web/capture.js"), "", 0o644)
+			case "unreadable source":
+				if os.Geteuid() == 0 {
+					t.Skip("requires an unprivileged user")
+				}
+				if err := os.Chmod(filepath.Join(repo, "cmd/ispx/web/capture.js"), 0); err != nil {
+					t.Fatal(err)
+				}
 			case "missing source":
 				if err := os.Remove(filepath.Join(repo, "cmd/ispx/web/capture.js")); err != nil {
 					t.Fatal(err)
 				}
 			case "ambiguous directory":
 				delete(want, "ispx/go.wasm.exec.js")
-			case "compressed destination directory":
+			case "compressed destination directory", "sync scripts":
 				delete(want, "ispx.wasm.br")
 				want["ispx.wasm.br/keep"] = "user data"
 			case "unrelated file":
@@ -96,13 +124,19 @@ exit "${FAKE_BUILD_EXIT:-0}"
 				writeToolFixture(t, filepath.Join(bin, name), data, 0o644)
 			}
 
-			err := InstallWeb(repo)
+			install := InstallWeb
+			if syncOnly {
+				install = SyncBrowserFiles
+			}
+			err := install(repo)
 			if tt.wantErr == "" {
 				if err != nil {
 					t.Fatal(err)
 				}
-				delete(want, "ispx.wasm.br")
-				want["ispx.wasm"] = "wasm"
+				if !syncOnly {
+					delete(want, "ispx.wasm.br")
+					want["ispx.wasm"] = "wasm"
+				}
 				want["ispx/go.wasm.exec.js"] = "loader"
 				for _, entry := range browserFiles {
 					want["ispx/"+entry.Name()] = entry.Name()
@@ -127,5 +161,35 @@ exit "${FAKE_BUILD_EXIT:-0}"
 				t.Fatalf("installed files = %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestSyncBrowserFilesRejectsInaccessibleDestinations(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	writeToolFixture(t, file, "keep", 0o644)
+	t.Setenv("SPX_BIN", file)
+	if err := SyncBrowserFiles(root); err == nil {
+		t.Fatal("accepted a file as the installation directory")
+	}
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return
+	}
+	// Do not replace an interpreter whose existing contents cannot be inspected.
+	dir := filepath.Join(root, "ispx")
+	if err := os.Mkdir(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o755)
+	locked := t.TempDir()
+	if err := os.Chmod(locked, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(locked, 0o755)
+	for _, bin := range []string{root, filepath.Join(locked, "new")} {
+		t.Setenv("SPX_BIN", bin)
+		if err := SyncBrowserFiles(root); !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("sync into %s: %v", bin, err)
+		}
 	}
 }

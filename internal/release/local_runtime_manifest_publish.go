@@ -148,11 +148,7 @@ func copyVerifiedLocalRuntimeFile(src, dst string, want LocalRuntimeFile, mode o
 
 // installLocalRuntimeFile closes tmp on every path before replacing dst.
 func installLocalRuntimeFile(tmp *os.File, dst string, mode os.FileMode) error {
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
+	if err := errors.Join(tmp.Chmod(mode), tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
 	return fileutil.ReplaceRegularFile(tmp.Name(), dst, mode)

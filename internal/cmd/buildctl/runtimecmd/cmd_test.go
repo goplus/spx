@@ -393,6 +393,38 @@ func TestRuntimeCommandsOutsideRepository(t *testing.T) {
 	}
 }
 
+func TestRuntimeProjectBlockedPaths(t *testing.T) {
+	for _, name := range []string{"assets", "assets/index.json", "main.spx"} {
+		t.Run(name, func(t *testing.T) {
+			project := t.TempDir()
+			path := filepath.Join(project, name)
+			if name == "assets" {
+				mustWriteFile(t, path, []byte("keep"))
+			} else if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			var failure *os.PathError
+			if err := writeRuntimeProject(project); !errors.As(err, &failure) || failure.Path != path {
+				t.Fatalf("write project with blocked %s: %v", name, err)
+			}
+		})
+	}
+}
+
+func TestRuntimeWorkspaceReadOnlyParent(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires unprivileged Unix permissions")
+	}
+	runner := newRuntimeFixtureRunner(t)
+	parent := filepath.Join(runner.repoRoot, ".tmp")
+	if err := os.Mkdir(parent, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExportPack(runner); !errors.Is(err, os.ErrPermission) || len(runner.commands) != 0 {
+		t.Fatalf("export with read-only workspace parent: %v, commands %v", err, runner.commands)
+	}
+}
+
 func TestRuntimeWorkspacePreparationFailures(t *testing.T) {
 	for _, command := range []string{"pack", "web", "template"} {
 		for _, failure := range []string{"relative SPX_BIN", "blocked temp directory", "blocked bin directory", "missing extension"} {
@@ -488,7 +520,7 @@ func TestCompressWithBrotliRejectsInvalidPaths(t *testing.T) {
 }
 
 func TestRuntimeExportRejectsInvalidOutputs(t *testing.T) {
-	for _, failure := range []string{"missing pack", "blocked pack destination", "directory extension", "missing extension", "missing template directory", "blocked template rename"} {
+	for _, failure := range []string{"missing pack", "blocked pack destination", "blocked archive", "directory extension", "missing extension", "missing template directory", "blocked template rename"} {
 		t.Run(failure, func(t *testing.T) {
 			runner := newRuntimeFixtureRunner(t)
 			bin := runner.binDir()
@@ -505,6 +537,8 @@ func TestRuntimeExportRejectsInvalidOutputs(t *testing.T) {
 					return os.Remove(filepath.Join(workspace, "project", ".builds", "pc", "gdexport.pck"))
 				case "blocked pack destination":
 					return os.Mkdir(filepath.Join(bin, "gdspxrt"+release.DefaultRuntimeLock().RuntimeVersion+".pck"), 0o755)
+				case "blocked archive":
+					return os.Mkdir(filepath.Join(bin, release.RuntimeAssetZipName), 0o755)
 				case "directory extension":
 					return os.Mkdir(filepath.Join(bin, "runtime.gdextension"), 0o755)
 				case "missing extension":
@@ -527,6 +561,25 @@ func TestRuntimeExportRejectsInvalidOutputs(t *testing.T) {
 			}
 			assertRuntimeWorkspacesCleaned(t, runner.repoRoot)
 		})
+	}
+}
+
+func TestLocalRuntimeManifestInvalidInstallation(t *testing.T) {
+	t.Chdir(t.TempDir())
+	spec, err := release.HostRuntimeSpecFor(release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join("bin", spec.RuntimeName), []byte("engine"))
+	mustWriteFile(t, filepath.Join("bin", spec.PackName), []byte("pack"))
+	if err := writeLocalRuntimeManifestIfComplete("bin"); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("relative installation accepted: %v", err)
+	}
+	if runtime.GOOS != "windows" {
+		mustWriteFile(t, "blocked", []byte("keep"))
+		if err := writeLocalRuntimeManifestIfComplete("blocked"); err == nil || !strings.Contains(err.Error(), "inspect local runtime") {
+			t.Fatalf("invalid installation treated as absent engine: %v", err)
+		}
 	}
 }
 

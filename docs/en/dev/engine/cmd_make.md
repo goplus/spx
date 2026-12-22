@@ -180,6 +180,8 @@ make dev MODE=normal
 
 For a narrower source build, replace `dev` with `build-editor`, `build-desktop`, `build-web MODE=...`, `build-android`, or `build-ios`.
 
+On Linux and Windows, the Godot release preset points to the desktop runtime in the selected installation. For an existing project, run `spx editor` once to regenerate the preset. Subsequent desktop builds replace the runtime at that path.
+
 `make build-editor`, `make build-android`, and `make build-ios` build only their engine target; they do not install the SPX CLI or download an existing runtime. Use `make install` to install the CLI, or `make dev` for the complete build-and-install workflow.
 
 `make dev` and `make build-editor` automatically generate `GODOT_SRC/compile_commands.json` during the host editor build, using the actual compilation arguments for Godot and the external `SPX_MODULE_SRC` module. Subsequent desktop, Web, and mobile template builds leave this host compilation database intact. Run either command again after adding source files or changing build options to refresh it.

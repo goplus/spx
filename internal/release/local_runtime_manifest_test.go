@@ -29,6 +29,27 @@ import (
 
 type localManifestErrorWriter struct{ err error }
 
+func TestInstallLocalRuntimeFileKeepsPreviousOnFinalizationFailure(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "engine-manifest.json")
+	if err := os.WriteFile(dst, []byte("previous"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tmp, err := os.CreateTemp(dir, "staged-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tmp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := installLocalRuntimeFile(tmp, dst, 0o644); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("install closed staging file: %v", err)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "previous" {
+		t.Fatalf("previous manifest = %q, %v", data, err)
+	}
+}
+
 func TestLocalRuntimeManifestWriteAndVerify(t *testing.T) {
 	root := t.TempDir()
 	lock, enginePath, packPath := writeHostRuntimeTestFiles(t, root, "engine-v1", "pack-v1")

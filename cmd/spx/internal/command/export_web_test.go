@@ -92,6 +92,29 @@ func TestExportTemplateWebRequiresLocalTemplateAndPreset(t *testing.T) {
 	}
 }
 
+func TestExportTemplateWebRejectsInvalidInputs(t *testing.T) {
+	cmd := &CmdTool{BinDir: t.TempDir(), Version: "test", ProjectDir: t.TempDir()}
+	cmd.Args.Mode = "invalid"
+	if err := cmd.ExportTemplateWeb(); err == nil || !strings.Contains(err.Error(), "unsupported web-mode") {
+		t.Fatalf("invalid mode: %v", err)
+	}
+	cmd.Args.Mode = webmode.Normal
+	writeCommandTestFile(t, filepath.Join(cmd.BinDir, "gdspxtest_webpack.zip"), "template")
+	path := filepath.Join(cmd.ProjectDir, "export_presets.cfg")
+	const preset = "[preset.0]\nname=\"Web\"\n[preset.0.options]\ncustom_template/debug=\"\"\n"
+	malformed := strings.Replace(preset, ".options]", ".options", 1)
+	writeCommandTestFile(t, path, malformed)
+	if err := cmd.ExportTemplateWeb(); err == nil || readTestFile(t, path) != malformed {
+		t.Fatalf("malformed Web preset: %v", err)
+	}
+	writeCommandTestFile(t, path, preset)
+	blocked := filepath.Join(cmd.ProjectDir, ".builds")
+	writeCommandTestFile(t, blocked, "keep")
+	if err := cmd.ExportTemplateWeb(); err == nil || !strings.Contains(err.Error(), blocked) || readTestFile(t, blocked) != "keep" {
+		t.Fatalf("blocked output directory: %v", err)
+	}
+}
+
 func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	projectRoot := t.TempDir()
 	t.Chdir(projectRoot)

@@ -300,6 +300,39 @@ printf '%s\n' "$PWD" "$SPX_MARKER" "$@" > "$SPX_RECORD.build"
 	}
 }
 
+func TestAndroidTemplateRequiresJDK(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("JDK fixture requires a POSIX shell")
+	}
+	home := t.TempDir()
+	t.Setenv("JAVA_HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	writeEngineTestTool(t, filepath.Join(home, "bin", "java"), "exit 1\n")
+	err := buildEngineTemplate(buildEnvironment{EngineDir: t.TempDir()}, nil, "scons", shared.SPXModule{}, BuildShellPlan{Platform: "android"})
+	if err == nil || !strings.Contains(err.Error(), "JDK") {
+		t.Fatalf("build without JDK or package manager: %v", err)
+	}
+}
+
+func TestAndroidTemplateKeepsSourceOnAPKFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mobile template commands require bash")
+	}
+	env := buildEnvironment{EngineDir: t.TempDir(), TemplateDir: t.TempDir()}
+	bin := filepath.Join(env.EngineDir, "bin")
+	mustWriteFile(t, filepath.Join(bin, "android_release.apk"), []byte("apk"))
+	mustWriteFile(t, filepath.Join(bin, "android_source.zip"), []byte("new"))
+	previous := filepath.Join(env.TemplateDir, "android_source.zip")
+	mustWriteFile(t, previous, []byte("previous"))
+	blocked := filepath.Join(env.TemplateDir, "android_release.apk")
+	mustMkdirAll(t, blocked)
+	err := buildMobileTemplate(env, shared.CurrentEnvMap(), ":", BuildShellPlan{Platform: "android"})
+	if err == nil || !strings.Contains(err.Error(), blocked) {
+		t.Fatalf("install blocked APK: %v", err)
+	}
+	assertFileContent(t, previous, "previous")
+}
+
 func TestBuildEngineMobileTemplateCommands(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture executables require a POSIX shell")

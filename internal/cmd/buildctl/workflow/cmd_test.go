@@ -268,15 +268,23 @@ func TestRunDemoWorkflow(t *testing.T) {
 
 func TestMissingInstallationIgnoresPath(t *testing.T) {
 	root, other := t.TempDir(), t.TempDir()
+	runner := shared.CommandRunner{RepoRoot: root}
 	t.Setenv("SPX_BIN", "")
 	t.Setenv("PATH", shared.PrependToPath(os.Getenv("PATH"), other))
 	for _, name := range []string{"spx", "gdspx" + release.DefaultRuntimeLock().RuntimeVersion} {
 		writeWorkflowTool(t, spxpath.Executable(other, name), "exit 0\n")
-		err := runInstalled(shared.CommandRunner{RepoRoot: root}, ".", name)
+		err := runInstalled(runner, ".", name)
 		want := spxpath.Executable(filepath.Join(root, ".spx", "bin"), name)
 		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), want) {
 			t.Fatalf("missing local %s: %v", name, err)
 		}
+	}
+	if err := runInstalled(runner, ".", "spx", "runweb"); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "make setup-web") {
+		t.Fatalf("missing Web installation should suggest setup-web: %v", err)
+	}
+	t.Setenv("SPX_BIN", "relative")
+	if err := runInstalled(runner, ".", "spx"); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("invalid bin: %v", err)
 	}
 }
 

@@ -23,7 +23,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/pack"
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
@@ -100,20 +99,9 @@ func (cmd *CmdTool) configureWebTemplate() error {
 		return fmt.Errorf("check Web template (run 'make setup-web MODE=%s'): %w", mode, err)
 	}
 
-	path := filepath.Join(cmd.ProjectDir, "export_presets.cfg")
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	content := string(data)
-	const key = "custom_template/debug"
-	option, ok := findExportPresetOption(content, webExportPresetName, key)
-	if !ok {
-		return fmt.Errorf("%s: missing Web preset option %s", path, key)
-	}
-	value := strconv.Quote(filepath.ToSlash(template))
-	content = content[:option.start] + value + content[option.start+len(option.value):]
-	return os.WriteFile(path, []byte(content), 0o644)
+	return cmd.setExportPresetOptions(webExportPresetName, map[string]string{
+		"custom_template/debug": filepath.ToSlash(template),
+	})
 }
 
 // ExportWeb exports the project for the standard web runtime.

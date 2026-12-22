@@ -52,7 +52,14 @@ func checkout(t *testing.T) (root, bin, cli string) {
 }
 
 func TestResolveInstallation(t *testing.T) {
-	r := Registry{dir: t.TempDir()}
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, home)
+	}
+	r, err := Open()
+	if err != nil {
+		t.Fatal(err)
+	}
 	a, abin, acli := checkout(t)
 	b, bbin, bcli := checkout(t)
 	outside := t.TempDir()
@@ -62,6 +69,9 @@ func TestResolveInstallation(t *testing.T) {
 	if err := r.Register(a, abin); err != nil {
 		t.Fatal(err)
 	}
+	if IsLinkedOverride(b, bbin) || IsLinkedOverride(a, spxpath.WorktreeBin(a)) {
+		t.Fatal("unlinked or default installation granted an override")
+	}
 	if _, err := r.Resolve(b, a, ""); err == nil || !strings.Contains(err.Error(), "make link") {
 		t.Fatalf("unregistered project: %v", err)
 	}
@@ -70,6 +80,9 @@ func TestResolveInstallation(t *testing.T) {
 	}
 	if err := r.Register(b, bbin); err != nil {
 		t.Fatal(err)
+	}
+	if !IsLinkedOverride(a, abin) || IsLinkedOverride(b, abin) || IsLinkedOverride(a, bbin) {
+		t.Fatal("override must match both checkout and installation")
 	}
 	for _, tc := range []struct{ project, cwd, override, want string }{
 		{"", outside, "", acli},
@@ -89,6 +102,9 @@ func TestResolveInstallation(t *testing.T) {
 	}
 	if err := os.Remove(acli); err != nil {
 		t.Fatal(err)
+	}
+	if IsLinkedOverride(a, abin) {
+		t.Fatal("stale installation granted an override")
 	}
 	if _, err := r.Resolve("", a, ""); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing CLI fell through: %v", err)
@@ -114,6 +130,62 @@ func TestRefuseRedirectedInstallation(t *testing.T) {
 		}
 		if _, err := r.Resolve("", root, ""); err == nil {
 			t.Errorf("followed %q", pair[0])
+		}
+	}
+}
+
+func TestRegisterRejectsUnavailablePaths(t *testing.T) {
+	r := Registry{dir: t.TempDir()}
+	root, bin, cli := checkout(t)
+	missing := filepath.Join(root, "missing")
+	if err := r.Register(missing, bin); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing checkout: %v", err)
+	}
+	if err := r.Register(root, missing); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("missing bin: %v", err)
+	}
+	if err := os.Remove(cli); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cli, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(root, bin); err == nil {
+		t.Fatal("registered a directory as an executable")
+	}
+	if _, err := os.Stat(r.entry(root)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid registration left an entry: %v", err)
+	}
+	if err := r.Use(""); err == nil {
+		t.Fatal("selected an empty checkout")
+	}
+}
+
+func TestUnavailableConfigDoesNotGrantOverride(t *testing.T) {
+	root, bin, _ := checkout(t)
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, "")
+	}
+	if _, err := Open(); err == nil || IsLinkedOverride(root, bin) {
+		t.Fatal("accepted a link without a configuration directory")
+	}
+}
+
+func TestRegistryRejectsDirectoriesAsEntries(t *testing.T) {
+	r := Registry{dir: t.TempDir()}
+	root, bin, _ := checkout(t)
+	for _, path := range []string{r.entry(root), r.defaultPath()} {
+		if err := os.Mkdir(path, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Register(root, bin); err == nil {
+		t.Fatal("replaced a directory with a link")
+	}
+	for cwd, path := range map[string]string{root: r.entry(root), t.TempDir(): r.defaultPath()} {
+		_, err := r.Resolve("", cwd, "")
+		if pe, ok := errors.AsType[*os.PathError](err); !ok || pe.Path != path {
+			t.Errorf("expected a read failure for %q: %v", path, err)
 		}
 	}
 }

@@ -35,53 +35,81 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
-			os.Exit(exit.ExitCode())
-		}
-		fmt.Fprintln(os.Stderr, "spx:", err)
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:]))
 }
 
-func run(args []string) error {
+func run(args []string) int {
+	cmd, err := dispatch(args)
+	if err == nil && cmd != nil {
+		if runtime.GOOS == "windows" {
+			err = cmd.Run()
+		} else {
+			err = syscall.Exec(cmd.Path, cmd.Args, cmd.Environ())
+		}
+	}
+	return exitCode(err)
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exit.ExitCode()
+	}
+	fmt.Fprintln(os.Stderr, "spx:", err)
+	return 1
+}
+
+// dispatch handles use locally and prepares other commands for the selected CLI.
+func dispatch(args []string) (*exec.Cmd, error) {
 	registry, err := spxlink.Open()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cwd, err := fileutil.CanonicalPath(".")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(args) > 0 && args[0] == "use" {
 		if len(args) > 2 {
-			return errors.New("usage: spx use [worktree]")
+			return nil, errors.New("usage: spx use [worktree]")
 		}
 		if len(args) == 2 {
 			cwd, err = fileutil.CanonicalPath(args[1])
 			if err != nil {
-				return err
+				return nil, err
 			}
 		}
 		root := spxpath.CheckoutRoot(cwd)
 		if err := registry.Use(root); err != nil {
-			return err
+			return nil, err
 		}
 		fmt.Println("Default SPX checkout:", root)
-		return nil
+		return nil, nil
 	}
 	target, err := projectDir(projectPath(args))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	cli, err := registry.Resolve(target, cwd, os.Getenv("SPX_BIN"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	self, err := os.Executable()
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if err := checkDispatchTarget(self, cli); err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(cli, args...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd, nil
+}
+
+// The dispatcher and CLI can be hard links with different names.
+func checkDispatchTarget(self, cli string) error {
 	src, err := os.Stat(self)
 	if err != nil {
 		return err
@@ -93,12 +121,7 @@ func run(args []string) error {
 	if os.SameFile(src, dest) {
 		return errors.New("SPX_BIN points to the global dispatcher; select a worktree installation")
 	}
-	if runtime.GOOS != "windows" {
-		return syscall.Exec(cli, append([]string{cli}, args...), os.Environ())
-	}
-	cmd := exec.Command(cli, args...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
+	return nil
 }
 
 // init can create a project beneath a symlinked worktree.

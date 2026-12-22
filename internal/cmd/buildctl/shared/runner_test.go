@@ -394,6 +394,10 @@ esac
 	writeExecutable(t, filepath.Join(binDir, "taskkill"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OUTPUT\"\n")
 	t.Setenv("OUTPUT", marker)
 	t.Setenv("OS", "Windows_NT")
+	t.Setenv("SPX_BIN", "relative")
+	if err := (CommandRunner{}).StopWebServers(false); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("invalid SPX_BIN: %v", err)
+	}
 	t.Setenv("SPX_BIN", "")
 	t.Setenv("TAGS", webserver.Project("demo")+" "+webserver.Worktree(binDir))
 	if err := (CommandRunner{RepoRoot: t.TempDir()}).StopWebServers(false); err != nil {

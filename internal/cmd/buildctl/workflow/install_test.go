@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
@@ -49,7 +50,9 @@ func newInstallFixture(t *testing.T) *installFixture {
 	t.Setenv("SPX_EMBED_RUNTIME", "")
 	t.Setenv("WORKFLOW_ROOT", root)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writeWorkflowTool(t, filepath.Join(bin, "go"), `case "$1" in
+	t.Setenv("FAIL_GO", "")
+	writeWorkflowTool(t, filepath.Join(bin, "go"), `case " $* " in *" ${FAIL_GO:-none} "*) exit 23 ;; esac
+case "$1" in
     env) echo "$WORKFLOW_ROOT" ;;
     list) printf '{"Dir":"%s/%s","Module":{"Main":true},"GoFiles":["main.go"]}' "$WORKFLOW_ROOT" "$4" ;;
     build) while [ "$1" != -o ]; do shift; done; printf built > "$2" ;;
@@ -187,11 +190,26 @@ func TestInstallToolsUpdatesWebIndependently(t *testing.T) {
 	if readBuildFile(t, script) == "changed" {
 		t.Fatal("native installation updated browser files")
 	}
+	// An unrelated file must block directory replacement without advancing the state.
+	blocker := filepath.Join(bin, "ispx", "user.txt")
+	mustWriteFile(t, blocker, []byte("user"))
+	old := readBuildFile(t, r.state.path())
+	if err := Install(web, r); err == nil || !strings.Contains(err.Error(), "user.txt") || readBuildFile(t, r.state.path()) != old {
+		t.Fatalf("unsafe browser update: %v", err)
+	}
+	if err := os.Remove(blocker); err != nil {
+		t.Fatal(err)
+	}
 	checkInstall(t, r, web, false)
 	if readBuildFile(t, script) != "changed" || readBuildFile(t, wasm+".br") != "compressed" {
 		t.Fatal("script-only update missed browser files or rebuilt WASM")
 	}
 	mustWriteFile(t, filepath.Join(r.repoRoot, "cmd/ispx/main.go"), []byte("wasm"))
+	t.Setenv("FAIL_GO", "build")
+	if err := Install(web, r); err == nil || readBuildFile(t, wasm+".br") != "compressed" {
+		t.Fatalf("failed WASM build changed the installed interpreter: %v", err)
+	}
+	t.Setenv("FAIL_GO", "")
 	checkInstall(t, r, web, false)
 	if _, err := os.Stat(wasm + ".br"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("WASM source edit left a compressed interpreter behind")
@@ -200,11 +218,50 @@ func TestInstallToolsUpdatesWebIndependently(t *testing.T) {
 	checkInstall(t, r, web, false)
 }
 
-func TestInstallTracksWebExport(t *testing.T) {
+func TestInstallRejectsInvalidInputs(t *testing.T) {
 	r := newInstallFixture(t)
+	cfg := InstallConfig{Mode: "invalid", WebOnly: true}
+	// No export or tool installation should begin if an input cannot be resolved.
+	reject := func(want string) {
+		t.Helper()
+		err := Install(cfg, r)
+		if err == nil || !strings.Contains(err.Error(), want) || len(r.calls)+len(r.commands) != 0 {
+			t.Fatalf("install error = %v, want %q before running commands", err, want)
+		}
+	}
+	reject("unsupported web-mode")
+	cfg.Mode = webmode.Normal
+	r.prepareWebInputs(cfg.Mode)
+	t.Setenv("SPX_BIN", "relative")
+	reject("absolute path")
+	t.Setenv("SPX_BIN", "")
+	for _, pkg := range []string{"./cmd/ispxnative", "./cmd/spx", "./cmd/ispx"} {
+		t.Setenv("FAIL_GO", pkg)
+		reject("list " + pkg)
+	}
+	t.Setenv("FAIL_GO", "env")
+	reject("locate Go WASM loader")
+	t.Setenv("FAIL_GO", "")
+	game := filepath.Join(r.repoRoot, "cmd/ispx/web/game.js")
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(game, 0); err != nil {
+			t.Fatal(err)
+		}
+		reject("game.js")
+	}
+	if err := os.Remove(game); err != nil {
+		t.Fatal(err)
+	}
+	reject("game.js")
+	writeWorkflowTool(t, filepath.Join(r.repoRoot, "tools", "go"), "printf '{'")
+	reject("decode ./cmd/ispxnative dependencies")
+}
+
+func (r *installFixture) prepareWebInputs(mode string) string {
+	t := r.t
+	t.Helper()
 	version, bin := release.DefaultRuntimeLock().RuntimeVersion, r.state.bin
-	cfg := InstallConfig{Mode: webmode.Normal, WebOnly: true}
-	spec, err := webmode.Lookup(cfg.Mode)
+	spec, err := webmode.Lookup(mode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,6 +270,13 @@ func TestInstallTracksWebExport(t *testing.T) {
 	if err := fileutil.WriteNamedZip(spec.TemplatePath(bin, version), map[string]string{"engine.wasm": editor}); err != nil {
 		t.Fatal(err)
 	}
+	return editor
+}
+
+func TestInstallTracksWebExport(t *testing.T) {
+	r := newInstallFixture(t)
+	cfg := InstallConfig{Mode: webmode.Normal, WebOnly: true}
+	editor := r.prepareWebInputs(cfg.Mode)
 	r.commandHook = func(dir, name string, args ...string) error {
 		if name != "go" || len(args) != 6 || args[2] != "exporttemplateweb" {
 			t.Fatalf("unexpected command %q %q", name, args)
@@ -233,10 +297,21 @@ func TestInstallTracksWebExport(t *testing.T) {
 		}
 	}
 	run(1, 1)
-	web := spxpath.WebRuntimeDir(bin, version, cfg.Mode)
+	web := spxpath.WebRuntimeDir(r.state.bin, release.DefaultRuntimeLock().RuntimeVersion, cfg.Mode)
 	mustWriteFile(t, filepath.Join(web, "engine.wasm.br"), []byte("compressed"))
 	run(0, 0)
 	mustWriteFile(t, filepath.Join(web, "engine.wasm"), []byte("bad"))
+	export := r.commandHook
+	failure := errors.New("export failed")
+	r.commandHook = func(string, string, ...string) error { return failure }
+	if err := Install(cfg, r); !errors.Is(err, failure) {
+		t.Fatalf("expected export failure, got %v", err)
+	}
+	r.commandHook = export
+	run(1, 0)
+	if err := os.Remove(filepath.Join(web, "engine.js")); err != nil {
+		t.Fatal(err)
+	}
 	run(1, 0)
 	if err := os.Remove(filepath.Join(web, "engine.audio.worklet.js")); err != nil {
 		t.Fatal(err)
@@ -247,6 +322,18 @@ func TestInstallTracksWebExport(t *testing.T) {
 	mustWriteFile(t, filepath.Join(r.repoRoot, defaultTemplateProjectDir, "main.tscn"), []byte("edit"))
 	run(1, 0)
 	cfg.Force = true
+	// A successful exporter must not commit state if its source tree vanished.
+	project := filepath.Join(r.repoRoot, defaultTemplateProjectDir)
+	old := readBuildFile(t, r.state.path())
+	if err := os.Rename(project, project+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(cfg, r); !errors.Is(err, os.ErrNotExist) || readBuildFile(t, r.state.path()) != old {
+		t.Fatalf("missing template inputs: %v", err)
+	}
+	if err := os.Rename(project+".old", project); err != nil {
+		t.Fatal(err)
+	}
 	run(1, 1)
 	cfg.Force = false
 	if err := os.Remove(editor); err != nil {

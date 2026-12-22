@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/goplus/spx/v4/internal/base/webmode"
 )
@@ -58,10 +59,24 @@ func (cmd *CmdTool) doctor() error {
 			problems = append(problems, err)
 		}
 	}
-	if desktopErr != nil && (!foundWeb || !errors.Is(desktopErr, os.ErrNotExist)) {
+	if desktopErr != nil && (!foundWeb || !cmd.desktopAbsent(desktopErr)) {
 		problems = append(problems, fmt.Errorf("desktop: %w (run make setup)", desktopErr))
 	}
 	return errors.Join(problems...)
+}
+
+// A Web-only install includes the bridge but has neither a desktop engine nor a PCK.
+func (cmd *CmdTool) desktopAbsent(err error) bool {
+	missing, ok := errors.AsType[*os.PathError](err)
+	if !ok || !errors.Is(missing, os.ErrNotExist) {
+		return false
+	}
+	names, err := cmd.runtimeNames()
+	if err != nil || missing.Path != filepath.Join(cmd.BinDir, names.Engine) {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(cmd.BinDir, names.Pack))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 func (cmd *CmdTool) checkWeb(mode string) error {

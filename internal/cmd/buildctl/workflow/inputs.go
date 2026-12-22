@@ -55,7 +55,7 @@ func goInputs(root, pkg string, recipes ...string) (string, error) {
 			GoFiles, CgoFiles, CFiles, CXXFiles, HFiles, SFiles, SysoFiles, EmbedFiles []string
 		}
 		if err := dec.Decode(&p); err != nil {
-			return "", err
+			return "", fmt.Errorf("decode %s dependencies: %w", pkg, err)
 		}
 		if p.Module == nil || (!p.Module.Main && p.Module.Replace == nil) {
 			continue
@@ -66,7 +66,8 @@ func goInputs(root, pkg string, recipes ...string) (string, error) {
 			}
 		}
 	}
-	flags := buildFlags("GOFLAGS", "GOEXPERIMENT", "GOWORK", "CGO_ENABLED", "CGO_CFLAGS", "CGO_LDFLAGS", "CC", "CXX", "SDKROOT")
+	flags := buildFlags("GOFLAGS", "GOEXPERIMENT", "GOWORK", "CC", "CXX", "SDKROOT",
+		"CGO_ENABLED", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS")
 	return hashFiles(runtime.Version()+runtime.GOOS+runtime.GOARCH+flags, files)
 }
 

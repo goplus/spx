@@ -24,6 +24,18 @@ import (
 	"testing"
 )
 
+func TestPreviewArgumentsRoundTrip(t *testing.T) {
+	setTestCommandLine(t, "spx", "runweb", "my game", "--port=8060", "--no-browser")
+	cmd := &CmdTool{}
+	if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--path", "my game", "--port=8060", "--no-browser"}
+	if got := cmd.Args.String(); !slices.Equal(got, want) {
+		t.Fatalf("preview arguments = %q, want %q", got, want)
+	}
+}
+
 func TestInitializeFlagsDefaults(t *testing.T) {
 	setTestCommandLine(t, "spx", "run")
 	cmd := &CmdTool{Args: ExtraArgs{

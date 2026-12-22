@@ -115,6 +115,20 @@ func (r Registry) lookup(root string) (string, error) {
 	return Executable(bin)
 }
 
+// IsLinkedOverride reports whether this checkout registered the running CLI's
+// custom installation. An unlinked or moved installation grants no override.
+func IsLinkedOverride(root, bin string) bool {
+	if root == "" || bin == "" || bin == spxpath.WorktreeBin(root) {
+		return false
+	}
+	registry, err := Open()
+	if err != nil {
+		return false
+	}
+	cli, err := registry.lookup(root)
+	return err == nil && filepath.Dir(cli) == bin
+}
+
 // Resolve prefers a target project's checkout over the calling directory.
 // Unknown projects never grant permission to execute a binary found in them.
 func (r Registry) Resolve(project, cwd, override string) (string, error) {

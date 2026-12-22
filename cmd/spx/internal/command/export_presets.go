@@ -16,7 +16,54 @@
 
 package command
 
-import "strings"
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+)
+
+// A rebuild atomically replaces gdspxrt, leaving Godot's shared hard link on
+// the old executable. macOS uses a universal ZIP instead of the host binary.
+func (cmd *CmdTool) configureDesktopTemplate(goos, goarch string) error {
+	preset, err := desktopExportPlatformName(goos)
+	if err != nil || goos == goosDarwin || spxpath.CheckRuntimeFiles(cmd.RuntimePath) != nil {
+		return nil
+	}
+	if goarch == "amd64" {
+		goarch = "x86_64"
+	}
+	return cmd.setExportPresetOptions(preset, map[string]string{
+		"custom_template/release":    filepath.ToSlash(cmd.RuntimePath),
+		"binary_format/architecture": goarch,
+	})
+}
+
+func (cmd *CmdTool) setExportPresetOptions(preset string, options map[string]string) error {
+	path := filepath.Join(cmd.ProjectDir, "export_presets.cfg")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	content := string(data)
+	for key, value := range options {
+		option, ok := findExportPresetOption(content, preset, key)
+		if !ok {
+			return fmt.Errorf("%s: missing %s preset option %s", path, preset, key)
+		}
+		content = content[:option.start] + strconv.Quote(value) + content[option.start+len(option.value):]
+	}
+	return fileutil.WriteFileAtomic(path, func(f *os.File) error {
+		if _, err := f.WriteString(content); err != nil {
+			return err
+		}
+		return f.Chmod(0o644)
+	}, nil)
+}
 
 // Keep the source position so edits preserve other presets and line endings.
 type exportPresetOption struct {

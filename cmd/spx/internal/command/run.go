@@ -105,8 +105,12 @@ func (cmd *CmdTool) runInterpretedEngine(runtimePath, bridgePath, engineKind str
 	return nil
 }
 
+func (cmd *CmdTool) runtimeNames() (launchpack.RuntimeNames, error) {
+	return launchpack.RuntimeNamesFor(cmd.Version, runtime.GOOS, runtime.GOARCH)
+}
+
 func (cmd *CmdTool) resolveInterpretedRuntimeAssets() (launchpack.Assets, error) {
-	names, err := launchpack.RuntimeNamesFor(cmd.Version, runtime.GOOS, runtime.GOARCH)
+	names, err := cmd.runtimeNames()
 	if err != nil {
 		return launchpack.Assets{}, err
 	}
@@ -278,6 +282,10 @@ func startPreview(server *exec.Cmd) (int, error) {
 		line, _ := bufio.NewReader(io.LimitReader(pipe, 4096)).ReadString('\n')
 		ready <- line
 	}()
+	return waitForPreview(server, ready, 30*time.Second)
+}
+
+func waitForPreview(server *exec.Cmd, ready <-chan string, timeout time.Duration) (int, error) {
 	select {
 	case line := <-ready:
 		msg := strings.TrimSpace(line)
@@ -294,10 +302,10 @@ func startPreview(server *exec.Cmd) (int, error) {
 			return 0, fmt.Errorf("web server exited early: %w", err)
 		}
 		return 0, errors.New("web server exited unexpectedly without an error")
-	case <-time.After(30 * time.Second):
+	case <-time.After(timeout):
 		server.Process.Kill()
 		server.Wait()
-		return 0, errors.New("web server did not report a listening port within 30s")
+		return 0, fmt.Errorf("web server did not report a listening port within %s", timeout)
 	}
 }
 

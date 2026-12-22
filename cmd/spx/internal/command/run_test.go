@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/base/webmode"
@@ -392,6 +393,40 @@ func TestWebServerPIDPathUsesAbsoluteTargetDir(t *testing.T) {
 	want := filepath.Join(targetDir, ".gdspx_web_server.pid")
 	if got != want {
 		t.Fatalf("webServerPIDPath = %s, want %s", got, want)
+	}
+}
+
+func TestPreviewRequiresProjectLock(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	const state = "1234 8106"
+	writeCommandTestFile(t, cmd.webServerPIDPath(), state)
+	if err := os.Remove(setInitTestTemp(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunWeb(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("start without project lock: %v", err)
+	}
+	if err := cmd.StopWeb(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stop without project lock: %v", err)
+	}
+	if got := readTestFile(t, cmd.webServerPIDPath()); got != state {
+		t.Fatalf("preview record changed without lock: %q", got)
+	}
+}
+
+func TestPreviewStartupTimeoutReapsServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sleep")
+	}
+	server := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitForPreview(server, nil, time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not report a listening port") {
+		t.Fatalf("preview timeout: %v", err)
+	}
+	if server.ProcessState == nil || server.ProcessState.Success() {
+		t.Fatalf("unresponsive preview was not terminated: %v", server.ProcessState)
 	}
 }
 
@@ -863,13 +898,15 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	if again, err := first.ensureWebServer(); err != nil || again != port {
 		t.Fatalf("lost previous preview on conflict: %d, %v", again, err)
 	}
-	previous := readTestFile(t, first.webServerPIDPath())
-	first.BinDir = t.TempDir()
-	if _, err := first.ensureWebServer(); err != nil {
-		t.Fatal(err)
-	}
-	if readTestFile(t, first.webServerPIDPath()) == previous {
-		t.Fatal("reused preview from another installation")
+	for _, requested := range []int{port, 0} {
+		previous := readTestFile(t, first.webServerPIDPath())
+		first.BinDir, first.ServerPort = t.TempDir(), requested
+		if got, err := first.ensureWebServer(); err != nil || requested != 0 && got != requested {
+			t.Fatalf("switch installation on port %d: %d, %v", requested, got, err)
+		}
+		if readTestFile(t, first.webServerPIDPath()) == previous {
+			t.Fatal("reused preview from another installation")
+		}
 	}
 	// Copying a PID file from another project must never grant ownership.
 	foreign := &CmdTool{TargetDir: t.TempDir()}

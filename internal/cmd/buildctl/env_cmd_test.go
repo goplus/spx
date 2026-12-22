@@ -230,3 +230,18 @@ func TestEnvBinDir(t *testing.T) {
 		t.Fatal("global lookup without Go succeeded")
 	}
 }
+
+func TestGlobalBinDirRejectsInvalidGoEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture for go env")
+	}
+	dir := t.TempDir()
+	writeBuildctlTool(t, filepath.Join(dir, "go"), `printf '%s' "$GO_ENV"`)
+	t.Setenv("PATH", dir)
+	for _, data := range []string{"malformed", "{}", `{"GOBIN":"relative"}`, `{"GOPATH":"relative"}`} {
+		t.Setenv("GO_ENV", data)
+		if bin, err := globalBinDir(); err == nil || bin != "" {
+			t.Errorf("go env %q yielded %q, %v", data, bin, err)
+		}
+	}
+}
