@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
@@ -144,8 +145,8 @@ func TestDownloadBinariesFromZipValidatesBeforeInstalling(t *testing.T) {
 				t.Fatal(err)
 			}
 			installs := []binaryInstall{
-				{assetName: "release", dst: filepath.Join(env.goBinDir, "runtime")},
-				{assetName: "debug", dst: filepath.Join(env.goBinDir, "runtime-debug")},
+				{assetName: "release", dst: filepath.Join(env.binDir, "runtime")},
+				{assetName: "debug", dst: filepath.Join(env.binDir, "runtime-debug")},
 			}
 			if tt.single {
 				installs = installs[:1]
@@ -432,9 +433,7 @@ func TestLinkOrCopyFilePrefersHardLinkWhenAvailable(t *testing.T) {
 	tempDir := t.TempDir()
 	src := filepath.Join(tempDir, "src.bin")
 	dst := filepath.Join(tempDir, "dst.bin")
-	if err := os.WriteFile(src, []byte("content"), 0o644); err != nil {
-		t.Fatalf("WriteFile(%s) returned error: %v", src, err)
-	}
+	mustWriteFile(t, src, []byte("content"))
 
 	if err := linkOrCopyFile(src, dst); err != nil {
 		t.Fatalf("linkOrCopyFile returned error: %v", err)
@@ -453,35 +452,49 @@ func TestLinkOrCopyFilePrefersHardLinkWhenAvailable(t *testing.T) {
 	}
 }
 
-func TestLinkOrCopyFileReplacesExistingHardLinkWithoutTruncatingSource(t *testing.T) {
-	tempDir := t.TempDir()
-	src := filepath.Join(tempDir, "src.bin")
-	dst := filepath.Join(tempDir, "dst.bin")
-	if err := os.WriteFile(src, []byte("content"), 0o644); err != nil {
-		t.Fatalf("WriteFile(%s) returned error: %v", src, err)
-	}
+func TestLinkOrCopyFilePreservesExistingHardLink(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "src.bin")
+	dst := filepath.Join(root, "dst.bin")
+	mustWriteFile(t, src, []byte("content"))
 	if err := os.Link(src, dst); err != nil {
 		t.Skipf("hard links unavailable: %v", err)
 	}
-
 	if err := linkOrCopyFile(src, dst); err != nil {
-		t.Fatalf("linkOrCopyFile returned error: %v", err)
+		t.Fatal(err)
 	}
+	assertFileContent(t, src, "content")
+	assertFileContent(t, dst, "content")
+}
 
-	content, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) returned error: %v", src, err)
+func TestConcurrentTemplateReplacement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows readers can prevent replacement of an open file")
 	}
-	if string(content) != "content" {
-		t.Fatalf("source content = %q, want original content preserved", string(content))
+	root := t.TempDir()
+	dst := filepath.Join(root, "templates", "linux_debug.x86_64")
+	mustWriteFile(t, dst, []byte("first"))
+	trees := []string{"first", "second"}
+	var wg sync.WaitGroup
+	for _, tree := range trees {
+		src := filepath.Join(root, tree, "engine.zip")
+		mustWriteFile(t, src, []byte(tree))
+		wg.Go(func() {
+			for range 16 {
+				if err := linkOrCopyFile(src, dst); err != nil {
+					t.Error(err)
+					return
+				}
+				if data, err := os.ReadFile(dst); err != nil || (string(data) != "first" && string(data) != "second") {
+					t.Errorf("incomplete template = %q, %v", data, err)
+					return
+				}
+			}
+		})
 	}
-
-	dstContent, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatalf("ReadFile(%s) returned error: %v", dst, err)
-	}
-	if string(dstContent) != "content" {
-		t.Fatalf("destination content = %q, want copied content preserved", string(dstContent))
+	wg.Wait()
+	for _, tree := range trees {
+		assertFileContent(t, filepath.Join(root, tree, "engine.zip"), tree)
 	}
 }
 
@@ -503,15 +516,11 @@ func TestLinkOrCopyFileFallsBackToCopy(t *testing.T) {
 	if err := linkOrCopyFile(src, dst); err != nil {
 		t.Fatalf("copy fallback failed: %v", err)
 	}
-	if data, err := os.ReadFile(dst); err != nil || string(data) != "preserved" {
-		t.Fatalf("copied content = %q, %v", data, err)
-	}
+	assertFileContent(t, dst, "preserved")
 	if err := os.WriteFile(dst, []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(src); err != nil || string(data) != "preserved" {
-		t.Fatalf("copy changed source: %q, %v", data, err)
-	}
+	assertFileContent(t, src, "preserved")
 }
 
 func TestShouldRefreshPreparedAssetsDefaultsToGitHubActions(t *testing.T) {
@@ -566,7 +575,7 @@ func TestDownloadWebModeAssetNames(t *testing.T) {
 			root := t.TempDir()
 			env := engineDownloadEnv{
 				version: "test", platform: "web", assetDir: root,
-				goBinDir: filepath.Join(root, "bin"), templateDir: filepath.Join(root, "templates"),
+				binDir: filepath.Join(root, "bin"), templateDir: filepath.Join(root, "templates"),
 			}
 			if err := os.WriteFile(filepath.Join(root, tt.release), []byte("template"), 0o644); err != nil {
 				t.Fatal(err)
@@ -574,15 +583,15 @@ func TestDownloadWebModeAssetNames(t *testing.T) {
 			if err := downloadPlatformAssets(env, tt.mode, false); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(filepath.Join(env.goBinDir, tt.cached))
+			data, err := os.ReadFile(filepath.Join(env.binDir, tt.cached))
 			if err != nil || string(data) != "template" {
 				t.Fatalf("cached template = %q, %v", data, err)
 			}
-			for _, name := range webTemplateNames {
-				data, err := os.ReadFile(filepath.Join(env.templateDir, name))
-				if err != nil || string(data) != "template" {
-					t.Fatalf("template alias %s = %q, %v", name, data, err)
-				}
+			if _, err := os.Stat(env.templateDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected Godot template directory: %v", err)
+			}
+			if entries, err := os.ReadDir(env.binDir); err != nil || len(entries) != 1 {
+				t.Fatalf("unexpected web installation: %v, %v", entries, err)
 			}
 		})
 	}
@@ -615,12 +624,12 @@ func TestDownloadHostRuntimeAssetsDesktopLifecycle(t *testing.T) {
 				"godot." + tt.binaryPlatform + ".template_release.x86_64" + tt.suffix: "release",
 			}
 			want := map[string]string{
-				filepath.Join(env.goBinDir, "gdspxrttest"+tt.suffix): "release",
-				filepath.Join(env.goBinDir, "gdspxtest"+tt.suffix):   "editor",
+				filepath.Join(env.binDir, "gdspxrttest"+tt.suffix): "release",
+				filepath.Join(env.binDir, "gdspxtest"+tt.suffix):   "editor",
 			}
 			if tt.platform != "macos" {
 				binaries["godot."+tt.binaryPlatform+".template_debug.x86_64"+tt.suffix] = "debug"
-				want[filepath.Join(env.goBinDir, "gdspxrtdbgtest"+tt.suffix)] = "debug"
+				want[filepath.Join(env.binDir, "gdspxrtdbgtest"+tt.suffix)] = "debug"
 			}
 			for name, content := range tt.templates {
 				want[filepath.Join(env.templateDir, name)] = content
@@ -667,7 +676,7 @@ func TestDownloadHostRuntimeAssetsDesktopLifecycle(t *testing.T) {
 
 			writeAssets("initial")
 			checkInstalled("initial")
-			missing := filepath.Join(env.goBinDir, "gdspxrtdbgtest"+tt.suffix)
+			missing := filepath.Join(env.binDir, "gdspxrtdbgtest"+tt.suffix)
 			if tt.platform == "macos" {
 				missing = filepath.Join(env.templateDir, "macos.zip")
 				if err := os.Remove(filepath.Join(env.assetDir, templateArchive)); err != nil {
@@ -699,8 +708,8 @@ func TestDownloadHostRuntimeAssetsDesktopLifecycle(t *testing.T) {
 func TestWindowsTemplateInstallStopsAtBlockedAlias(t *testing.T) {
 	t.Setenv("SPX_PREPARE_FORCE_REFRESH", "0")
 	env := newEngineDownloadFixture(t, "windows")
-	mustWriteFile(t, filepath.Join(env.goBinDir, "gdspxrtdbgtest.exe"), []byte("debug"))
-	mustWriteFile(t, filepath.Join(env.goBinDir, "gdspxrttest.exe"), []byte("release"))
+	mustWriteFile(t, filepath.Join(env.binDir, "gdspxrtdbgtest.exe"), []byte("debug"))
+	mustWriteFile(t, filepath.Join(env.binDir, "gdspxrttest.exe"), []byte("release"))
 	blocked := filepath.Join(env.templateDir, "windows_debug_x86_64.exe")
 	mustWriteFile(t, filepath.Join(blocked, "keep"), nil)
 
@@ -727,13 +736,11 @@ func TestTemplateDownloadFailurePreservesInstalledAssets(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				want[filepath.Join(env.goBinDir, "gdspxrttest")] = "runtime"
+				want[filepath.Join(env.binDir, "gdspxrttest")] = "runtime"
 				want[filepath.Join(env.templateDir, "macos.zip")] = "installed template"
 			} else {
-				want[filepath.Join(env.goBinDir, "gdspxtest_webpack.zip")] = "installed template"
-				for _, name := range webTemplateNames {
-					want[filepath.Join(env.templateDir, name)] = "installed template"
-				}
+				want[filepath.Join(env.binDir, "gdspxtest_webpack.zip")] = "installed template"
+				want[filepath.Join(env.templateDir, "web_debug.zip")] = "user template"
 			}
 			for path, content := range want {
 				mustWriteFile(t, path, []byte(content))
@@ -813,8 +820,8 @@ func TestDownloadRuntimePackValidatesBeforeInstalling(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := map[string]string{
-				filepath.Join(env.goBinDir, "gdspxrttest.pck"):     "old pack",
-				filepath.Join(env.goBinDir, "runtime.gdextension"): "old extension",
+				filepath.Join(env.binDir, "gdspxrttest.pck"):     "old pack",
+				filepath.Join(env.binDir, "runtime.gdextension"): "old extension",
 			}
 			for path, content := range want {
 				mustWriteFile(t, path, []byte(content))
@@ -831,8 +838,8 @@ func TestDownloadRuntimePackValidatesBeforeInstalling(t *testing.T) {
 				t.Errorf("downloadRuntimePack error = %v, want %q", err, tt.message)
 			}
 			if !wantFailure {
-				want[filepath.Join(env.goBinDir, "gdspxrttest.pck")] = "new pack"
-				want[filepath.Join(env.goBinDir, "runtime.gdextension")] = "new extension"
+				want[filepath.Join(env.binDir, "gdspxrttest.pck")] = "new pack"
+				want[filepath.Join(env.binDir, "runtime.gdextension")] = "new extension"
 			}
 			assertEngineDownloadFiles(t, env, want)
 			if _, err := os.Stat(archive); err != nil {
@@ -858,8 +865,8 @@ func TestDownloadRuntimePackKeepsLocalArchiveInCache(t *testing.T) {
 	}
 	assertEngineDownloadFiles(t, env, map[string]string{
 		archive: string(input),
-		filepath.Join(env.goBinDir, "gdspxrttest.pck"):     "pack",
-		filepath.Join(env.goBinDir, "runtime.gdextension"): "extension",
+		filepath.Join(env.binDir, "gdspxrttest.pck"):     "pack",
+		filepath.Join(env.binDir, "runtime.gdextension"): "extension",
 	})
 }
 
@@ -871,8 +878,8 @@ func TestDownloadRuntimePackPreservesInstalledFilesOnIOFailure(t *testing.T) {
 			if err := writeZipFixture(archive, map[string]string{"gdspxrt.pck": "new pack", "runtime.gdextension": "new extension"}); err != nil {
 				t.Fatal(err)
 			}
-			pack := filepath.Join(env.goBinDir, "gdspxrttest.pck")
-			extension := filepath.Join(env.goBinDir, "runtime.gdextension")
+			pack := filepath.Join(env.binDir, "gdspxrttest.pck")
+			extension := filepath.Join(env.binDir, "runtime.gdextension")
 			blockedDestination := false
 			switch failure {
 			case "occupied extension destination":
@@ -894,7 +901,7 @@ func TestDownloadRuntimePackPreservesInstalledFilesOnIOFailure(t *testing.T) {
 				case "read-only cache":
 					path, mode = env.cacheDir, 0o500
 				case "read-only install directory":
-					path, mode = env.goBinDir, 0o500
+					path, mode = env.binDir, 0o500
 				}
 				info, err := os.Stat(path)
 				if err != nil {
@@ -917,7 +924,7 @@ func TestDownloadRuntimePackPreservesInstalledFilesOnIOFailure(t *testing.T) {
 			if entries, err := os.ReadDir(env.cacheDir); err != nil || len(entries) != 0 {
 				t.Errorf("failed installation left cache files: %v, %v", entries, err)
 			}
-			if entries, err := os.ReadDir(env.goBinDir); err != nil || len(entries) != 2 {
+			if entries, err := os.ReadDir(env.binDir); err != nil || len(entries) != 2 {
 				t.Errorf("failed installation left destination files: %v, %v", entries, err)
 			}
 			if _, err := os.Stat(archive); err != nil {
@@ -979,17 +986,17 @@ func TestEngineAssetEntryPointsUseLocalReleaseArtifacts(t *testing.T) {
 				t.Fatal(err)
 			}
 			if operation != "ios command" {
-				want[filepath.Join(env.goBinDir, "gdspx"+env.version)] = "editor"
+				want[filepath.Join(env.binDir, "gdspx"+env.version)] = "editor"
 				if operation != "editor" && operation != "linux pack" {
-					want[filepath.Join(env.goBinDir, "gdspxrt"+env.version)] = "runtime"
-					want[filepath.Join(env.goBinDir, "gdspxrtdbg"+env.version)] = "debug"
+					want[filepath.Join(env.binDir, "gdspxrt"+env.version)] = "runtime"
+					want[filepath.Join(env.binDir, "gdspxrtdbg"+env.version)] = "debug"
 					want[filepath.Join(env.templateDir, "linux_release."+env.arch)] = "runtime"
 					want[filepath.Join(env.templateDir, "linux_debug."+env.arch)] = "debug"
 				}
 			}
 			if operation == "runtime" {
-				want[filepath.Join(env.goBinDir, "gdspxrt"+env.version+".pck")] = "pack"
-				want[filepath.Join(env.goBinDir, "runtime.gdextension")] = "extension"
+				want[filepath.Join(env.binDir, "gdspxrt"+env.version+".pck")] = "pack"
+				want[filepath.Join(env.binDir, "runtime.gdextension")] = "extension"
 			}
 			assertEngineDownloadFiles(t, env, want)
 		})
@@ -1038,7 +1045,7 @@ func TestEngineAssetEntryPointsFailBeforeInstalling(t *testing.T) {
 				want := "not found"
 				switch failure {
 				case "environment":
-					mustWriteFile(t, os.Getenv("GOPATH"), []byte("blocked"))
+					mustWriteFile(t, filepath.Join(root, ".spx"), []byte("blocked"))
 					want = "not a directory"
 				case "asset directory":
 					assets = filepath.Join(root, "missing")
@@ -1064,11 +1071,11 @@ func TestEngineAssetEntryPointsFailBeforeInstalling(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, name := range []string{"gdspx", "gdspxrt", "gdspxrtdbg"} {
-				mustWriteFile(t, filepath.Join(env.goBinDir, name+env.version), []byte("cached"))
+				mustWriteFile(t, filepath.Join(env.binDir, name+env.version), []byte("cached"))
 			}
 			preserved := map[string]string{
-				filepath.Join(env.goBinDir, "gdspxrt"+env.version+".pck"): "installed pack",
-				filepath.Join(env.goBinDir, "runtime.gdextension"):        "installed extension",
+				filepath.Join(env.binDir, "gdspxrt"+env.version+".pck"): "installed pack",
+				filepath.Join(env.binDir, "runtime.gdextension"):        "installed extension",
 			}
 			for path, data := range preserved {
 				mustWriteFile(t, path, []byte(data))
@@ -1131,17 +1138,18 @@ func TestLocalAssetLinkFailures(t *testing.T) {
 	if err := linkOrCopyFile(src, occupied); err == nil {
 		t.Fatal("nonempty destination directory accepted")
 	}
-	if err := linkOrCopyFile(filepath.Join(root, "missing"), filepath.Join(root, "output")); !errors.Is(err, os.ErrNotExist) {
+	dst := filepath.Join(root, "output")
+	mustWriteFile(t, dst, []byte("previous"))
+	if err := linkOrCopyFile(filepath.Join(root, "missing"), dst); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing link source=%v", err)
 	}
+	assertFileContent(t, dst, "previous")
 	if runtime.GOOS != "windows" {
 		if err := linkOrCopyFile(occupied, filepath.Join(root, "directory-copy")); err == nil {
 			t.Fatal("directory source accepted")
 		}
 	}
-	if data, err := os.ReadFile(src); err != nil || string(data) != "preserved" {
-		t.Fatalf("source was changed: %q,%v", data, err)
-	}
+	assertFileContent(t, src, "preserved")
 	env := newEngineDownloadFixture(t, "")
 	env.version = "unknown"
 	if err := loadEngineAssetManifest(&env); err == nil || !strings.Contains(err.Error(), "resolve runtime lock") {
@@ -1193,12 +1201,19 @@ func newEngineDownloadFixture(t *testing.T, platform string) engineDownloadEnv {
 	env := engineDownloadEnv{
 		version: "test", platform: platform, arch: "x86_64",
 		assetDir: filepath.Join(root, "assets"), cacheDir: filepath.Join(root, "cache"),
-		goBinDir: filepath.Join(root, "bin"), templateDir: filepath.Join(root, "templates"),
+		binDir: filepath.Join(root, "bin"), templateDir: filepath.Join(root, "templates"),
 	}
-	for _, dir := range []string{env.assetDir, env.cacheDir, env.goBinDir, env.templateDir} {
+	for _, dir := range []string{env.assetDir, env.cacheDir, env.binDir, env.templateDir} {
 		mustMkdirAll(t, dir)
 	}
 	return env
+}
+
+func assertFileContent(t *testing.T, path, want string) {
+	t.Helper()
+	if data, err := os.ReadFile(path); err != nil || string(data) != want {
+		t.Errorf("%s = %q, %v, want %q", path, data, err, want)
+	}
 }
 
 func assertEngineDownloadFiles(t *testing.T, env engineDownloadEnv, want map[string]string) {
@@ -1206,11 +1221,9 @@ func assertEngineDownloadFiles(t *testing.T, env engineDownloadEnv, want map[str
 	counts := make(map[string]int)
 	for path, content := range want {
 		counts[filepath.Dir(path)]++
-		if data, err := os.ReadFile(path); err != nil || string(data) != content {
-			t.Errorf("installed %s = %q, err = %v; want %q", path, data, err, content)
-		}
+		assertFileContent(t, path, content)
 	}
-	for _, dir := range []string{env.cacheDir, env.goBinDir, env.templateDir} {
+	for _, dir := range []string{env.cacheDir, env.binDir, env.templateDir} {
 		if entries, err := os.ReadDir(dir); err != nil || len(entries) != counts[dir] {
 			t.Errorf("directory %s = %v, err = %v; want %d files and no temporary artifacts", dir, entries, err, counts[dir])
 		}

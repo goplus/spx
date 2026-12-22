@@ -41,6 +41,9 @@ func TestLocalRuntimeManifestWriteAndVerify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if want := filepath.Join(root, ".spx-runtime", lock.RuntimeVersion, runtime.GOOS+"-"+runtime.GOARCH, "engine-manifest.json"); manifestPath != want {
+		t.Fatalf("manifest path = %q, want %q", manifestPath, want)
+	}
 	if err := PublishLocalRuntimeManifest(manifestPath, manifest, enginePath, packPath); err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +162,7 @@ func TestNewLocalRuntimeManifestRejectsUnlockedNames(t *testing.T) {
 	}
 }
 
-func TestLocalRuntimeManifestPathRequiresAbsoluteCleanRoot(t *testing.T) {
+func TestLocalRuntimeManifestPathRequiresAbsoluteCleanBinDir(t *testing.T) {
 	lock := DefaultRuntimeLock()
 	for _, root := range []string{"", ".", t.TempDir() + string(filepath.Separator) + ".."} {
 		if _, err := LocalRuntimeManifestPath(root, lock, runtime.GOOS, runtime.GOARCH); err == nil {
@@ -192,13 +195,13 @@ func TestPublishLocalRuntimeManifestRejectsChangedSource(t *testing.T) {
 
 func TestPublishLocalRuntimeManifestKeepsPreviousGenerationOnPackFailure(t *testing.T) {
 	sourceDir := t.TempDir()
-	repoRoot := t.TempDir()
+	binDir := t.TempDir()
 	lock, enginePath, packPath := writeHostRuntimeTestFiles(t, sourceDir, "engine-v1", "pack-v1")
 	previous, err := NewLocalRuntimeManifest(lock, runtime.GOOS, runtime.GOARCH, enginePath, packPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestPath, err := LocalRuntimeManifestPath(repoRoot, lock, runtime.GOOS, runtime.GOARCH)
+	manifestPath, err := LocalRuntimeManifestPath(binDir, lock, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}

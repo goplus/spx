@@ -33,10 +33,14 @@ func runOtherRootCommand(args []string) error {
 	}
 
 	switch args[0] {
+	case "install":
+		return runInstall(args[1:])
 	case "setup":
 		return runSetup(args[1:])
 	case "build":
 		return runBuild(args[1:])
+	case "link":
+		return runLink(args[1:])
 	case "doctor":
 		return runDoctor(args[1:])
 	case "env":
@@ -60,8 +64,10 @@ func printRootUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: buildctl <command> [options]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
+	fmt.Fprintln(os.Stderr, "  install    Install desktop tools and optionally a Web runtime")
 	fmt.Fprintln(os.Stderr, "  setup      Prepare host, Web, or full development assets")
 	fmt.Fprintln(os.Stderr, "  build      Build a complete developer-facing target")
+	fmt.Fprintln(os.Stderr, "  link       Register this checkout with the global spx command")
 	fmt.Fprintln(os.Stderr, "  doctor     Validate and print the resolved build configuration")
 	fmt.Fprintln(os.Stderr, "  env        Print shared build environment values")
 	fmt.Fprintln(os.Stderr, "  tool       Install build tooling")

@@ -17,63 +17,65 @@
 package tool
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"regexp"
 
-	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
+	"github.com/goplus/spx/v4/internal/release"
 )
 
-func cleanInstalledAssets() error {
-	goPath, err := shared.EnsureGoPath()
-	if err != nil {
+// A custom bin directory can also contain unrelated programs and data.
+const runtimeVersion = `[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?`
+
+var (
+	engineBinary  = regexp.MustCompile(`^gdspx(?:rt(?:dbg)?)?` + runtimeVersion + `(?:\.exe)?$`)
+	runtimePack   = regexp.MustCompile(`^gdspxrt` + runtimeVersion + `\.pck$`)
+	bridgeLibrary = regexp.MustCompile(`^gdspx-(?:darwin-(?:amd64|arm64)\.dylib|windows-(?:386|amd64|arm64)\.dll|linux-(?:386|amd64|arm64)\.so)$`)
+	webTemplate   = regexp.MustCompile(`^gdspx` + runtimeVersion + `_web(?:pack|minigame|miniprogram)\.zip$`)
+	webRuntime    = regexp.MustCompile(`^gdspxrt` + runtimeVersion + `_web(?:normal|minigame|miniprogram)$`)
+)
+
+func isInstalledAsset(binDir string, entry os.DirEntry) bool {
+	name := entry.Name()
+	if entry.IsDir() {
+		if name == "ispx" {
+			return checkInterpreterDir(filepath.Join(binDir, name)) == nil
+		}
+		return name == release.LocalRuntimeDirName || webRuntime.MatchString(name)
+	}
+	switch name {
+	case "spx", "spx.exe", "ispx.wasm", "ispx.wasm.br", "runtime.gdextension", release.RuntimeAssetZipName:
+		return true
+	}
+	return engineBinary.MatchString(name) || runtimePack.MatchString(name) ||
+		bridgeLibrary.MatchString(name) || webTemplate.MatchString(name)
+}
+
+func cleanInstalledAssets(binDir string) error {
+	entries, err := os.ReadDir(binDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-
-	binDir := filepath.Join(goPath, "bin")
-	if !shared.FileExists(binDir) {
-		fmt.Fprintf(os.Stdout, "No GOPATH bin directory found at %s\n", binDir)
-		return nil
-	}
-
-	patterns := []string{
-		"spx",
-		"spx.exe",
-		"ispx",
-		"ispx.wasm",
-		"ispx.wasm.br",
-		"runtime.gdextension",
-		"gdspx*",
-	}
-
-	seen := map[string]struct{}{}
-	var removed []string
-	for _, pattern := range patterns {
-		matches, err := filepath.Glob(filepath.Join(binDir, pattern))
-		if err != nil {
+	removed := false
+	for _, entry := range entries {
+		if !isInstalledAsset(binDir, entry) {
+			continue
+		}
+		path := filepath.Join(binDir, entry.Name())
+		remove := os.Remove
+		if entry.IsDir() {
+			remove = os.RemoveAll
+		}
+		if err := remove(path); err != nil {
 			return err
 		}
-		for _, match := range matches {
-			if _, ok := seen[match]; ok {
-				continue
-			}
-			seen[match] = struct{}{}
-			if err := os.RemoveAll(match); err != nil {
-				return fmt.Errorf("remove installed asset %s: %w", match, err)
-			}
-			removed = append(removed, match)
-		}
+		fmt.Println("Removed", path)
+		removed = true
 	}
-
-	if len(removed) == 0 {
-		fmt.Fprintf(os.Stdout, "No installed SPX assets found under %s\n", binDir)
-		return nil
-	}
-
-	sort.Strings(removed)
-	for _, path := range removed {
-		fmt.Fprintf(os.Stdout, "Removed %s\n", path)
+	if !removed {
+		fmt.Println("No installed SPX assets found under", binDir)
 	}
 	return nil
 }

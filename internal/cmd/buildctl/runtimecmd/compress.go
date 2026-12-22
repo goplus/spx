@@ -17,6 +17,7 @@
 package runtimecmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -24,44 +25,30 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 )
 
-func compressWasmArtifacts() error {
-	version := release.DefaultRuntimeLock().RuntimeVersion
-	goPath, err := shared.EnsureGoPath()
+func compressWasmArtifacts(repoRoot string) error {
+	binDir, err := shared.ResolveBinDir(repoRoot)
 	if err != nil {
 		return err
 	}
-
-	goBinDir := filepath.Join(goPath, "bin")
-	runtimeWebDir, err := resolveRuntimeWebDir(goBinDir, version)
-	if err != nil {
+	dir := spxpath.WebRuntimeDir(binDir, release.DefaultRuntimeLock().RuntimeVersion, webmode.Normal)
+	engine := filepath.Join(dir, "engine.wasm")
+	interpreter := filepath.Join(binDir, "ispx.wasm")
+	if err := spxpath.CheckRuntimeFiles(engine, interpreter); err != nil {
 		return err
 	}
-
 	if err := ensureBrotliAvailable(); err != nil {
 		return err
 	}
-
-	if err := compressWithBrotli(filepath.Join(runtimeWebDir, "engine.wasm"), filepath.Join(runtimeWebDir, "engine.wasm.br")); err != nil {
+	if err := compressWithBrotli(engine); err != nil {
 		return err
 	}
-	return compressWithBrotli(filepath.Join(goBinDir, "ispx.wasm"), filepath.Join(goBinDir, "ispx.wasm.br"))
-}
-
-func resolveRuntimeWebDir(goBinDir, version string) (string, error) {
-	candidates := []string{
-		filepath.Join(goBinDir, fmt.Sprintf("gdspxrt%s_webnormal", version)),
-		filepath.Join(goBinDir, fmt.Sprintf("gdspxrt%s_web", version)),
-	}
-	for _, candidate := range candidates {
-		if shared.FileExists(filepath.Join(candidate, "engine.wasm")) {
-			return candidate, nil
-		}
-	}
-	return "", fmt.Errorf("web runtime engine.wasm not found in %s", strings.Join(candidates, ", "))
+	return compressWithBrotli(interpreter)
 }
 
 func ensureBrotliAvailable() error {
@@ -143,21 +130,19 @@ func brotliLinuxInstallCommands(osRelease string, available map[string]bool) ([]
 	return [][]string{{manager, "install", "-y", "brotli"}}, nil
 }
 
-func compressWithBrotli(inputFile, outputFile string) error {
-	if inputFile == "" || outputFile == "" {
-		return fmt.Errorf("compressWithBrotli requires input and output file parameters")
-	}
-	if !shared.FileExists(inputFile) {
-		return fmt.Errorf("input file %s does not exist", inputFile)
-	}
-	if err := os.RemoveAll(outputFile); err != nil {
-		return err
+func compressWithBrotli(input string) error {
+	if !shared.FileExists(input) {
+		return fmt.Errorf("input file %q does not exist", input)
 	}
 
-	fmt.Fprintf(os.Stdout, "Compressing %s with brotli...\n", inputFile)
-	if err := shared.RunStreamingCommand("", "brotli", "-q", "11", "-o", outputFile, inputFile); err != nil {
+	output := input + ".br"
+	if err := os.Remove(output); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "Created %s\n", outputFile)
+	fmt.Printf("Compressing %s with brotli...\n", input)
+	if err := shared.RunStreamingCommand("", "brotli", "-q", "11", "-o", output, input); err != nil {
+		return err
+	}
+	fmt.Printf("Created %s\n", output)
 	return nil
 }

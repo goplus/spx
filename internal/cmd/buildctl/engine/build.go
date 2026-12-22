@@ -19,12 +19,12 @@ package engine
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/goplus/spx/v4/internal/base/fileutil"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	toolpkg "github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
 )
@@ -94,7 +94,7 @@ func printBuildEnvironmentSummary(buildEnv buildEnvironment) {
 	fmt.Fprintf(os.Stdout, "ENGINE_DIR=%s\n", buildEnv.EngineDir)
 	fmt.Fprintf(os.Stdout, "GODOT_SRC=%s\n", buildEnv.EngineDir)
 	fmt.Fprintf(os.Stdout, "ENGINE_VERSION=%s\n", buildEnv.EngineVersion)
-	fmt.Fprintf(os.Stdout, "GOPATH=%s\n", buildEnv.GoPath)
+	fmt.Fprintf(os.Stdout, "SPX_BIN=%s\n", buildEnv.BinDir)
 	fmt.Fprintf(os.Stdout, "VERSION=%s\n", buildEnv.Version)
 	fmt.Fprintf(os.Stdout, "Platform: %s\n", buildEnv.Platform)
 	fmt.Fprintf(os.Stdout, "Architecture: %s\n", buildEnv.Arch)
@@ -125,7 +125,7 @@ func buildEngineEditor(buildEnv buildEnvironment, commandEnv map[string]string, 
 			}
 		}
 		fmt.Fprintf(os.Stdout, "Destination binary path: %s\n", plan.EditorDestination)
-		return fileutil.CopyFile(source, plan.EditorDestination)
+		return copyEngineAssetAtomically(source, plan.EditorDestination, nil)
 	})
 }
 
@@ -147,41 +147,32 @@ func runSPXModuleTests(workdir string, env map[string]string, editor string) err
 
 func buildEngineTemplate(buildEnv buildEnvironment, commandEnv map[string]string, sconsCommand string, module shared.SPXModule, plan BuildShellPlan) error {
 	fmt.Fprintf(os.Stdout, "Output directory: %s\n", buildEnv.TemplateDir)
-	fmt.Fprintf(os.Stdout, "Destination binary path: %s\n", filepath.Join(buildEnv.GoPath, "bin", "gdspxrt"+buildEnv.Version))
 
 	switch plan.Platform {
 	case "linux", "windows", "macos":
+		fmt.Fprintf(os.Stdout, "Destination binary path: %s\n", plan.TemplateDestination)
 		args := module.TemplateBuildArgs("platform="+plan.TemplateSConsPlatform, "target=template_release")
-		if err := runLockedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, sconsCommand, args...); err != nil {
-			return err
-		}
-		return fileutil.CopyFile(filepath.Join(buildEnv.EngineDir, plan.TemplateSource), plan.TemplateDestination)
-	case "ios":
-		if err := runLockedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, "bash", "-lc", templateSConsBuildScript(sconsCommand, module, plan.TemplateSConsCommands)); err != nil {
-			return err
-		}
-		return fileutil.CopyFile(filepath.Join(buildEnv.EngineDir, "bin", "godot_ios.zip"), filepath.Join(buildEnv.TemplateDir, "ios.zip"))
-	case "android":
-		if err := toolpkg.SetupJDK(); err != nil {
-			return err
-		}
-		jdkExports, err := toolpkg.ResolveJDKShellExports()
-		if err != nil {
-			return fmt.Errorf("resolve JDK build environment: %w", err)
-		}
-		commandEnv = mergeStringMaps(commandEnv, jdkExports)
-		if err := runLockedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, "bash", "-lc", templateSConsBuildScript(sconsCommand, module, plan.TemplateSConsCommands)); err != nil {
-			return err
-		}
-		if len(plan.TemplatePostCommands) > 0 {
-			if err := runLockedEngineCommandWithEnv(filepath.Join(buildEnv.EngineDir, plan.TemplatePostDir), commandEnv, "bash", "-lc", strings.Join(plan.TemplatePostCommands, "\n")); err != nil {
+		return withEngineBuildLock(engineBuildLockDir(buildEnv.EngineDir), func() error {
+			if err := runTrackedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, sconsCommand, args...); err != nil {
 				return err
 			}
+			return copyEngineAssetAtomically(filepath.Join(buildEnv.EngineDir, plan.TemplateSource), plan.TemplateDestination, nil)
+		})
+	case "ios", "android":
+		if plan.Platform == "android" {
+			if err := toolpkg.SetupJDK(); err != nil {
+				return err
+			}
+			jdkExports, err := toolpkg.ResolveJDKShellExports()
+			if err != nil {
+				return fmt.Errorf("resolve JDK build environment: %w", err)
+			}
+			commandEnv = mergeStringMaps(commandEnv, jdkExports)
 		}
-		if err := copyGlobMatches(filepath.Join(buildEnv.EngineDir, "bin", "android*.apk"), buildEnv.TemplateDir); err != nil {
-			return err
-		}
-		return fileutil.CopyFile(filepath.Join(buildEnv.EngineDir, "bin", "android_source.zip"), filepath.Join(buildEnv.TemplateDir, "android_source.zip"))
+		script := templateSConsBuildScript(sconsCommand, module, plan.TemplateSConsCommands)
+		return withEngineBuildLock(engineBuildLockDir(buildEnv.EngineDir), func() error {
+			return buildMobileTemplate(buildEnv, commandEnv, script, plan)
+		})
 	case "web":
 		if err := toolpkg.SetupEMSDK(); err != nil {
 			return err
@@ -197,20 +188,40 @@ func buildEngineTemplate(buildEnv buildEnvironment, commandEnv map[string]string
 		}
 		webArgs = module.TemplateBuildArgs(webArgs...)
 		fmt.Fprintf(os.Stdout, "scons %s\n", shellJoin(webArgs))
-		if err := runLockedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, sconsCommand, webArgs...); err != nil {
-			return err
-		}
-		srcZip := filepath.Join(buildEnv.EngineDir, "bin", "godot.web.template_release.wasm32.nothreads.zip")
-		if err := waitForNonEmptyFile(srcZip, 5*time.Second); err != nil {
-			return err
-		}
-		if err := fileutil.CopyFile(srcZip, plan.WebCachedTemplateZip); err != nil {
-			return err
-		}
-		return populateWebTemplateCopies(srcZip, buildEnv.TemplateDir)
+		return withEngineBuildLock(engineBuildLockDir(buildEnv.EngineDir), func() error {
+			if err := runTrackedEngineCommandWithEnv(buildEnv.EngineDir, commandEnv, sconsCommand, webArgs...); err != nil {
+				return err
+			}
+			srcZip := filepath.Join(buildEnv.EngineDir, "bin", "godot.web.template_release.wasm32.nothreads.zip")
+			if err := waitForNonEmptyFile(srcZip, 5*time.Second); err != nil {
+				return err
+			}
+			return copyEngineAssetAtomically(srcZip, plan.WebCachedTemplateZip, nil)
+		})
 	default:
 		return fmt.Errorf("unknown platform: %s", plan.Platform)
 	}
+}
+
+// Gradle and the final copies consume SCons outputs under the same engine lock.
+func buildMobileTemplate(env buildEnvironment, commandEnv map[string]string, script string, plan BuildShellPlan) error {
+	if err := runTrackedEngineCommandWithEnv(env.EngineDir, commandEnv, "bash", "-lc", script); err != nil {
+		return err
+	}
+	bin := filepath.Join(env.EngineDir, "bin")
+	if plan.Platform == "ios" {
+		return copyEngineAssetAtomically(filepath.Join(bin, "godot_ios.zip"), filepath.Join(env.TemplateDir, "ios.zip"), nil)
+	}
+	if len(plan.TemplatePostCommands) > 0 {
+		dir := filepath.Join(env.EngineDir, plan.TemplatePostDir)
+		if err := runTrackedEngineCommandWithEnv(dir, commandEnv, "bash", "-lc", strings.Join(plan.TemplatePostCommands, " &&\n")); err != nil {
+			return err
+		}
+	}
+	if err := copyGlobMatches(filepath.Join(bin, "android*.apk"), env.TemplateDir); err != nil {
+		return err
+	}
+	return copyEngineAssetAtomically(filepath.Join(bin, "android_source.zip"), filepath.Join(env.TemplateDir, "android_source.zip"), nil)
 }
 
 func templateSConsBuildScript(sconsCommand string, module shared.SPXModule, commands []string) string {
@@ -222,7 +233,7 @@ func templateSConsBuildScript(sconsCommand string, module shared.SPXModule, comm
 		args := module.TemplateBuildArgs(strings.Fields(command)...)
 		lines = append(lines, shellJoin(append([]string{sconsCommand}, args...)))
 	}
-	return strings.Join(lines, "\n")
+	return strings.Join(lines, " &&\n")
 }
 
 func shellJoin(args []string) string {
@@ -233,27 +244,14 @@ func shellJoin(args []string) string {
 	return strings.Join(quoted, " ")
 }
 
-func engineBuildLockDir(workdir string) string {
-	if filepath.Base(workdir) == "godot" {
-		return filepath.Join(workdir, ".spx_build_lock")
-	}
-	return filepath.Join(filepath.Dir(workdir), ".spx_build_lock")
+func engineBuildLockDir(engineDir string) string {
+	return filepath.Join(engineDir, ".spx_build_lock")
 }
 
-func runLockedEngineCommandWithEnv(workdir string, env map[string]string, name string, args ...string) error {
-	return withEngineBuildLock(engineBuildLockDir(workdir), func() error {
-		return runTrackedEngineCommandWithEnv(workdir, env, name, args...)
-	})
-}
-
-func mergeStringMaps(base map[string]string, extra map[string]string) map[string]string {
-	merged := map[string]string{}
-	for key, value := range base {
-		merged[key] = value
-	}
-	for key, value := range extra {
-		merged[key] = value
-	}
+func mergeStringMaps(base, extra map[string]string) map[string]string {
+	merged := make(map[string]string, len(base)+len(extra))
+	maps.Copy(merged, base)
+	maps.Copy(merged, extra)
 	return merged
 }
 
@@ -263,27 +261,7 @@ func copyGlobMatches(pattern, dstDir string) error {
 		return err
 	}
 	for _, match := range matches {
-		if err := fileutil.CopyFile(match, filepath.Join(dstDir, filepath.Base(match))); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func populateWebTemplateCopies(srcZip, templateDir string) error {
-	if matches, err := filepath.Glob(filepath.Join(templateDir, "web_*.zip")); err == nil {
-		for _, match := range matches {
-			if filepath.Clean(match) == filepath.Clean(srcZip) {
-				continue
-			}
-			if err := os.RemoveAll(match); err != nil {
-				return err
-			}
-		}
-	}
-
-	for _, name := range webTemplateNames {
-		if err := fileutil.CopyFile(srcZip, filepath.Join(templateDir, name)); err != nil {
+		if err := copyEngineAssetAtomically(match, filepath.Join(dstDir, filepath.Base(match)), nil); err != nil {
 			return err
 		}
 	}

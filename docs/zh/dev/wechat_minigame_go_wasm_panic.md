@@ -6,7 +6,7 @@
 
 ## 先确认实际文件
 
-安装 Web 解释器时，安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制 `$(go env GOROOT)/lib/wasm/wasm_exec.js`，保存为 `$(go env GOPATH)/bin/ispx/go.wasm.exec.js`。小游戏导出时会将这份脚本合并到 `js/engine.js`。验证补丁前，请保存这两个文件并记录 Go 和 SPX 版本。
+安装 Web 解释器时，安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制 `$(go env GOROOT)/lib/wasm/wasm_exec.js`，保存为 `.spx/bin/ispx/go.wasm.exec.js`。小游戏导出时会将这份脚本合并到 `js/engine.js`。验证补丁前，请保存这两个文件并记录 Go 和 SPX 版本。
 
 ## 典型症状
 

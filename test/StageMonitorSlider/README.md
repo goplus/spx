@@ -24,7 +24,7 @@ The slider works in the player; moving/resizing the monitor panel is separate.
 Build the matching engine and bindings, then run from the repository root:
 
 ```sh
-go run ./cmd/spx rune --path ./test/StageMonitorSlider
+./.spx/bin/spx rune --path ./test/StageMonitorSlider
 ```
 
 The example includes integer, decimal, dynamic-text, and sprite-local sliders.

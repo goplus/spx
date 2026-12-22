@@ -20,10 +20,13 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/engine"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/runtimecmd"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
+	"github.com/goplus/spx/v4/internal/cmd/buildctl/workflow"
 	"github.com/goplus/spx/v4/internal/release"
 )
 
@@ -37,30 +40,23 @@ type setupConfig struct {
 
 func setupAssets(cfg setupConfig, runner shared.ScriptRunner) error {
 	switch cfg.target {
-	case "host":
+	case "host", "full":
 		if err := prepareRuntimeAssets(runner, cfg.assetDir, cfg.publishedRuntime); err != nil {
 			return err
 		}
-		return tool.InstallTools(tool.InstallConfig{}, runner)
+		if cfg.target == "host" {
+			return tool.InstallTools(tool.InstallConfig{}, runner)
+		}
 	case "web":
-		if err := engine.PrepareHostEditorAsset(runner.RepoRootDir(), cfg.assetDir); err != nil {
-			return err
+		if cfg.assetDir == "" && !cfg.exportBundle {
+			return workflow.Install(workflow.InstallConfig{Mode: cfg.mode, WebOnly: true}, runner)
 		}
-		if err := prepareWebAssets(cfg.mode, runner, false, cfg.assetDir); err != nil {
-			return err
-		}
-		if cfg.exportBundle {
-			return runtimecmd.ExportPreparedWebRuntime(cfg.mode, runner)
-		}
-		return nil
-	case "full":
-		if err := prepareRuntimeAssets(runner, cfg.assetDir, cfg.publishedRuntime); err != nil {
-			return err
-		}
-		return prepareWebAssets(cfg.mode, runner, true, cfg.assetDir)
+	case "preview":
+		return preparePreview(runner)
 	default:
 		return fmt.Errorf("unsupported setup target: %s", cfg.target)
 	}
+	return prepareWebAssets(cfg, runner)
 }
 
 func prepareRuntimeAssets(runner shared.ScriptRunner, assetDir string, publishedRuntime bool) error {
@@ -83,24 +79,53 @@ func prepareRuntimeAssets(runner shared.ScriptRunner, assetDir string, published
 }
 
 func ensureRuntimePack(runner shared.ScriptRunner) error {
-	goPath, err := shared.EnsureGoPath()
+	binDir, err := shared.ResolveBinDir(runner.RepoRootDir())
 	if err != nil {
 		return err
 	}
 	version := release.DefaultRuntimeLock().RuntimeVersion
-	packPath := filepath.Join(goPath, "bin", fmt.Sprintf("gdspxrt%s.pck", version))
+	packPath := filepath.Join(binDir, fmt.Sprintf("gdspxrt%s.pck", version))
 	if !engine.ShouldRefreshPreparedAssets() && shared.FileExists(packPath) {
 		return nil
 	}
-	return runtimecmd.ExportPackRuntime(runner)
+	return runtimecmd.ExportPack(runner)
 }
 
-func prepareWebAssets(webMode string, runner shared.ScriptRunner, embedRuntime bool, assetDir string) error {
-	if err := engine.DownloadEngineAssets(engine.DownloadConfig{Platform: "web", Mode: webMode, AssetDir: assetDir, SameRunArtifacts: assetDir != ""}, runner.RepoRootDir()); err != nil {
+func preparePreview(runner shared.ScriptRunner) error {
+	root := runner.RepoRootDir()
+	bin, err := shared.ResolveBinDir(root)
+	if err != nil {
 		return err
 	}
-	if err := tool.InstallTools(tool.InstallConfig{Web: true, NoEmbedRuntime: !embedRuntime}, runner); err != nil {
+	const mode = webmode.Normal
+	web := spxpath.WebRuntimeDir(bin, release.DefaultRuntimeLock().RuntimeVersion, mode)
+	if spxpath.CheckWebRuntime(web) != nil {
+		if err := workflow.PrepareWebRuntime(mode, runner); err != nil {
+			return err
+		}
+	}
+	if spxpath.CheckRuntimeFiles(filepath.Join(bin, "ispx.wasm")) != nil {
+		return tool.InstallWeb(root)
+	}
+	if spxpath.CheckRuntimeFiles(spxpath.BrowserFiles(filepath.Join(bin, "ispx"), mode)...) != nil {
+		return tool.SyncBrowserFiles(root)
+	}
+	return nil
+}
+
+// Release setup always consumes the requested assets, independent of local build state.
+func prepareWebAssets(cfg setupConfig, runner shared.ScriptRunner) error {
+	if err := engine.PrepareWebAssets(runner.RepoRootDir(), cfg.mode, cfg.assetDir); err != nil {
 		return err
 	}
-	return runtimecmd.ExportWebTemplateRuntime(webMode, runner)
+	if err := tool.InstallTools(tool.InstallConfig{Web: true, NoEmbedRuntime: cfg.target == "web"}, runner); err != nil {
+		return err
+	}
+	if err := runtimecmd.ExportWebTemplate(cfg.mode, runner); err != nil {
+		return err
+	}
+	if cfg.exportBundle {
+		return runtimecmd.ExportWebBundle(cfg.mode, runner)
+	}
+	return nil
 }

@@ -57,7 +57,7 @@ Use this pattern for non-browser hosts that provide real WebAssembly execution b
 
 ## Notes
 
-- `spx exportminigame` merges `$(go env GOPATH)/bin/ispx/go.wasm.exec.js` into `js/engine.js`. The installer takes this script from the Go toolchain that built `ispx.wasm`.
+- `spx exportminigame` merges `.spx/bin/ispx/go.wasm.exec.js` into `js/engine.js`. The installer takes this script from the Go toolchain that built `ispx.wasm`.
 - Keep the adapter synchronized with the Go version shipped by SPX.
 - Test both compiled modules and raw bytes if both inputs are supported.
 - Preserve instantiate errors and stack information.

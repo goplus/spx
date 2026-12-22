@@ -48,6 +48,7 @@ esac
             "EXPECTED_MODULE_CACHE": str(self.root / "module-cache"),
             "EXPECTED_BUILD_CACHE": str(self.root / "build-cache"),
             "ORIGINAL_GOPATH": str(self.original_gopath),
+            "SPX_BIN": str(self.original_gopath / "bin"),
             "RUNNER_TEMP": str(self.root / "tmp"),
             "PACKAGE_FILE": "standalone.zip",
             "PLATFORM": "linux",
@@ -81,6 +82,7 @@ esac
     def successful_binary(self):
         return """#!/bin/bash
 set -eu
+[ -z "${SPX_BIN:-}" ]
 [ "$GOPATH" != "$ORIGINAL_GOPATH" ]
 [ "$GOBIN" = "$GOPATH/bin" ]
 [ "$GOMODCACHE" = "$EXPECTED_MODULE_CACHE" ]

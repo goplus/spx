@@ -36,9 +36,10 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 	}
 	// Ignore transient root entries even if they disappear during the walk.
 	transient := map[string]bool{
-		filepath.Join(projectDir, ".temp"):          true,
-		filepath.Join(projectDir, "go.sum"):         true,
-		filepath.Join(projectDir, "xgo_autogen.go"): true,
+		filepath.Join(projectDir, ".gdspx_web_server.pid"): true,
+		filepath.Join(projectDir, ".temp"):                 true,
+		filepath.Join(projectDir, "go.sum"):                true,
+		filepath.Join(projectDir, "xgo_autogen.go"):        true,
 	}
 	entries := make([]archiveEntry, 0)
 	err = filepath.Walk(projectDir, func(name string, info os.FileInfo, err error) error {

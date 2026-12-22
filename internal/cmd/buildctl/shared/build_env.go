@@ -17,12 +17,14 @@
 package shared
 
 import (
+	"debug/buildinfo"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/release"
 )
 
@@ -30,7 +32,7 @@ type BuildEnvironment struct {
 	RepoRoot        string
 	EngineDir       string
 	SPXModuleSrc    string
-	GoPath          string
+	BinDir          string
 	Version         string
 	GodotRepository string
 	GodotRef        string
@@ -41,18 +43,41 @@ type BuildEnvironment struct {
 	Arch            string
 }
 
+func CurrentBinDir() (string, error) {
+	root, err := FindRepoRoot()
+	if err != nil {
+		return "", err
+	}
+	return ResolveBinDir(root)
+}
+
+func ResolveBinDir(repoRoot string) (string, error) {
+	override := os.Getenv("SPX_BIN")
+	bin, err := spxpath.BinDir(repoRoot, override)
+	if err == nil && override != "" && IsDispatcher(spxpath.Executable(bin, "spx")) {
+		return "", fmt.Errorf("%s contains the global spx dispatcher; choose a worktree installation", bin)
+	}
+	return bin, err
+}
+
+// IsDispatcher distinguishes make link from a standalone SPX installation.
+func IsDispatcher(path string) bool {
+	stat, err := os.Lstat(path)
+	if err != nil || !stat.Mode().IsRegular() {
+		return false
+	}
+	info, err := buildinfo.ReadFile(path)
+	return err == nil && info.Path == "github.com/goplus/spx/v4/internal/cmd/spxlink"
+}
+
 func ResolveBuildEnvironment(repoRoot string, requestedPlatform string) (BuildEnvironment, error) {
 	runtimeLock := release.DefaultRuntimeLock()
-	goPath, err := EnsureGoPath()
+	binDir, err := ResolveBinDir(repoRoot)
 	if err != nil {
 		return BuildEnvironment{}, err
 	}
 	engineDir := resolveGodotSrc(repoRoot)
 	spxModuleSrc, err := ResolveSPXModuleSource(repoRoot)
-	if err != nil {
-		return BuildEnvironment{}, err
-	}
-	templateDir, err := detectGodotTemplateDir(runtimeLock.Godot.Version)
 	if err != nil {
 		return BuildEnvironment{}, err
 	}
@@ -75,11 +100,20 @@ func ResolveBuildEnvironment(repoRoot string, requestedPlatform string) (BuildEn
 		return BuildEnvironment{}, err
 	}
 
+	// Web exports select their own ZIP and never use the user template directory.
+	templateDir := binDir
+	if platform != "web" {
+		templateDir, err = detectGodotTemplateDir(runtimeLock.Godot.Version)
+		if err != nil {
+			return BuildEnvironment{}, err
+		}
+	}
+
 	return BuildEnvironment{
 		RepoRoot:        repoRoot,
 		EngineDir:       engineDir,
 		SPXModuleSrc:    spxModuleSrc,
-		GoPath:          goPath,
+		BinDir:          binDir,
 		Version:         runtimeLock.RuntimeVersion,
 		GodotRepository: runtimeLock.Godot.Repository,
 		GodotRef:        runtimeLock.Godot.Ref,
@@ -102,7 +136,7 @@ func (env BuildEnvironment) ShellExports() string {
 		"export GODOT_SRC=" + ShellQuote(env.EngineDir),
 		"export SPX_MODULE_SRC=" + ShellQuote(env.SPXModuleSrc),
 		"export ENGINE_VERSION=" + ShellQuote(env.EngineVersion),
-		"export GOPATH=" + ShellQuote(env.GoPath),
+		"export SPX_BIN=" + ShellQuote(env.BinDir),
 		"export VERSION=" + ShellQuote(env.Version),
 		"export GODOT_REPOSITORY=" + ShellQuote(env.GodotRepository),
 		"export GODOT_REF=" + ShellQuote(env.GodotRef),

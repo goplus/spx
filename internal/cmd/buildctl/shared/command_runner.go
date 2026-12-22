@@ -18,11 +18,12 @@ package shared
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/goplus/spx/v4/internal/release"
@@ -32,38 +33,30 @@ import (
 func CurrentEnvMap() map[string]string {
 	env := map[string]string{}
 	for _, item := range os.Environ() {
-		parts := strings.SplitN(item, "=", 2)
-		if len(parts) != 2 {
-			continue
+		if key, value, ok := strings.Cut(item, "="); ok {
+			env[key] = value
 		}
-		env[parts[0]] = parts[1]
 	}
 	return env
 }
 
 // PrependToPath puts dirs before pathValue, omitting empty and duplicate entries.
 func PrependToPath(pathValue string, dirs ...string) string {
-	result := []string{}
-	seen := map[string]bool{}
-	appendDir := func(dir string) {
-		if dir == "" || seen[dir] {
-			return
+	paths := slices.Concat(dirs, filepath.SplitList(pathValue))
+	seen := make(map[string]bool, len(paths))
+	unique := paths[:0]
+	for _, dir := range paths {
+		if dir != "" && !seen[dir] {
+			seen[dir] = true
+			unique = append(unique, dir)
 		}
-		seen[dir] = true
-		result = append(result, dir)
 	}
-	for _, dir := range dirs {
-		appendDir(dir)
-	}
-	for _, dir := range filepath.SplitList(pathValue) {
-		appendDir(dir)
-	}
-	return strings.Join(result, string(os.PathListSeparator))
+	return strings.Join(unique, string(os.PathListSeparator))
 }
 
 // PrependEnvPath prepends directories to env's PATH and normalizes its key on Windows.
 func PrependEnvPath(env map[string]string, dirs ...string) {
-	setPathEnv(env, PrependToPath(pathEnvValue(env), dirs...))
+	setEnv(env, "PATH", PrependToPath(pathEnvValue(env), dirs...))
 }
 
 func CurrentBuildEnv() (map[string]string, error) {
@@ -75,13 +68,8 @@ func CurrentBuildEnv() (map[string]string, error) {
 }
 
 func EnvMapToSlice(env map[string]string) []string {
-	keys := make([]string, 0, len(env))
-	for key := range env {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	out := make([]string, 0, len(keys))
-	for _, key := range keys {
+	out := make([]string, 0, len(env))
+	for _, key := range slices.Sorted(maps.Keys(env)) {
 		out = append(out, key+"="+env[key])
 	}
 	return out
@@ -109,13 +97,17 @@ func ResolveCommandPath(name string, env map[string]string) (string, error) {
 	return "", fmt.Errorf("%s not found in PATH", name)
 }
 
-func (r CommandRunner) RunCommand(workdir string, name string, args ...string) error {
+func (r CommandRunner) RunScript(relativePath string, args ...string) error {
+	return r.RunCommand(".", "bash", append([]string{relativePath}, args...)...)
+}
+
+func (r CommandRunner) RunCommand(workdir, name string, args ...string) error {
 	dir := workdir
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(r.RepoRoot, workdir)
 	}
 
-	env, err := buildctlCommandEnv()
+	env, err := buildctlCommandEnv(r.RepoRoot)
 	if err != nil {
 		return fmt.Errorf("resolve command environment: %w", err)
 	}
@@ -133,22 +125,23 @@ func (r CommandRunner) RunCommand(workdir string, name string, args ...string) e
 	return cmd.Run()
 }
 
-func buildctlCommandEnv() (map[string]string, error) {
+func buildctlCommandEnv(repoRoot string) (map[string]string, error) {
 	env, err := CurrentBuildEnv()
 	if err != nil {
 		return nil, err
 	}
-	goPath, err := EnsureGoPath()
+	binDir, err := ResolveBinDir(repoRoot)
 	if err != nil {
 		return nil, err
 	}
-	pathDirs := []string{filepath.Join(goPath, "bin")}
+	setEnv(env, "SPX_BIN", binDir)
+	pathDirs := []string{binDir}
 	//lint:ignore SA1019 Locally built buildctl deliberately prefers its build toolchain over Go binaries later in PATH.
 	if goRoot := runtime.GOROOT(); goRoot != "" {
 		pathDirs = append(pathDirs, filepath.Join(goRoot, "bin"))
 	}
 	PrependEnvPath(env, pathDirs...)
-	env["GOTOOLCHAIN"] = "go" + release.DefaultRuntimeLock().Toolchain.Go
+	setEnv(env, "GOTOOLCHAIN", "go"+release.DefaultRuntimeLock().Toolchain.Go)
 	return env, nil
 }
 
@@ -201,13 +194,13 @@ func envValue(env map[string]string, key string) string {
 	return ""
 }
 
-func setPathEnv(env map[string]string, value string) {
+func setEnv(env map[string]string, name, value string) {
 	if runtime.GOOS == "windows" {
 		for key := range env {
-			if key != "PATH" && strings.EqualFold(key, "PATH") {
+			if key != name && strings.EqualFold(key, name) {
 				delete(env, key)
 			}
 		}
 	}
-	env["PATH"] = value
+	env[name] = value
 }

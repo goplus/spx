@@ -68,7 +68,7 @@ across all supported runtimes.
 
 ## Setting up a development environment
 
-Install Git, Make, Go, and the XGo CLI. Keep `$GOPATH/bin` on `PATH`. Windows
+Install Git, Make, Go, and the XGo CLI. Keep `xgo` on `PATH`. Windows
 contributors should use Git Bash and install `mingw-w64`.
 
 Fork the repository, clone your fork, and add the canonical repository as an
@@ -80,18 +80,28 @@ cd spx
 git remote add upstream https://github.com/goplus/spx.git
 ```
 
-Prepare a development environment with the published host runtime:
+Install the CLI and desktop runtime in this worktree's `.spx/bin`.
 
 ```sh
-make setup
+make install
 make doctor
 make list-demos
 make run DEMO_INDEX=1
 ```
 
-Run `make help` for common commands and `make help-advanced` for lower-level
-commands. The root `Makefile` is the supported entry point for normal local
-development.
+Repeat `make install` after editing the CLI or native bridge. It rebuilds
+changed components and reuses local engine assets. Add `WEB=1` for Web too.
+`MODE` defaults to `normal` and also accepts `minigame` and `miniprogram`.
+Use `make install WEB=1 FORCE=1` to rerun all selected steps. To refresh
+published assets, run `SPX_PREPARE_FORCE_REFRESH=1 make setup` for the host
+editor and runtime or `SPX_PREPARE_FORCE_REFRESH=1 make setup-web` for Web only.
+
+To use `spx` across worktrees, run `make link` once in each prepared checkout
+and put Go's bin directory first on `PATH`. Use `spx which` to verify the
+selected executable and `spx doctor` to check its runtime files. Run `spx use`
+in a linked checkout to make it the default for external games. The Make
+targets work without linking. See the [Make guide](docs/en/dev/engine/cmd_make.md)
+for custom paths and global installs.
 
 Changes to the engine, the SPX Godot module, native bindings, or Web bridge may
 require the [goplus/godot](https://github.com/goplus/godot) source tree. Point
@@ -195,7 +205,18 @@ Compile and run the smallest representative target for runtime changes:
 make run DEMO_INDEX=1
 make runnative DEMO_INDEX=1
 make runweb DEMO_INDEX=1
+make stop
 ```
+
+Web previews require Python 3. Even for external games, `spx runweb` prepares
+missing Web components only in the selected worktree's default installation.
+For a custom `SPX_BIN`, run `make install WEB=1` first. Use `make build-wasm`
+to update only the interpreter and browser files.
+
+Web previews choose ports automatically. To pin a port and keep the browser
+closed, run `spx runweb tutorial/00-Hello --port 8107 --no-browser`. Use
+`spx stopweb tutorial/00-Hello` for that project, `make stop` for this worktree,
+or `make stop-all` for all worktrees.
 
 Choose only the commands relevant to the change, but test every affected
 platform boundary. Web changes must use the same mode during setup, build,

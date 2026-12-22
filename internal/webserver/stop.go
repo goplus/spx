@@ -18,24 +18,31 @@
 package webserver
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 const scriptName = "gdspx_web_server.py"
 
-// Match a complete script basename, not another script with a similar name.
-var scriptCommandLine = regexp.MustCompile(`(?:^|[/\\\s"'])` + regexp.QuoteMeta(scriptName) + `(?:$|[\s"'])`)
+// Require a complete script basename and both ownership tags at the end of
+// the invocation. A script name alone can also appear in an editor or shell.
+var scriptCommandLine = regexp.MustCompile(`(?:^|[/\\\s"'])` + regexp.QuoteMeta(scriptName) +
+	`["']?\s+(?:.*\s)?(--spx-project=[a-f0-9]{64})\s+(--spx-worktree=[a-f0-9]{64})\s*$`)
 
 // Stopper keeps process discovery and identity checks on the same platform.
-// Project callers select a recorded PID or port; StopAll selects every server.
+// A scoped stopper also checks the owner recorded in the server arguments.
 type Stopper struct {
 	goos      string
+	owners    []string
 	output    func(string, ...string) ([]byte, error)
 	terminate func(int) error
 }
@@ -52,11 +59,30 @@ func New(goos string) Stopper {
 	}}
 }
 
-// Stop kills a positive PID only after checking its current command line.
-// Unreadable or stale processes are not killed. A failed kill is not success.
-func (s Stopper) Stop(pid int) (bool, error) {
+// Use a single whitespace-free argument for each owner even on platforms
+// where process inspection returns a flat, unquoted command line.
+func Project(path string) string  { return "--spx-project=" + pathID(path) }
+func Worktree(path string) string { return "--spx-worktree=" + pathID(path) }
+
+func pathID(path string) string {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	if runtime.GOOS == "windows" {
+		path = strings.ToLower(path)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(filepath.Clean(path))))
+}
+
+func (s Stopper) For(owners ...string) Stopper {
+	s.owners = owners
+	return s
+}
+
+// Matches checks the current process, even for a PID from a local state file.
+func (s Stopper) Matches(pid int) bool {
 	if pid <= 0 {
-		return false, nil
+		return false
 	}
 	var output []byte
 	var err error
@@ -64,18 +90,32 @@ func (s Stopper) Stop(pid int) (bool, error) {
 		query := fmt.Sprintf("(Get-CimInstance Win32_Process -Filter \"ProcessId = %d\").CommandLine", pid)
 		output, err = s.powershell(query)
 	} else {
-		output, err = s.output("ps", "-o", "args=", "-p", strconv.Itoa(pid))
+		output, err = s.output("ps", "-ww", "-o", "args=", "-p", strconv.Itoa(pid))
 	}
 	if err != nil {
-		return false, nil
+		return false
 	}
 	commandLine := string(output)
 	if s.goos == "windows" {
 		commandLine = strings.ToLower(commandLine)
 	}
-	if !scriptCommandLine.MatchString(commandLine) {
+	match := scriptCommandLine.FindStringSubmatch(commandLine)
+	if match == nil {
+		return false
+	}
+	for _, owner := range s.owners {
+		if !slices.Contains(match[1:], owner) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s Stopper) Stop(pid int) (bool, error) {
+	if !s.Matches(pid) {
 		return false, nil
 	}
+	var err error
 	if s.goos == "windows" {
 		_, err = s.output("taskkill", "/F", "/PID", strconv.Itoa(pid))
 	} else {
@@ -109,38 +149,11 @@ func (s Stopper) StopAll() error {
 	return errors.Join(errs...)
 }
 
-// ListeningPIDs finds candidates on a port; Stop still verifies their identity.
-func (s Stopper) ListeningPIDs(port int) ([]int, error) {
-	if port <= 0 {
-		return nil, nil
-	}
-	if s.goos == "windows" {
-		output, err := s.output("netstat", "-ano", "-p", "tcp")
-		if err != nil {
-			return nil, err
-		}
-		var candidates []string
-		portSuffix := ":" + strconv.Itoa(port)
-		for line := range strings.Lines(string(output)) {
-			fields := strings.Fields(line)
-			if len(fields) < 5 || !strings.EqualFold(fields[0], "TCP") || !strings.HasSuffix(fields[1], portSuffix) {
-				continue
-			}
-			if !strings.EqualFold(fields[3], "LISTENING") && !strings.EqualFold(fields[3], "LISTEN") {
-				continue
-			}
-			candidates = append(candidates, fields[4])
-		}
-		return parsePIDs(candidates), nil
-	}
-	return s.unixPIDs("lsof", "-nP", "-t", fmt.Sprintf("-iTCP:%d", port), "-sTCP:LISTEN")
-}
-
 func (s Stopper) powershell(query string) ([]byte, error) {
 	return s.output("powershell", "-NoProfile", "-NonInteractive", "-Command", query)
 }
 
-// pgrep and lsof both use exit status 1 for an empty result.
+// pgrep uses exit status 1 for an empty result.
 func (s Stopper) unixPIDs(name string, args ...string) ([]int, error) {
 	output, err := s.output(name, args...)
 	if err != nil {

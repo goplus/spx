@@ -113,20 +113,15 @@ func parseToolSetupNDKArgs(args []string) (toolSetupNDKConfig, error) {
 	var deprecatedSkipVerification bool
 
 	fs := flag.NewFlagSet("tool setup-ndk", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
 	fs.BoolVar(&cfg.manualInstall, "manual-install", false, "skip download and use an existing NDK zip")
 	fs.StringVar(&cfg.ndkPath, "ndk-path", "", "path to an existing Android NDK archive zip")
 	fs.BoolVar(&deprecatedSkipVerification, "skip-verification", false, "deprecated; archive validation is always enforced")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl tool setup-ndk [--manual-install --ndk-path PATH]")
+		fmt.Fprintln(os.Stderr, "Usage: buildctl tool setup-ndk [--manual-install --ndk-path PATH]")
 	}
 
-	if err := fs.Parse(args); err != nil {
+	if err := shared.ParseFlags(fs, args); err != nil {
 		return toolSetupNDKConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return toolSetupNDKConfig{}, errUsage
 	}
 	if deprecatedSkipVerification {
 		return toolSetupNDKConfig{}, errors.New("--skip-verification is no longer supported; archive validation is required")

@@ -62,12 +62,11 @@ func parseEngineExecArgs(args []string) (engineExecConfig, error) {
 	cfg := engineExecConfig{}
 
 	fs := flag.NewFlagSet("engine exec", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
 	fs.StringVar(&cfg.lockDir, "lock-dir", "", "directory used for engine build locking")
 	fs.StringVar(&cfg.workdir, "workdir", "", "working directory for the executed command")
 	fs.StringVar(&cfg.script, "script", "", "bash script body executed under the engine build lock")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl engine exec --lock-dir DIR [--workdir DIR] [--script '...'] [-- command args...]")
+		fmt.Fprintln(os.Stderr, "Usage: buildctl engine exec --lock-dir DIR [--workdir DIR] [--script '...'] [-- command args...]")
 	}
 
 	if err := fs.Parse(args); err != nil {

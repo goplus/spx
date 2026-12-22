@@ -103,7 +103,7 @@ func TestWindowsResolveCommandPathPriority(t *testing.T) {
 	})
 }
 
-func TestWindowsSetPathEnvRemovesCaseVariants(t *testing.T) {
+func TestWindowsSetEnvRemovesCaseVariants(t *testing.T) {
 	env := map[string]string{
 		"PATH": "canonical", "Path": "mixed", "path": "lower", "pAtH": "other",
 		"PATHEXT": ".EXE", "OTHER": "kept=value",
@@ -111,7 +111,7 @@ func TestWindowsSetPathEnvRemovesCaseVariants(t *testing.T) {
 	if got := pathEnvValue(env); got != "canonical" {
 		t.Fatalf("canonical PATH precedence = %q", got)
 	}
-	setPathEnv(env, "new;path with spaces")
+	setEnv(env, "PATH", "new;path with spaces")
 	want := map[string]string{"PATH": "new;path with spaces", "PATHEXT": ".EXE", "OTHER": "kept=value"}
 	if !maps.Equal(env, want) {
 		t.Fatalf("normalized environment = %v, want %v", env, want)
@@ -122,8 +122,16 @@ func TestWindowsSetPathEnvRemovesCaseVariants(t *testing.T) {
 	if got := pathEnvValue(map[string]string{"PATH": "", "Path": "fallback"}); got != "" {
 		t.Fatalf("empty canonical PATH was replaced by %q", got)
 	}
-	setPathEnv(env, "")
+	setEnv(env, "PATH", "")
 	if env["PATH"] != "" || len(env) != 3 {
 		t.Fatalf("cleared PATH environment = %v", env)
+	}
+}
+
+func TestWindowsBinOverrideHasOneSpelling(t *testing.T) {
+	env := map[string]string{"spx_bin": "stale", "Spx_Bin": "also stale"}
+	setEnv(env, "SPX_BIN", "selected")
+	if !maps.Equal(env, map[string]string{"SPX_BIN": "selected"}) {
+		t.Fatalf("conflicting installation directories: %v", env)
 	}
 }

@@ -18,6 +18,7 @@ package shared
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,7 +48,7 @@ func configureCurrentMacOSGoToolchainEnv(env map[string]string) error {
 		return fmt.Errorf("macOS Go toolchain environment must not be nil")
 	}
 
-	next := cloneStringMap(env)
+	next := maps.Clone(env)
 	sdkRoot := next["SDKROOT"]
 	if !macOSSDKDirectoryIsUsable(sdkRoot) {
 		resolved, err := resolveMacOSXcrunPath(env, pathIsDirectory, "SDK", "--show-sdk-path")
@@ -88,12 +89,7 @@ func configureCurrentMacOSGoToolchainEnv(env map[string]string) error {
 		next[name] = normalized
 	}
 
-	for key := range env {
-		delete(env, key)
-	}
-	for key, value := range next {
-		env[key] = value
-	}
+	maps.Copy(env, next)
 	return nil
 }
 
@@ -103,7 +99,7 @@ func runMacOSXcrun(env map[string]string, args ...string) (string, error) {
 		return "", fmt.Errorf("resolve xcrun: %w", err)
 	}
 
-	commandEnv := cloneStringMap(env)
+	commandEnv := maps.Clone(env)
 	delete(commandEnv, "SDKROOT")
 	cmd := exec.Command(xcrunPath, append([]string{"--sdk", "macosx"}, args...)...)
 	cmd.Env = EnvMapToSlice(commandEnv)
@@ -238,14 +234,6 @@ func replaceMissingSDKPaths(field, sdkRoot string) string {
 		}
 		searchFrom = end
 	}
-}
-
-func cloneStringMap(input map[string]string) map[string]string {
-	output := make(map[string]string, len(input))
-	for key, value := range input {
-		output[key] = value
-	}
-	return output
 }
 
 func pathIsDirectory(path string) bool {

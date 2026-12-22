@@ -31,26 +31,28 @@ func (m LocalRuntimeManifest) VerifyFiles(manifestDir string) error {
 	if err := m.Validate(); err != nil {
 		return err
 	}
-	for _, item := range []struct {
-		label string
-		file  LocalRuntimeFile
-	}{
-		{label: "engine", file: m.Engine},
-		{label: "pack", file: m.Pack},
-	} {
-		path := filepath.Join(manifestDir, item.file.Name)
-		if err := verifyLocalRuntimeFile(path, item.file); err != nil {
-			return fmt.Errorf("release: verify local runtime %s: %w", item.label, err)
-		}
+	return m.verifySources(filepath.Join(manifestDir, m.Engine.Name), filepath.Join(manifestDir, m.Pack.Name))
+}
+
+func (m LocalRuntimeManifest) verifySources(enginePath, packPath string) error {
+	if err := verifyLocalRuntimeFile(enginePath, m.Engine); err != nil {
+		return fmt.Errorf("release: verify local runtime engine: %w", err)
+	}
+	if err := verifyLocalRuntimeFile(packPath, m.Pack); err != nil {
+		return fmt.Errorf("release: verify local runtime pack: %w", err)
 	}
 	return nil
 }
 
 func verifyLocalRuntimeFile(path string, want LocalRuntimeFile) error {
-	got, err := readVerifiedLocalRuntimeFile(path, nil)
+	got, err := hashLocalRuntimeFile(path)
 	if err != nil {
 		return err
 	}
+	return want.verifyContent(path, got)
+}
+
+func (want LocalRuntimeFile) verifyContent(path string, got LocalRuntimeFile) error {
 	if got.Size != want.Size {
 		return fmt.Errorf("%s size = %d, want %d", path, got.Size, want.Size)
 	}

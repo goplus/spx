@@ -18,12 +18,12 @@ package fileutil
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 )
@@ -35,17 +35,8 @@ var normalizedZipModTime = time.Date(1980, time.January, 1, 0, 0, 0, 0, time.UTC
 
 // WriteNamedZip writes files to dst using the provided zip entry names.
 func WriteNamedZip(dst string, namedFiles map[string]string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dst); err != nil {
-		return err
-	}
-
 	return writeZipFile(dst, func(writer *zip.Writer) error {
-		names := slices.Sorted(maps.Keys(namedFiles))
-
-		for _, name := range names {
+		for _, name := range slices.Sorted(maps.Keys(namedFiles)) {
 			if err := addFileToZip(writer, namedFiles[name], name); err != nil {
 				return err
 			}
@@ -54,22 +45,17 @@ func WriteNamedZip(dst string, namedFiles map[string]string) error {
 	})
 }
 
-func writeZipFile(dst string, writeEntries func(*zip.Writer) error) (err error) {
-	file, err := os.Create(dst)
-	if err != nil {
+func writeZipFile(dst string, writeEntries func(*zip.Writer) error) error {
+	if err := CheckFileDestination(dst); err != nil {
 		return err
 	}
-	defer func() {
-		if cerr := file.Close(); cerr != nil && err == nil {
-			err = cerr
+	return WriteFileAtomic(dst, func(file *os.File) error {
+		writer := zip.NewWriter(file)
+		if err := errors.Join(writeEntries(writer), writer.Close()); err != nil {
+			return err
 		}
-	}()
-
-	writer := zip.NewWriter(file)
-	if err := writeEntries(writer); err != nil {
-		return err
-	}
-	return writer.Close()
+		return file.Chmod(0o644)
+	}, nil)
 }
 
 func addFileToZip(writer *zip.Writer, src, name string) error {

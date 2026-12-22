@@ -1,0 +1,256 @@
+/*
+ * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package workflow
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"testing"
+
+	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
+	"github.com/goplus/spx/v4/internal/release"
+)
+
+type installFixture struct {
+	recordingRunner
+	t             *testing.T
+	state         *buildState
+	supplyRuntime bool
+}
+
+func newInstallFixture(t *testing.T) *installFixture {
+	t.Helper()
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("fixture executables require Linux or macOS")
+	}
+	root := newWorkflowFixture(t)
+	t.Setenv("SPX_PREPARE_FORCE_REFRESH", "0")
+	mustWriteFile(t, filepath.Join(root, defaultTemplateProjectDir, "main.tscn"), []byte("scene"))
+	bin := filepath.Join(root, "tools")
+	t.Setenv("SPX_EMBED_RUNTIME", "")
+	t.Setenv("WORKFLOW_ROOT", root)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeWorkflowTool(t, filepath.Join(bin, "go"), `case "$1" in
+    env) echo "$WORKFLOW_ROOT" ;;
+    list) printf '{"Dir":"%s/%s","Module":{"Main":true},"GoFiles":["main.go"]}' "$WORKFLOW_ROOT" "$4" ;;
+    build) while [ "$1" != -o ]; do shift; done; printf built > "$2" ;;
+esac
+`)
+	for _, path := range spxpath.BrowserFiles(filepath.Join(root, "cmd", "ispx", "web"), webmode.Normal) {
+		mustWriteFile(t, path, []byte("script"))
+	}
+	mustWriteFile(t, filepath.Join(root, "lib", "wasm", "wasm_exec.js"), []byte("loader"))
+	state, err := loadBuildState(root, "install", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &installFixture{recordingRunner: recordingRunner{repoRoot: root}, t: t, state: state}
+}
+
+func (r *installFixture) RunScript(path string, args ...string) error {
+	if err := r.recordingRunner.RunScript(path, args...); err != nil {
+		return err
+	}
+	bin, names := r.state.bin, r.state.names
+	mustWriteFile(r.t, filepath.Join(bin, "spx"), []byte("cli"))
+	if r.supplyRuntime {
+		mustWriteFile(r.t, filepath.Join(bin, names.Engine), []byte("engine"))
+		mustWriteFile(r.t, filepath.Join(bin, names.Pack), []byte("pack"))
+	}
+	if !slices.Contains(args, "--reuse-bridge") {
+		mustWriteFile(r.t, filepath.Join(bin, names.Bridge), []byte("bridge"))
+	}
+	if slices.Contains(args, "--web") {
+		mustWriteFile(r.t, filepath.Join(bin, "ispx.wasm"), []byte("wasm"))
+		for _, path := range spxpath.BrowserFiles(filepath.Join(bin, "ispx"), webmode.Normal) {
+			mustWriteFile(r.t, path, []byte("installed"))
+		}
+	}
+	return nil
+}
+
+func readBuildFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func checkInstall(t *testing.T, r *installFixture, cfg InstallConfig, force bool, want ...string) {
+	t.Helper()
+	r.commands, r.calls = nil, nil
+	cfg.Force = force
+	if err := Install(cfg, r); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, call := range r.calls {
+		got = append(got, "install")
+		got = append(got, call.args...)
+	}
+	if !slices.Equal(got, want) || len(r.commands) != 0 {
+		t.Fatalf("install steps %v, want %v, other commands %v", got, want, r.commands)
+	}
+}
+
+func TestInstallToolsTracksEmbeddedRuntime(t *testing.T) {
+	r := newInstallFixture(t)
+	state := r.state
+	engine := filepath.Join(state.bin, state.names.Engine)
+	pack := filepath.Join(state.bin, state.names.Pack)
+	bridge := filepath.Join(state.bin, state.names.Bridge)
+	cfg := InstallConfig{}
+
+	// The installer supplies missing runtime files during the first install.
+	r.supplyRuntime = true
+	checkInstall(t, r, cfg, false, "install")
+	r.supplyRuntime = false
+	checkInstall(t, r, cfg, false)
+
+	mustWriteFile(t, engine, []byte("custom"))
+	checkInstall(t, r, cfg, false, "install", "--reuse-bridge")
+	mustWriteFile(t, pack, []byte("edit"))
+	checkInstall(t, r, cfg, false, "install", "--reuse-bridge")
+	checkInstall(t, r, cfg, false)
+	if readBuildFile(t, engine) != "custom" || readBuildFile(t, pack) != "edit" {
+		t.Fatal("install replaced a locally built runtime")
+	}
+
+	old := readBuildFile(t, state.path())
+	if err := os.Remove(pack); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(cfg, r); !errors.Is(err, os.ErrNotExist) || readBuildFile(t, state.path()) != old {
+		t.Fatalf("missing runtime should fail without updating state: %v", err)
+	}
+	mustWriteFile(t, pack, []byte("repaired"))
+	checkInstall(t, r, cfg, false, "install", "--reuse-bridge")
+
+	mustWriteFile(t, bridge, []byte("broken"))
+	checkInstall(t, r, cfg, false, "install")
+	if err := os.Remove(engine); err != nil {
+		t.Fatal(err)
+	}
+	checkInstall(t, r, InstallConfig{WebOnly: true}, false, "install", "--reuse-bridge", "--no-embed-runtime")
+	t.Setenv("SPX_EMBED_RUNTIME", "0")
+	checkInstall(t, r, cfg, false)
+}
+
+func TestInstallToolsUpdatesWebIndependently(t *testing.T) {
+	r := newInstallFixture(t)
+	t.Setenv("SPX_EMBED_RUNTIME", "0")
+	native := InstallConfig{}
+	web := InstallConfig{Mode: "normal"}
+	bin := spxpath.WorktreeBin(r.repoRoot)
+	dir := spxpath.WebRuntimeDir(bin, release.DefaultRuntimeLock().RuntimeVersion, web.Mode)
+	for _, ext := range []string{"wasm", "js", "html", "zip"} {
+		mustWriteFile(t, filepath.Join(dir, "engine."+ext), []byte("engine"))
+	}
+	wasm := filepath.Join(bin, "ispx.wasm")
+	script := filepath.Join(bin, "ispx", "game.js")
+	checkInstall(t, r, native, false, "install")
+	mustWriteFile(t, filepath.Join(r.repoRoot, "cmd/spx/main.go"), []byte("cli edit"))
+	r.scriptErr = errors.New("build failed")
+	if err := Install(native, r); !errors.Is(err, r.scriptErr) {
+		t.Fatalf("expected installer failure, got %v", err)
+	}
+	r.scriptErr = nil
+	checkInstall(t, r, native, false, "install", "--reuse-bridge")
+	checkInstall(t, r, web, false)
+	if readBuildFile(t, wasm) != "built" {
+		t.Fatal("enabling Web did not build the interpreter")
+	}
+	mustWriteFile(t, wasm+".br", []byte("compressed"))
+	mustWriteFile(t, filepath.Join(r.repoRoot, "cmd/ispx/web/game.js"), []byte("changed"))
+	checkInstall(t, r, native, false)
+	if readBuildFile(t, script) == "changed" {
+		t.Fatal("native installation updated browser files")
+	}
+	checkInstall(t, r, web, false)
+	if readBuildFile(t, script) != "changed" || readBuildFile(t, wasm+".br") != "compressed" {
+		t.Fatal("script-only update missed browser files or rebuilt WASM")
+	}
+	mustWriteFile(t, filepath.Join(r.repoRoot, "cmd/ispx/main.go"), []byte("wasm"))
+	checkInstall(t, r, web, false)
+	if _, err := os.Stat(wasm + ".br"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("WASM source edit left a compressed interpreter behind")
+	}
+	checkInstall(t, r, native, true, "install")
+	checkInstall(t, r, web, false)
+}
+
+func TestInstallTracksWebExport(t *testing.T) {
+	r := newInstallFixture(t)
+	version, bin := release.DefaultRuntimeLock().RuntimeVersion, r.state.bin
+	cfg := InstallConfig{Mode: webmode.Normal, WebOnly: true}
+	spec, err := webmode.Lookup(cfg.Mode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor := spxpath.Executable(bin, "gdspx"+version)
+	mustWriteFile(t, editor, []byte("editor"))
+	if err := fileutil.WriteNamedZip(spec.TemplatePath(bin, version), map[string]string{"engine.wasm": editor}); err != nil {
+		t.Fatal(err)
+	}
+	r.commandHook = func(dir, name string, args ...string) error {
+		if name != "go" || len(args) != 6 || args[2] != "exporttemplateweb" {
+			t.Fatalf("unexpected command %q %q", name, args)
+		}
+		for _, ext := range []string{"pck", "html", "js", "wasm", "audio.worklet.js"} {
+			mustWriteFile(t, filepath.Join(args[4], "project/.builds/webi", "engine."+ext), []byte(ext))
+		}
+		return nil
+	}
+	run := func(exports, installs int) {
+		t.Helper()
+		r.commands, r.calls = nil, nil
+		if err := Install(cfg, r); err != nil {
+			t.Fatal(err)
+		}
+		if len(r.commands) != exports || len(r.calls) != installs {
+			t.Fatalf("got %d exports and %d installs, want %d and %d", len(r.commands), len(r.calls), exports, installs)
+		}
+	}
+	run(1, 1)
+	web := spxpath.WebRuntimeDir(bin, version, cfg.Mode)
+	mustWriteFile(t, filepath.Join(web, "engine.wasm.br"), []byte("compressed"))
+	run(0, 0)
+	mustWriteFile(t, filepath.Join(web, "engine.wasm"), []byte("bad"))
+	run(1, 0)
+	if err := os.Remove(filepath.Join(web, "engine.audio.worklet.js")); err != nil {
+		t.Fatal(err)
+	}
+	run(1, 0)
+	mustWriteFile(t, editor, []byte("custom editor"))
+	run(1, 0)
+	mustWriteFile(t, filepath.Join(r.repoRoot, defaultTemplateProjectDir, "main.tscn"), []byte("edit"))
+	run(1, 0)
+	cfg.Force = true
+	run(1, 1)
+	cfg.Force = false
+	if err := os.Remove(editor); err != nil {
+		t.Fatal(err)
+	}
+	run(0, 0)
+}

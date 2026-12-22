@@ -11,6 +11,7 @@ else
   setup_args+=(--published-runtime)
 fi
 "$BUILDCTL" setup "${setup_args[@]}"
-spx_bin="$(go_env_spx_path "$(go_env_goexe)")"
+bin_dir="$("$BUILDCTL" env bin-dir | tr -d '\r')"
+spx_bin="$(normalize_path "$bin_dir")/spx$(go env GOEXE | tr -d '\r')"
 test -f "$spx_bin"
 printf 'spx-bin=%s\n' "$spx_bin" >> "$GITHUB_OUTPUT"

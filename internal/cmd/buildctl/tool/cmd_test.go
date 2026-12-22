@@ -18,7 +18,6 @@ package tool
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -49,7 +48,7 @@ func TestToolDispatchAndInstallArguments(t *testing.T) {
 		wantErr  error
 		contains string
 	}{
-		{name: "missing command", wantErr: errUsage},
+		{name: "missing command", wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"help"}},
 		{name: "clean help", args: []string{"clean-assets", "--help"}},
 		{name: "install help", args: []string{"install", "--help"}},
@@ -128,7 +127,7 @@ func TestToolCommandArgumentValidation(t *testing.T) {
 			if err := Run([]string{command, "--help"}); err != nil {
 				t.Fatalf("help: %v", err)
 			}
-			if err := Run([]string{command, "unexpected"}); !errors.Is(err, errUsage) {
+			if err := Run([]string{command, "unexpected"}); !errors.Is(err, shared.ErrUsage) {
 				t.Fatalf("positional argument error = %v, want usage error", err)
 			}
 			if err := Run([]string{command, "--unknown-flag"}); err == nil {
@@ -157,7 +156,7 @@ func TestToolInstallFindsRepository(t *testing.T) {
 		t.Setenv(key, "")
 	}
 	t.Chdir(root)
-	t.Setenv("GOPATH", filepath.Join(root, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	if err := Run([]string{"install"}); err == nil || !strings.Contains(err.Error(), "repository root") {
 		t.Fatalf("missing repository error = %v", err)
 	}
@@ -174,91 +173,80 @@ func TestToolInstallFindsRepository(t *testing.T) {
 	}
 }
 
-func TestCleanInstalledAssetsRemovesKnownArtifactsOnly(t *testing.T) {
+func TestCleanInstalledAssetsRemovesOnlyLocalArtifacts(t *testing.T) {
 	root := t.TempDir()
-	gopath := filepath.Join(root, "gopath")
-	t.Setenv("GOPATH", gopath)
-	version := release.DefaultRuntimeLock().RuntimeVersion
-
-	binDir := filepath.Join(gopath, "bin")
-	toCreate := []string{
-		"spx",
-		"ispx",
-		"ispx.wasm",
-		"runtime.gdextension",
-		"gdspx" + version,
-		"gdspx" + version + "_webpack.zip",
-		"gdspxrt" + version,
-		"gdspxrt" + version + ".pck",
-		"gdspxrt" + version + "_webnormal/engine.js",
-	}
-	for _, rel := range toCreate {
-		writeToolFixture(t, filepath.Join(binDir, rel), "data", 0o644)
-	}
-
-	keep := filepath.Join(binDir, "xgotest")
-	writeToolFixture(t, keep, "keep", 0o644)
-
-	if err := cleanInstalledAssets(); err != nil {
-		t.Fatalf("cleanInstalledAssets returned error: %v", err)
-	}
-
-	for _, rel := range []string{
-		"spx",
-		"ispx",
-		"ispx.wasm",
-		"runtime.gdextension",
-		"gdspx" + version,
-		"gdspx" + version + "_webpack.zip",
-		"gdspxrt" + version,
-		"gdspxrt" + version + ".pck",
-		"gdspxrt" + version + "_webnormal",
-	} {
-		if shared.FileExists(filepath.Join(binDir, rel)) {
-			t.Fatalf("expected %s to be removed", rel)
-		}
-	}
-
-	if !shared.FileExists(keep) {
-		t.Fatalf("expected unrelated file to remain: %s", keep)
-	}
-}
-
-func TestCleanInstalledAssetsWithNothingInstalled(t *testing.T) {
-	for _, binExists := range []bool{false, true} {
-		t.Run(fmt.Sprint(binExists), func(t *testing.T) {
-			root := t.TempDir()
-			t.Setenv("GOPATH", root)
-			if binExists {
-				if err := os.Mkdir(filepath.Join(root, "bin"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := Run([]string{"clean-assets"}); err != nil {
-				t.Fatal(err)
-			}
-		})
-	}
-}
-
-func TestCleanInstalledAssetsRejectsLookupAndGlobFailures(t *testing.T) {
-	t.Run("GOPATH unavailable", func(t *testing.T) {
-		t.Setenv("GOPATH", "")
-		t.Setenv("PATH", t.TempDir())
-		if err := cleanInstalledAssets(); err == nil {
-			t.Fatal("missing Go environment ignored")
-		}
-	})
-	t.Run("malformed glob", func(t *testing.T) {
-		gopath := filepath.Join(t.TempDir(), "[")
-		if err := os.MkdirAll(filepath.Join(gopath, "bin"), 0700); err != nil {
+	t.Chdir(root)
+	t.Setenv("SPX_BIN", "")
+	t.Setenv("GOPATH", filepath.Join(root, "go"))
+	writeToolFixture(t, "go.mod", "module fixture", 0o644)
+	writeToolFixture(t, "cmd/spx/install.sh", "", 0o644)
+	writeToolFixture(t, "internal/cmd/buildctl/main.go", "", 0o644)
+	bin := filepath.Join(root, ".spx", "bin")
+	global := filepath.Join(os.Getenv("GOPATH"), "bin", "spx")
+	writeToolFixture(t, global, "keep", 0o644)
+	clean := func() {
+		t.Helper()
+		if err := Run([]string{"clean-assets"}); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("GOPATH", gopath)
-		if err := cleanInstalledAssets(); err != filepath.ErrBadPattern {
-			t.Fatalf("malformed asset glob = %v", err)
+	}
+	clean() // No local installation yet.
+	version := release.DefaultRuntimeLock().RuntimeVersion
+	for _, name := range []string{
+		"spx", "spx.exe", "ispx/game.js", "ispx/runner.html", "ispx.wasm", "ispx.wasm.br",
+		"runtime.gdextension", release.RuntimeAssetZipName, ".spx-runtime/manifest.json",
+		"gdspx" + version, "gdspx" + version + "_webpack.zip", "gdspxrt" + version,
+		"gdspxrt" + version + ".pck", "gdspxrt" + version + "_webnormal/engine.js",
+		"gdspx4.0.1.exe", "gdspxrtdbg4.0.4", "gdspx4.0.4_webminigame.zip", "gdspx4.0.5_webminiprogram.zip",
+		"gdspxrt4.0.4_webminigame/engine.js", "gdspxrt4.0.5_webminiprogram/engine.js",
+		"gdspx-darwin-amd64.dylib", "gdspx-linux-386.so", "gdspx-windows-amd64.dll",
+	} {
+		writeToolFixture(t, filepath.Join(bin, name), "data", 0o644)
+	}
+	writeToolFixture(t, filepath.Join(bin, "xgo"), "keep", 0o644)
+	clean()
+	clean()
+	entries, err := os.ReadDir(bin)
+	if err != nil || len(entries) != 1 || entries[0].Name() != "xgo" || !shared.FileExists(global) {
+		t.Fatalf("after cleanup: %v, %v, global exists = %v", entries, err, shared.FileExists(global))
+	}
+	t.Setenv("SPX_BIN", "relative")
+	if err := Run([]string{"clean-assets"}); err == nil {
+		t.Fatal("relative SPX_BIN accepted")
+	}
+}
+
+func TestCleanInstalledAssetsPreservesUnrelatedFiles(t *testing.T) {
+	bin := t.TempDir()
+	keep := []string{
+		"gdspx-backups/data", "gdspxnotes.txt", "gdspx4.0.5.backup", "gdspxrt4.0.5_webdebug/project",
+		"spx/config", "ispx/user-project", "ispx/game.js", "ispx/go.wasm.exec.js", "ispx.wasm/keep", "gdspxrt4.0.5.pck/keep", "gdspx4.0.5.exe/keep",
+	}
+	for _, name := range keep {
+		writeToolFixture(t, filepath.Join(bin, name), "user data", 0o644)
+	}
+	if err := cleanInstalledAssets(bin); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range keep {
+		if data, err := os.ReadFile(filepath.Join(bin, name)); err != nil || string(data) != "user data" {
+			t.Errorf("unrelated %s changed: %q, %v", name, data, err)
 		}
-	})
+	}
+}
+
+func TestCleanInstalledAssetsTreatsPathLiterally(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "tree[1]")
+	sibling := filepath.Join(root, "tree1", "spx")
+	writeToolFixture(t, sibling, "keep", 0o644)
+	writeToolFixture(t, filepath.Join(bin, "spx"), "remove", 0o644)
+	if err := cleanInstalledAssets(bin); err != nil {
+		t.Fatal(err)
+	}
+	if shared.FileExists(filepath.Join(bin, "spx")) || !shared.FileExists(sibling) {
+		t.Fatal("cleaned the wrong worktree")
+	}
 }
 
 func (r *toolRecordingRunner) RunScript(path string, args ...string) error {

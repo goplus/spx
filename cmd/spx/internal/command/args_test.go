@@ -18,6 +18,7 @@ package command
 
 import (
 	"flag"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -34,7 +35,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 		t.Fatal("help defaults to true")
 	}
 	defaults := map[string]any{
-		"h": false, "serveraddr": "", "path": ".", "controller": "",
+		"h": false, "help": false, "port": "", "no-browser": false, "serveraddr": "", "path": "", "controller": "",
 		"servermode": false, "headless": false, "arch": "", "onlys": false,
 		"onlyc": false, "tags": "", "target": "esp32", "nomap": false,
 		"install": false, "debugweb": false, "fullscreen": false,
@@ -48,7 +49,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 			t.Errorf("unexpected flag %q", f.Name)
 			return
 		}
-		if got := f.Value.(flag.Getter).Get(); got != want {
+		if got := f.Value.String(); got != fmt.Sprint(want) {
 			t.Errorf("%s default = %#v, want %#v", f.Name, got, want)
 		}
 		if got := f.Value.String(); got != f.DefValue {
@@ -130,7 +131,7 @@ func TestExtraArgsZeroValue(t *testing.T) {
 	if got := cmd.Args.String(); got != nil {
 		t.Fatalf("zero runtime arguments = %q, want nil", got)
 	}
-	if got := cmd.Args.withBuildTags(); got != nil {
+	if got := cmd.Args.WithBuildTags(); got != nil {
 		t.Fatalf("zero tags = %q", got)
 	}
 	if err := validateBuildLauncherArgs(cmd.Args); err != nil {

@@ -27,11 +27,13 @@ import (
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
 
+const desktopExportName = "gdexport"
+
 // ExportBuild runs a platform export with the current Godot project.
 func (cmd *CmdTool) ExportBuild(platform string) error {
 	logInfof("Starting export: platform=%s, project=%s", platform, cmd.ProjectDir)
 	os.MkdirAll(filepath.Join(cmd.ProjectDir, ".builds", strings.ToLower(platform)), 0o755)
-	execCmd := exec.Command(cmd.CmdPath, "--headless", "--quit", "--path", cmd.ProjectDir, "--export-debug", platform)
+	execCmd := exec.Command(cmd.EditorPath, "--headless", "--quit", "--path", cmd.ProjectDir, "--export-debug", platform)
 	err := execCmd.Run()
 	if err != nil {
 		logWarnf("Export failed for platform=%s: %v", platform, err)
@@ -42,7 +44,7 @@ func (cmd *CmdTool) ExportBuild(platform string) error {
 // Export exports the current project for the host desktop platform.
 func (cmd *CmdTool) Export() error {
 	targetDir := filepath.Join(cmd.ProjectDir, ".builds", "pc")
-	targetPath, platformName, err := resolveDesktopExportTarget(runtime.GOOS, filepath.Join(targetDir, PcExportName))
+	targetPath, platformName, err := resolveDesktopExportTarget(runtime.GOOS, filepath.Join(targetDir, desktopExportName))
 	if err != nil {
 		return err
 	}
@@ -50,12 +52,12 @@ func (cmd *CmdTool) Export() error {
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create export directory: %w", err)
 	}
-	return util.RunCommandInDir(cmd.ProjectDir, cmd.CmdPath, "--headless", "--quit", "--path", cmd.ProjectDir, "--export-debug", platformName, targetPath)
+	return util.RunCommandInDir(cmd.ProjectDir, cmd.EditorPath, "--headless", "--quit", "--path", cmd.ProjectDir, "--export-debug", platformName, targetPath)
 }
 
 // setupResourceEnv prepares the resource template without generating a Go project.
 func (cmd *CmdTool) setupResourceEnv(fsRelDir string) error {
-	if err := cmd.setupEnginePaths(); err != nil {
+	if err := cmd.prepareEditor(); err != nil {
 		return err
 	}
 	if err := util.CopyDir(cmd.ProjectFS, fsRelDir, cmd.ProjectDir, true); err != nil {
@@ -77,9 +79,9 @@ func (cmd *CmdTool) exportPack(goos string, run func(string, string, ...string) 
 	}
 
 	targetDir := filepath.Join(cmd.ProjectDir, ".builds", "pc")
-	targetPath := filepath.Join(targetDir, PcExportName+".pck")
+	targetPath := filepath.Join(targetDir, desktopExportName+".pck")
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create export directory: %w", err)
 	}
-	return run(cmd.ProjectDir, cmd.CmdPath, "--headless", "--quit", "--recovery-mode", "--path", cmd.ProjectDir, "--export-pack", platformName, targetPath)
+	return run(cmd.ProjectDir, cmd.EditorPath, "--headless", "--quit", "--recovery-mode", "--path", cmd.ProjectDir, "--export-pack", platformName, targetPath)
 }

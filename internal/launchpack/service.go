@@ -19,7 +19,6 @@ package launchpack
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"runtime"
 
 	"github.com/goplus/spx/v4/internal/release"
@@ -72,8 +71,8 @@ func BuildLauncher(ctx context.Context, cfg Config) (Result, error) {
 }
 
 // AcquireRuntimeAssets resolves and materializes one verified Engine/PCK pair.
-// Explicit local settings take priority. Source checkouts may use an exact
-// GOPATH/bin runtime when the selected versioned release is unavailable.
+// Explicit local settings take priority. When the release is unavailable,
+// source checkouts can use the matching runtime from their own installation.
 func AcquireRuntimeAssets(ctx context.Context, cfg Config) (Assets, error) {
 	lock, err := runtimeLock(cfg)
 	if err != nil {
@@ -100,7 +99,7 @@ func runtimeLock(cfg Config) (release.RuntimeLock, error) {
 	if err := lock.Validate(); err != nil {
 		return release.RuntimeLock{}, err
 	}
-	if cfg.RuntimeCacheRoot != "" && (!filepath.IsAbs(cfg.RuntimeCacheRoot) || filepath.Clean(cfg.RuntimeCacheRoot) != cfg.RuntimeCacheRoot) {
+	if cfg.RuntimeCacheRoot != "" && !isCleanAbsolutePath(cfg.RuntimeCacheRoot) {
 		return release.RuntimeLock{}, fmt.Errorf("launchpack: runtime cache root must be an absolute clean path")
 	}
 	return lock, nil

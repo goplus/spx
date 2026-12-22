@@ -14,10 +14,29 @@
  * limitations under the License.
  */
 
-package command
+package spxpath
 
-import "golang.org/x/sys/unix"
+import (
+	"os"
+	"path/filepath"
 
-func exchangeWebDirectories(staged, final string) error {
-	return unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, final, unix.RENAME_EXCHANGE)
+	"golang.org/x/mod/modfile"
+)
+
+// CheckoutRoot returns the SPX checkout containing an absolute project path.
+// A nested game module may have its own go.mod.
+func CheckoutRoot(dir string) string {
+	for dir != "" {
+		if info, err := os.Stat(filepath.Join(dir, "cmd", "spx", "install.sh")); err == nil && info.Mode().IsRegular() {
+			if mod, err := os.ReadFile(filepath.Join(dir, "go.mod")); err == nil && modfile.ModulePath(mod) == "github.com/goplus/spx/v4" {
+				return dir
+			}
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return ""
 }

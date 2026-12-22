@@ -22,12 +22,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/release"
 	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
@@ -35,47 +35,39 @@ import (
 func TestSourceRuntimePrefersPublishedAssets(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	cacheRoot := t.TempDir()
-	bin := writeInstalledRuntimeTest(t, fixture.spec, "local-engine", "local-pack")
-	fetchCalls, binCalls := 0, 0
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+	fetchCalls := 0
 	dependencies := fixture.dependencies(cacheRoot, fixture.fetcher(nil, &fetchCalls))
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return bin, nil
-	}
-	assets, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), fixture.lock, dependencies)
+	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer assets.Cleanup()
 	assertRuntimeFile(t, assets.EnginePath, "fixture-engine-"+runtime.GOOS+"-"+runtime.GOARCH)
-	if fetchCalls != 3 || binCalls != 0 {
-		t.Fatalf("fetch calls = %d, Go-bin calls = %d; want 3, 0", fetchCalls, binCalls)
+	if fetchCalls != 3 {
+		t.Fatalf("fetch calls = %d, want 3", fetchCalls)
 	}
 }
 
 func TestSourceRuntimeFallsBackAfterPublishedFetchFailure(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
-	cacheRoot, sourceRoot := t.TempDir(), t.TempDir()
-	bin := writeInstalledRuntimeTest(t, fixture.spec, "local-engine", "local-pack")
-	fetchCalls, binCalls := 0, 0
+	cacheRoot := t.TempDir()
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+	fetchCalls := 0
 	dependencies := fixture.dependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 		fetchCalls++
 		return fmt.Errorf("%w: network unavailable", errReleaseUnavailable)
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return bin, nil
-	}
-	assets, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(sourceRoot, cacheRoot), fixture.lock, dependencies)
+	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer assets.Cleanup()
 	assertRuntimeFile(t, assets.EnginePath, "local-engine")
-	if fetchCalls != 1 || binCalls != 1 {
-		t.Fatalf("fetch calls = %d, Go-bin calls = %d; want 1, 1", fetchCalls, binCalls)
+	if fetchCalls != 1 {
+		t.Fatalf("fetch calls = %d, want 1", fetchCalls)
 	}
-	manifestPath, err := release.LocalRuntimeManifestPath(sourceRoot, fixture.lock, runtime.GOOS, runtime.GOARCH)
+	manifestPath, err := release.LocalRuntimeManifestPath(spxpath.WorktreeBin(cfg.RuntimeSourceRoot), fixture.lock, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,22 +90,15 @@ func TestSourceRuntimeRejectsPublishedIntegrityFailure(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			cacheRoot := t.TempDir()
-			bin := writeInstalledRuntimeTest(t, fixture.spec, "local-engine", "local-pack")
-			calls, binCalls := 0, 0
+			cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+			calls := 0
 			dependencies := fixture.dependencies(cacheRoot, fixture.fetcher(test.replacements, &calls))
-			dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-				binCalls++
-				return bin, nil
-			}
-			_, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), fixture.lock, dependencies)
+			_, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies)
 			if test.digestError && !errors.Is(err, runtimebundle.ErrDigestMismatch) {
 				t.Fatalf("archive integrity failure = %v, want ErrDigestMismatch", err)
 			}
 			if !test.digestError && (err == nil || !strings.Contains(err.Error(), "decode runtime manifest")) {
 				t.Fatalf("malformed manifest error = %v", err)
-			}
-			if binCalls != 0 {
-				t.Fatalf("Go-bin calls = %d, want 0", binCalls)
 			}
 		})
 	}
@@ -123,39 +108,25 @@ func TestSourceRuntimeRejectsMalformedPublishedManifest(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	malformed := append(append([]byte(nil), fixture.manifestData...), 'x')
 	cacheRoot := t.TempDir()
-	bin := writeInstalledRuntimeTest(t, fixture.spec, "local-engine", "local-pack")
-	calls, binCalls := 0, 0
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+	calls := 0
 	dependencies := fixture.dependencies(cacheRoot, fixture.fetcher(map[string][]byte{fixture.lock.Manifest: malformed}, &calls))
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return bin, nil
-	}
-	_, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), fixture.lock, dependencies)
+	_, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies)
 	if err == nil || errors.Is(err, errReleaseUnavailable) {
 		t.Fatalf("malformed manifest error = %v", err)
-	}
-	if binCalls != 0 {
-		t.Fatalf("Go-bin calls = %d, want 0", binCalls)
 	}
 }
 
 func TestPublishedFetchFailureDoesNotFallbackOutsideSourceMode(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	cacheRoot := t.TempDir()
-	binCalls := 0
 	dependencies := fixture.dependencies(cacheRoot, func(context.Context, string, io.Writer) error {
-		return errors.New("network unavailable")
+		return fmt.Errorf("%w: network unavailable", errReleaseUnavailable)
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return t.TempDir(), nil
-	}
-	cfg := Config{RuntimeSourceRoot: t.TempDir(), RuntimeCacheRoot: cacheRoot, IO: IO{Env: []string{}}}
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+	cfg.Source.SourceMode = false
 	if _, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies); err == nil {
 		t.Fatal("published fetch failure was accepted outside source mode")
-	}
-	if binCalls != 0 {
-		t.Fatalf("Go-bin calls = %d, want 0", binCalls)
 	}
 }
 
@@ -166,38 +137,32 @@ func TestUnpublishedSourceRuntimeFallsBackAfterManifestMiss(t *testing.T) {
 		t.Fatal(err)
 	}
 	cacheRoot := t.TempDir()
-	bin := writeInstalledRuntimeTest(t, spec, "dev-engine", "dev-pack")
-	fetchCalls, binCalls := 0, 0
+	cfg := installedSourceConfig(t, cacheRoot, spec, "dev-engine", "dev-pack")
+	fetchCalls := 0
 	dependencies := localRuntimeTestDependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 		fetchCalls++
 		return fmt.Errorf("%w: unpublished runtime", errReleaseUnavailable)
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return bin, nil
-	}
-	assets, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), lock, dependencies)
+	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, lock, dependencies)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer assets.Cleanup()
 	assertRuntimeFile(t, assets.PackPath, "dev-pack")
-	if fetchCalls != 1 || binCalls != 1 {
-		t.Fatalf("fetch calls = %d, Go-bin calls = %d; want 1, 1", fetchCalls, binCalls)
+	if fetchCalls != 1 {
+		t.Fatalf("fetch calls = %d, want 1", fetchCalls)
 	}
 }
 
 func TestOfflineSourceRuntimeFallsBackWithoutFetch(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	cacheRoot := t.TempDir()
-	bin := writeInstalledRuntimeTest(t, fixture.spec, "offline-engine", "offline-pack")
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "offline-engine", "offline-pack")
 	fetchCalls := 0
 	dependencies := fixture.dependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 		fetchCalls++
 		return errors.New("offline acquisition fetched")
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) { return bin, nil }
-	cfg := sourceRuntimeConfig(t.TempDir(), cacheRoot)
 	cfg.RuntimeOffline = true
 	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies)
 	if err != nil {
@@ -210,26 +175,18 @@ func TestOfflineSourceRuntimeFallsBackWithoutFetch(t *testing.T) {
 	}
 }
 
-func TestExplicitReleaseDirectoryFailureDoesNotUseGoBin(t *testing.T) {
+func TestExplicitReleaseDirectoryFailureDoesNotUseInstalledRuntime(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	cacheRoot := t.TempDir()
-	binCalls := 0
 	dependencies := fixture.dependencies(cacheRoot, fixture.fetcher(nil, new(int)))
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return t.TempDir(), nil
-	}
-	cfg := sourceRuntimeConfig(t.TempDir(), cacheRoot)
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
 	cfg.RuntimeAssetDir = t.TempDir()
 	if _, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies); err == nil {
 		t.Fatal("missing explicit release directory assets were accepted")
 	}
-	if binCalls != 0 {
-		t.Fatalf("Go-bin calls = %d, want 0", binCalls)
-	}
 }
 
-func TestRuntimeManifestVersionMismatchDoesNotUseGoBin(t *testing.T) {
+func TestRuntimeManifestVersionMismatchDoesNotUseInstalledRuntime(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	wrongVersion := fixture.manifest
 	wrongVersion.RuntimeVersion = "9.9.9"
@@ -239,16 +196,9 @@ func TestRuntimeManifestVersionMismatchDoesNotUseGoBin(t *testing.T) {
 	}
 	cacheRoot := t.TempDir()
 	dependencies := fixture.dependencies(cacheRoot, fixture.fetcher(map[string][]byte{fixture.lock.Manifest: data}, new(int)))
-	binCalls := 0
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return t.TempDir(), nil
-	}
-	if _, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), fixture.lock, dependencies); err == nil || !strings.Contains(err.Error(), "does not match") {
+	cfg := installedSourceConfig(t, cacheRoot, fixture.spec, "local-engine", "local-pack")
+	if _, err := acquireRuntimeAssetsWith(context.Background(), cfg, fixture.lock, dependencies); err == nil || !strings.Contains(err.Error(), "does not match") {
 		t.Fatalf("runtime manifest version mismatch = %v", err)
-	}
-	if binCalls != 0 {
-		t.Fatalf("Go-bin calls = %d, want 0", binCalls)
 	}
 }
 
@@ -300,9 +250,10 @@ func TestSourceRuntimeRejectsInvalidInstalledPair(t *testing.T) {
 			dependencies := localRuntimeTestDependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 				return fmt.Errorf("%w: unpublished runtime", errReleaseUnavailable)
 			})
-			dependencies.goBin = func(context.Context, Config, []string) (string, error) { return bin, nil }
-			_, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), lock, dependencies)
-			if err == nil || !strings.Contains(err.Error(), "make dev") {
+			cfg := sourceRuntimeConfig(t.TempDir(), cacheRoot)
+			cfg.IO.Env = []string{"SPX_BIN=" + bin}
+			_, err := acquireRuntimeAssetsWith(context.Background(), cfg, lock, dependencies)
+			if err == nil || !strings.Contains(err.Error(), "make dev") || !strings.Contains(err.Error(), bin) {
 				t.Fatalf("invalid installed pair error = %v", err)
 			}
 		})
@@ -334,7 +285,7 @@ func TestLocalRuntimeMaterializationDetectsRewrite(t *testing.T) {
 func TestSourceManifestUsesVersionValidationButExplicitStaysStrict(t *testing.T) {
 	lock, spec := defaultHostRuntimeTest(t)
 	root := t.TempDir()
-	manifestPath, err := release.LocalRuntimeManifestPath(root, lock, runtime.GOOS, runtime.GOARCH)
+	manifestPath, err := release.LocalRuntimeManifestPath(spxpath.WorktreeBin(root), lock, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,51 +307,68 @@ func TestSourceManifestUsesVersionValidationButExplicitStaysStrict(t *testing.T)
 	dependencies := localRuntimeTestDependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 		return fmt.Errorf("%w: unpublished runtime", errReleaseUnavailable)
 	})
-	binCalls := 0
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return t.TempDir(), nil
-	}
 	assets, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(root, cacheRoot), lock, dependencies)
 	if err != nil {
 		t.Fatalf("source manifest: %v", err)
 	}
 	assets.Cleanup()
-	if binCalls != 0 {
-		t.Fatalf("source manifest Go-bin calls = %d, want 0", binCalls)
-	}
 	explicit := sourceRuntimeConfig(root, t.TempDir())
 	explicit.RuntimeManifestPath = manifestPath
 	if _, err := acquireRuntimeAssetsWith(context.Background(), explicit, lock, dependencies); err == nil {
 		t.Fatal("explicit manifest accepted stale lock metadata")
 	}
-	if binCalls != 0 {
-		t.Fatalf("explicit manifest Go-bin calls = %d, want 0", binCalls)
-	}
 }
 
-func TestSourceRuntimePassesAcquisitionEnvironmentToGoBin(t *testing.T) {
+func TestSourceRuntimeUsesSelectedInstallation(t *testing.T) {
 	lock, spec := defaultHostRuntimeTest(t)
-	bin := writeInstalledRuntimeTest(t, spec, "engine", "pack")
-	cacheRoot := t.TempDir()
-	dependencies := localRuntimeTestDependencies(cacheRoot, func(context.Context, string, io.Writer) error {
-		return fmt.Errorf("%w: unpublished runtime", errReleaseUnavailable)
-	})
-	dependencies.goBin = func(_ context.Context, _ Config, env []string) (string, error) {
-		value, found, duplicate := environmentValue(env, "GOPATH")
-		if !found || duplicate || value != "/frozen-gopath" {
-			return "", errors.New("acquisition environment was not forwarded")
-		}
-		return bin, nil
+	cfg := installedSourceConfig(t, t.TempDir(), spec, "source-engine", "source-pack")
+	cfg.RuntimeOffline = true
+	t.Setenv("SPX_BIN", writeInstalledRuntimeTest(t, spec, "process-engine", "process-pack"))
+	override := writeInstalledRuntimeTest(t, spec, "custom-engine", "custom-pack")
+	for _, tt := range []struct {
+		name string
+		env  []string
+		want string
+	}{
+		{"empty environment", []string{}, "source"},
+		{"empty override", []string{"SPX_BIN="}, "source"},
+		{"process environment", nil, "process"},
+		{"explicit override", []string{"SPX_BIN=" + override}, "custom"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := cfg
+			cfg.IO.Env = tt.env
+			local, err := resolveSourceRuntime(cfg.RuntimeSourceRoot, cfg.runtimeEnvironment(), lock, spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertRuntimeFile(t, local.enginePath, tt.want+"-engine")
+			assertRuntimeFile(t, local.packPath, tt.want+"-pack")
+		})
 	}
-	cfg := sourceRuntimeConfig(t.TempDir(), cacheRoot)
-	t.Setenv("GOPATH", "/stale-gopath")
-	cfg.IO.Env = []string{"GOPATH=/frozen-gopath"}
-	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, lock, dependencies)
+	missing := t.TempDir()
+	cfg.IO.Env = []string{"SPX_BIN=" + missing}
+	if _, err := AcquireRuntimeAssets(t.Context(), cfg); err == nil || !strings.Contains(err.Error(), missing) {
+		t.Fatalf("missing override used another installation: %v", err)
+	}
+	path, err := release.LocalRuntimeManifestPath(override, lock, spec.GOOS, spec.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets.Cleanup()
+	publishLocalRuntimeTest(t, t.TempDir(), path, spec, "snapshot-engine", "snapshot-pack")
+	cfg.IO.Env = []string{"SPX_BIN=" + override}
+	assets, err := AcquireRuntimeAssets(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer assets.Cleanup()
+	assertRuntimeFile(t, assets.EnginePath, "snapshot-engine")
+	assertRuntimeFile(t, assets.PackPath, "snapshot-pack")
+
+	writeProjectTestFile(t, path, "{")
+	if _, err := resolveSourceRuntime(cfg.RuntimeSourceRoot, cfg.runtimeEnvironment(), lock, spec); err == nil || !strings.Contains(err.Error(), "decode local runtime manifest") {
+		t.Fatalf("corrupt snapshot fell back to installed files: %v", err)
+	}
 }
 
 func TestSourceRuntimeHonorsCanceledContextBeforeResolution(t *testing.T) {
@@ -411,10 +379,6 @@ func TestSourceRuntimeHonorsCanceledContextBeforeResolution(t *testing.T) {
 		calls++
 		return nil
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		calls++
-		return t.TempDir(), nil
-	}
 	_, err := acquireRuntimeAssetsWith(ctx, sourceRuntimeConfig(t.TempDir(), t.TempDir()), release.DefaultRuntimeLock(), dependencies)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled acquisition error = %v", err)
@@ -427,21 +391,13 @@ func TestSourceRuntimeHonorsCanceledContextBeforeResolution(t *testing.T) {
 func TestSourceRuntimeDoesNotFallbackAfterFetchCancellation(t *testing.T) {
 	fixture := newPublishedRuntimeFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	binCalls := 0
 	dependencies := fixture.dependencies(t.TempDir(), func(context.Context, string, io.Writer) error {
 		cancel()
 		return context.Canceled
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		binCalls++
-		return t.TempDir(), nil
-	}
 	_, err := acquireRuntimeAssetsWith(ctx, sourceRuntimeConfig(t.TempDir(), t.TempDir()), fixture.lock, dependencies)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled fetch error = %v", err)
-	}
-	if binCalls != 0 {
-		t.Fatalf("Go-bin calls = %d, want 0", binCalls)
 	}
 }
 
@@ -451,7 +407,6 @@ func TestSourceRuntimeMissingFilesSuggestsMakeDev(t *testing.T) {
 	dependencies := localRuntimeTestDependencies(cacheRoot, func(context.Context, string, io.Writer) error {
 		return fmt.Errorf("%w: missing release", errReleaseUnavailable)
 	})
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) { return t.TempDir(), nil }
 	_, err := acquireRuntimeAssetsWith(context.Background(), sourceRuntimeConfig(t.TempDir(), cacheRoot), lock, dependencies)
 	if err == nil || !strings.Contains(err.Error(), "make dev") || !strings.Contains(err.Error(), "gdspxrt"+lock.RuntimeVersion) {
 		t.Fatalf("missing local runtime error = %v", err)
@@ -461,88 +416,46 @@ func TestSourceRuntimeMissingFilesSuggestsMakeDev(t *testing.T) {
 	}
 }
 
-func TestResolveGoBinUsesFirstGOPATHEntry(t *testing.T) {
-	goCommand, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip(err)
-	}
-	first, second, other := t.TempDir(), t.TempDir(), t.TempDir()
-	t.Setenv("GOPATH", strings.Join([]string{first, second}, string(os.PathListSeparator)))
-	t.Setenv("GOBIN", other)
-	got, err := resolveGoBin(context.Background(), Config{GoCommand: goCommand, WorkDir: t.TempDir(), GoWork: "off"}, os.Environ())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := filepath.Join(first, "bin"); got != want {
-		t.Fatalf("Go bin = %q, want %q", got, want)
-	}
-}
-
-func TestResolveGoBinRejectsUnavailableCommand(t *testing.T) {
-	workDir := t.TempDir()
-	for _, test := range []struct {
-		name string
-		cfg  Config
-		want string
-	}{
-		{name: "missing command", cfg: Config{}, want: "Go command is unavailable"},
-		{name: "missing executable", cfg: Config{GoCommand: filepath.Join(workDir, "missing-go"), WorkDir: workDir}, want: "resolve Go bin"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if _, err := resolveGoBin(context.Background(), test.cfg, nil); err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("resolveGoBin() error = %v, want containing %q", err, test.want)
-			}
-		})
+func TestSourceRuntimeDoesNotSearchGlobalInstallations(t *testing.T) {
+	_, spec := defaultHostRuntimeTest(t)
+	gopath := t.TempDir()
+	bin := filepath.Join(gopath, "bin")
+	writeProjectTestFile(t, filepath.Join(bin, spec.RuntimeName), "global-engine")
+	writeProjectTestFile(t, filepath.Join(bin, spec.PackName), "global-pack")
+	cfg := sourceRuntimeConfig(t.TempDir(), t.TempDir())
+	cfg.RuntimeOffline = true
+	cfg.IO.Env = []string{"GOPATH=" + gopath, "GOBIN=" + bin, "PATH=" + bin}
+	_, err := AcquireRuntimeAssets(t.Context(), cfg)
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(cfg.RuntimeSourceRoot, ".spx", "bin")) {
+		t.Fatalf("source runtime error = %v, want missing worktree installation", err)
 	}
 }
 
 func TestSourceRuntimeFallbackPreservesResolutionErrors(t *testing.T) {
-	lock := release.DefaultRuntimeLock()
-	spec, err := release.HostRuntimeSpecFor(lock, runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		t.Skip(err)
-	}
+	lock, spec := defaultHostRuntimeTest(t)
+	root := t.TempDir()
 	published := fmt.Errorf("%w: unpublished", errReleaseUnavailable)
-	sentinel := errors.New("GOPATH resolver failed")
 	for _, tt := range []struct {
 		name, want string
 		root       string
-		resolver   func(context.Context, Config, []string) (string, error)
+		env        []string
 	}{
 		{name: "no source root", want: "SPX source root is unavailable"},
-		{name: "no resolver", want: "cannot resolve Go bin: resolver is unavailable", root: t.TempDir()},
-		{name: "resolver failed", want: sentinel.Error(), root: t.TempDir(), resolver: func(context.Context, Config, []string) (string, error) { return "", sentinel }},
+		{name: "relative root", want: "absolute and clean", root: "relative"},
+		{name: "relative override", want: "SPX_BIN must be an absolute path", root: root, env: []string{"SPX_BIN=relative"}},
+		{name: "duplicate override", want: "duplicate SPX_BIN", root: root, env: []string{"SPX_BIN=", "SPX_BIN="}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := acquireSourceRuntime(context.Background(), Config{RuntimeSourceRoot: tt.root}, nil, t.TempDir(), lock, spec, runtimeAssetDependencies{goBin: tt.resolver}, published)
+			_, err := acquireSourceRuntime(t.Context(), tt.root, tt.env, t.TempDir(), lock, spec, published)
 			if err == nil || !strings.Contains(err.Error(), tt.want) || !errors.Is(err, errReleaseUnavailable) {
 				t.Fatalf("source fallback = %v, want %q and published cause", err, tt.want)
-			}
-			if tt.name == "resolver failed" && !errors.Is(err, sentinel) {
-				t.Fatalf("lost resolver cause: %v", err)
 			}
 		})
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := acquireSourceRuntime(ctx, Config{}, nil, t.TempDir(), lock, spec, runtimeAssetDependencies{}, published); !errors.Is(err, context.Canceled) {
+	if _, err := acquireSourceRuntime(ctx, "", nil, t.TempDir(), lock, spec, published); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled fallback = %v", err)
-	}
-}
-
-func TestResolveGoBinRejectsInvalidCommandOutput(t *testing.T) {
-	for _, tt := range []struct{ name, body, want string }{
-		{"empty GOPATH", "exit 0", "Go environment has no GOPATH"},
-		{"relative GOPATH", "printf 'relative'", "absolute clean path"},
-		{"stderr context", "printf 'broken toolchain' >&2; exit 4", "broken toolchain"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := validLaunchpackConfig(t)
-			launcherGoFixture(t, &cfg, tt.body)
-			if _, err := resolveGoBin(context.Background(), cfg, []string{}); err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("resolveGoBin = %v, want %q", err, tt.want)
-			}
-		})
 	}
 }
 
@@ -553,7 +466,7 @@ func TestSourceRuntimePreservesMaterializationFailures(t *testing.T) {
 			root := t.TempDir()
 			bin := writeInstalledRuntimeTest(t, spec, "engine", "pack")
 			if discovered {
-				path, err := release.LocalRuntimeManifestPath(root, lock, spec.GOOS, spec.GOARCH)
+				path, err := release.LocalRuntimeManifestPath(bin, lock, spec.GOOS, spec.GOARCH)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -561,17 +474,9 @@ func TestSourceRuntimePreservesMaterializationFailures(t *testing.T) {
 			}
 			cache := filepath.Join(t.TempDir(), "cache")
 			writeProjectTestFile(t, cache, "blocked")
-			calls := 0
-			deps := runtimeAssetDependencies{goBin: func(context.Context, Config, []string) (string, error) {
-				calls++
-				return bin, nil
-			}}
-			_, err := acquireSourceRuntime(context.Background(), Config{RuntimeSourceRoot: root}, nil, cache, lock, spec, deps, errReleaseUnavailable)
+			_, err := acquireSourceRuntime(t.Context(), root, []string{"SPX_BIN=" + bin}, cache, lock, spec, errReleaseUnavailable)
 			if err == nil || !errors.Is(err, errReleaseUnavailable) || !strings.Contains(err.Error(), "materialize verified Engine bundle") || !strings.Contains(err.Error(), "run make dev in "+root) {
 				t.Fatalf("source materialization failure = %v", err)
-			}
-			if discovered && calls != 0 || !discovered && calls != 1 {
-				t.Fatalf("Go-bin resolver calls = %d, discovered=%v", calls, discovered)
 			}
 			assertRuntimeFile(t, cache, "blocked")
 		})
@@ -585,6 +490,15 @@ func sourceRuntimeConfig(sourceRoot, cacheRoot string) Config {
 		Source:            SourceIdentity{SourceMode: true},
 		IO:                IO{Env: []string{}},
 	}
+}
+
+func installedSourceConfig(t *testing.T, cacheRoot string, spec release.HostRuntimeSpec, engine, pack string) Config {
+	t.Helper()
+	cfg := sourceRuntimeConfig(t.TempDir(), cacheRoot)
+	bin := spxpath.WorktreeBin(cfg.RuntimeSourceRoot)
+	writeProjectTestFile(t, filepath.Join(bin, spec.RuntimeName), engine)
+	writeProjectTestFile(t, filepath.Join(bin, spec.PackName), pack)
+	return cfg
 }
 
 func writeInstalledRuntimeTest(t *testing.T, spec release.HostRuntimeSpec, engine, pack string) string {

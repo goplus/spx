@@ -31,6 +31,8 @@ import (
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -54,7 +56,7 @@ func TestSetupWebBundleInstallsOnce(t *testing.T) {
 				if !reflect.DeepEqual(runner.scripts, wantScripts) {
 					t.Fatalf("installations = %v, want exactly %v", runner.scripts, wantScripts)
 				}
-				spec, err := shared.ResolveWebMode(mode)
+				spec, err := webmode.Lookup(mode)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -70,7 +72,7 @@ func TestSetupWebBundleInstallsOnce(t *testing.T) {
 					t.Fatalf("unexpected bundle contents: %v", bundle.File)
 				}
 				lock := release.DefaultRuntimeLock()
-				cached := filepath.Join(os.Getenv("GOPATH"), "bin", "gdspx"+lock.RuntimeVersion+"_"+spec.CacheSuffix)
+				cached := spec.TemplatePath(spxpath.WorktreeBin(root), lock.RuntimeVersion)
 				if content, err := os.ReadFile(cached); err != nil || string(content) != spec.ReleaseTemplate {
 					t.Fatalf("selected Web template = %q, %v", content, err)
 				}

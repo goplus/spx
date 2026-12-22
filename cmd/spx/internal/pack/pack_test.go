@@ -574,7 +574,7 @@ func TestPackProjectChecksSourceChildrenInBracketedFolder(t *testing.T) {
 
 func TestCollectProjectEntriesSkipsBuildMetadataAndOutputAliases(t *testing.T) {
 	rootDir := t.TempDir()
-	for _, name := range []string{".git", "project/generated.go", "assets/project/cache", "assets/.git/config", "assets/keep.png", "assets/keep.png.import", ".temp/keep", "go.sum", "xgo_autogen.go", "nested/go.sum", "nested/keep.txt", "archive.zip"} {
+	for _, name := range []string{".git", "project/generated.go", "assets/project/cache", "assets/.git/config", "assets/keep.png", "assets/keep.png.import", ".temp/keep", ".gdspx_web_server.pid", "go.sum", "xgo_autogen.go", "nested/go.sum", "nested/keep.txt", "archive.zip"} {
 		writeTestFile(t, filepath.Join(rootDir, name), name)
 	}
 	output := filepath.Join(rootDir, "archive.zip")

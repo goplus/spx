@@ -17,13 +17,10 @@
 package runtimecmd
 
 import (
-	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/goplus/spx/v4/internal/base/fileutil"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
-	"github.com/goplus/spx/v4/internal/release"
 )
 
 const (
@@ -31,66 +28,39 @@ const (
 	runtimeWorkspaceProjectName = "spx-runtime"
 )
 
-type runtimeWorkspace struct {
-	repoRoot   string
-	workDir    string
-	goBinDir   string
-	version    string
-	outputPack string
-}
-
-func runRepoSPXCommand(runner shared.ScriptRunner, projectDir string, args ...string) error {
-	commandArgs := append([]string{"run", "./cmd/spx"}, args...)
-	commandArgs = append(commandArgs, "--path", projectDir)
-	return runner.RunCommand(runner.RepoRootDir(), "go", commandArgs...)
-}
-
-func prepareRuntimeWorkspace(repoRoot string, includeRuntimeExtension bool) (runtimeWorkspace, func(), error) {
-	version := release.DefaultRuntimeLock().RuntimeVersion
-	goPath, err := shared.EnsureGoPath()
+// runExport owns the temporary SPX project until publish has consumed its output.
+func runExport(runner shared.ScriptRunner, command string, publish func(buildDir, binDir string) error, flags ...string) error {
+	root := runner.RepoRootDir()
+	binDir, err := shared.ResolveBinDir(root)
 	if err != nil {
-		return runtimeWorkspace{}, nil, err
+		return err
 	}
-
-	tempRoot := filepath.Join(repoRoot, ".tmp")
-	if err := os.MkdirAll(tempRoot, 0o755); err != nil {
-		return runtimeWorkspace{}, nil, err
+	tempDir := filepath.Join(root, ".tmp")
+	if err := os.MkdirAll(tempDir, 0o755); err != nil {
+		return err
 	}
-	workspaceRoot, err := os.MkdirTemp(tempRoot, "runtime-workspace-*")
+	workspace, err := os.MkdirTemp(tempDir, "runtime-workspace-*")
 	if err != nil {
-		return runtimeWorkspace{}, nil, err
+		return err
 	}
-	cleanup := func() { _ = os.RemoveAll(workspaceRoot) }
-	complete := false
-	defer func() {
-		if !complete {
-			cleanup()
-		}
-	}()
+	defer os.RemoveAll(workspace)
 
-	workDir := filepath.Join(workspaceRoot, runtimeWorkspaceProjectName)
-	for _, directory := range []string{filepath.Join(workDir, "assets"), filepath.Join(goPath, "bin")} {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			return runtimeWorkspace{}, nil, err
+	project := filepath.Join(workspace, runtimeWorkspaceProjectName)
+	assets := filepath.Join(project, "assets")
+	for _, dir := range []string{assets, binDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(workDir, "assets", "index.json"), []byte(runtimeIndexJSON), 0o644); err != nil {
-		return runtimeWorkspace{}, nil, err
+	if err := os.WriteFile(filepath.Join(assets, "index.json"), []byte(runtimeIndexJSON), 0o644); err != nil {
+		return err
 	}
-	if err := os.WriteFile(filepath.Join(workDir, "main.spx"), nil, 0o644); err != nil {
-		return runtimeWorkspace{}, nil, err
+	if err := os.WriteFile(filepath.Join(project, "main.spx"), nil, 0o644); err != nil {
+		return err
 	}
-	if includeRuntimeExtension {
-		src := filepath.Join(repoRoot, "cmd", "spx", "template", "project", "runtime.gdextension.txt")
-		dst := filepath.Join(goPath, "bin", "runtime.gdextension")
-		if err := fileutil.CopyFile(src, dst); err != nil {
-			return runtimeWorkspace{}, nil, err
-		}
+	args := []string{"run", "./cmd/spx", command, "--path", project}
+	if err := runner.RunCommand(root, "go", append(args, flags...)...); err != nil {
+		return err
 	}
-
-	complete = true
-	return runtimeWorkspace{
-		repoRoot: repoRoot, workDir: workDir, goBinDir: filepath.Join(goPath, "bin"), version: version,
-		outputPack: filepath.Join(goPath, "bin", fmt.Sprintf("gdspxrt%s.pck", version)),
-	}, cleanup, nil
+	return publish(filepath.Join(project, "project", ".builds"), binDir)
 }

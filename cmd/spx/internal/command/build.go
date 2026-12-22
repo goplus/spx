@@ -39,7 +39,7 @@ func (cmd *CmdTool) buildWasm() error {
 	output := filepath.Join(cmd.WebDir, "ispx.wasm")
 	logDebugf("Building WebAssembly binary: %s", output)
 	opts := util.CommandOptions{Dir: cmd.GoDir, Env: []string{"GOOS=js", "GOARCH=wasm"}}
-	args := cmd.Args.withBuildTags("build")
+	args := cmd.Args.WithBuildTags("build")
 	if err := util.ExecCommand(opts, "go", append(args, "-o", output)...); err != nil {
 		return fmt.Errorf("webassembly build failed: %w", err)
 	}
@@ -62,7 +62,7 @@ func (cmd *CmdTool) buildTinyGo() error {
 	}
 	outputPath := filepath.Join(tinyGoBuildDir, "golib.o")
 
-	args := cmd.Args.withBuildTags(
+	args := cmd.Args.WithBuildTags(
 		"build",
 		"-o", outputPath,
 		"-target="+target,
@@ -96,9 +96,9 @@ func (cmd *CmdTool) buildSharedLibrary() error {
 	}
 
 	var hostLibrary string
-	args := cmd.Args.withBuildTags("build", "-buildmode=c-shared")
+	args := cmd.Args.WithBuildTags("build", "-buildmode=c-shared")
 	for _, arch := range archs {
-		output := filepath.Join(cmd.ProjectDir, "lib", libraryFileName(envName, goos, arch))
+		output := filepath.Join(cmd.ProjectDir, "lib", libraryFileName(engineName, goos, arch))
 		opts := util.CommandOptions{Dir: cmd.GoDir, Env: []string{"CGO_ENABLED=1", "GOARCH=" + arch}}
 		logDebugf("Building shared library for %s: %s", arch, output)
 		if err := util.ExecCommand(opts, "go", append(args, "-o", output)...); err != nil {
@@ -117,7 +117,7 @@ func (cmd *CmdTool) buildSharedLibrary() error {
 
 // generateGo moves the XGo output into the generated project before the final tidy.
 func (cmd *CmdTool) generateGo() error {
-	args := cmd.Args.withBuildTags("go")
+	args := cmd.Args.WithBuildTags("go")
 	if err := util.ExecCommand(util.CommandOptions{Dir: cmd.TargetDir}, "xgo", args...); err != nil {
 		return fmt.Errorf("code generation failed using xgo CLI: %w", err)
 	}

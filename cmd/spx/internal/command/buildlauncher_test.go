@@ -89,8 +89,8 @@ func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 	if got, err := os.ReadFile(output); err != nil || string(got) != "launcher" {
 		t.Fatalf("output = %q, err = %v", got, err)
 	}
-	if cmd.ProjectDir != "" || cmd.CmdPath != "" || cmd.LibPath != "" {
-		t.Fatalf("legacy setup ran: project=%q cmd=%q lib=%q", cmd.ProjectDir, cmd.CmdPath, cmd.LibPath)
+	if cmd.ProjectDir != "" || cmd.EditorPath != "" || cmd.LibPath != "" {
+		t.Fatalf("legacy setup ran: project=%q cmd=%q lib=%q", cmd.ProjectDir, cmd.EditorPath, cmd.LibPath)
 	}
 }
 

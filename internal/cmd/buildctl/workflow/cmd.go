@@ -17,21 +17,23 @@
 package workflow
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/engine"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/runtimecmd"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
-	toolpkg "github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
+	"github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
+	"github.com/goplus/spx/v4/internal/release"
+	"github.com/goplus/spx/v4/internal/webserver"
 )
-
-var osStderr = os.Stderr
-
-var errUsage = shared.ErrUsage
 
 type BuildConfig struct {
 	Target          string
@@ -39,42 +41,62 @@ type BuildConfig struct {
 	WebLinkOptimize *bool // nil inherits the SPX module profile.
 }
 
-type workflowRunDemoConfig struct {
+type demoOptions struct {
 	demoIndex int
 	mode      string
 	port      int
 	movie     string
 }
 
-type workflowInstallAPKConfig struct {
-	projectDir string
-}
-
-var defaultInstallAPKProjectDir = filepath.Join("tutorial", "00-Hello")
+const (
+	defaultAPKProjectDir      = "tutorial/00-Hello"
+	defaultTemplateProjectDir = "cmd/spx/template/project"
+)
 
 func Run(args []string) error {
+	run, err := parseCommand(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	root, err := shared.FindRepoRoot()
+	if err != nil {
+		return err
+	}
+	return run(shared.CommandRunner{RepoRoot: root})
+}
+
+func parseCommand(args []string) (func(shared.WorkflowRunner) error, error) {
 	if len(args) == 0 {
 		printWorkflowUsage()
-		return errUsage
+		return nil, shared.ErrUsage
 	}
-
-	switch args[0] {
+	name, args := args[0], args[1:]
+	command := "workflow " + name
+	switch name {
 	case "install-apk":
-		return runWorkflowInstallAPK(args[1:])
-	case "list-demos":
-		return runWorkflowListDemos(args[1:])
+		dir, err := parseProjectDir(command, args, "project-dir", defaultAPKProjectDir, "project directory used for exportapk --install")
+		return dir.installAPK, err
 	case "open-template-editor":
-		return runWorkflowOpenTemplateEditor(args[1:])
+		dir, err := parseProjectDir(command, args, "template-dir", defaultTemplateProjectDir, "template project directory to open in the editor")
+		return dir.openTemplateEditor, err
 	case "run-demo":
-		return runWorkflowRunDemo(args[1:])
+		demo, err := parseDemoArgs(args)
+		return demo.run, err
+	case "list-demos":
+		return listDemos, shared.ParseNoArgs(command, args, os.Stderr)
 	case "stop-web":
-		return runWorkflowStopWeb(args[1:])
+		fs := flag.NewFlagSet(command, flag.ContinueOnError)
+		all := fs.Bool("all", false, "stop Web previews across all worktrees")
+		return func(r shared.WorkflowRunner) error { return r.StopWebServers(*all) }, shared.ParseFlags(fs, args)
 	case "help", "-h", "--help":
 		printWorkflowUsage()
-		return nil
+		return nil, flag.ErrHelp
 	default:
 		printWorkflowUsage()
-		return fmt.Errorf("unknown workflow command %q", args[0])
+		return nil, fmt.Errorf("unknown workflow command %q", name)
 	}
 }
 
@@ -85,19 +107,19 @@ func Build(cfg BuildConfig, runner shared.ScriptRunner) error {
 	}
 	switch cfg.Target {
 	case "dev":
-		return buildDevWorkflow(cfg, runner)
+		return buildDev(cfg, runner)
 	case "editor":
 		return engine.BuildEngine(engine.BuildConfig{Target: "editor"}, runner.RepoRootDir())
 	case "android", "ios":
 		return engine.BuildEngine(engine.BuildConfig{Target: "template", Platform: cfg.Target}, runner.RepoRootDir())
 	case "desktop", "web":
-		if err := toolpkg.InstallTools(toolpkg.InstallConfig{}, runner); err != nil {
+		if err := tool.InstallTools(tool.InstallConfig{}, runner); err != nil {
 			return err
 		}
 		if cfg.Target == "web" {
-			return buildWebWorkflow(cfg, runner)
+			return buildWeb(cfg, runner)
 		}
-		return buildHostRuntimeWorkflow(runner)
+		return buildHostRuntime(runner)
 	default:
 		return fmt.Errorf("unsupported build target: %s", cfg.Target)
 	}
@@ -107,10 +129,8 @@ func Build(cfg BuildConfig, runner shared.ScriptRunner) error {
 func NormalizeBuildConfig(cfg BuildConfig) (BuildConfig, error) {
 	switch cfg.Target {
 	case "dev", "web":
-		if cfg.Mode == "" {
-			cfg.Mode = "normal"
-		}
-		if err := shared.ValidateWebMode(cfg.Mode); err != nil {
+		cfg.Mode = cmp.Or(cfg.Mode, webmode.Normal)
+		if err := webmode.Validate(cfg.Mode); err != nil {
 			return BuildConfig{}, err
 		}
 	case "editor", "desktop", "android", "ios":
@@ -127,191 +147,57 @@ func NormalizeBuildConfig(cfg BuildConfig) (BuildConfig, error) {
 }
 
 func printWorkflowUsage() {
-	fmt.Fprintln(osStderr, "Usage: buildctl workflow <install-apk|list-demos|open-template-editor|run-demo|stop-web> [options]")
-	fmt.Fprintln(osStderr)
-	fmt.Fprintln(osStderr, "Commands:")
-	fmt.Fprintln(osStderr, "  install-apk  Export and install an Android APK for a project")
-	fmt.Fprintln(osStderr, "  list-demos Print tutorial demo directories with their indexes")
-	fmt.Fprintln(osStderr, "  open-template-editor  Open the template project directly in the Godot editor")
-	fmt.Fprintln(osStderr, "  run-demo   Run a tutorial demo in local/native/web modes")
-	fmt.Fprintln(osStderr, "  stop-web   Stop local gdspx web server processes")
+	fmt.Fprintln(os.Stderr, `Usage: buildctl workflow <install-apk|list-demos|open-template-editor|run-demo|stop-web> [options]
+
+Commands:
+  install-apk           Export and install an Android APK for a project
+  list-demos            Print tutorial demo directories with their indexes
+  open-template-editor  Open the template project directly in the Godot editor
+  run-demo              Run a tutorial demo in local/native/web modes
+  stop-web              Stop Web previews in this worktree (--all for every worktree)`)
 }
 
-func runWorkflowInstallAPK(args []string) error {
-	cfg, err := parseWorkflowInstallAPKArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
+type projectDir string
 
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
+func parseProjectDir(command string, args []string, option, defaultDir, description string) (projectDir, error) {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	dir := fs.String(option, defaultDir, description)
+	if err := shared.ParseFlags(fs, args); err != nil {
+		return "", err
 	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return installAPKWorkflow(cfg, runner)
+	if *dir == "" {
+		return "", fmt.Errorf("--%s must not be empty", option)
+	}
+	return projectDir(*dir), nil
 }
 
-func runWorkflowListDemos(args []string) error {
-	if err := shared.ParseNoArgs("workflow list-demos", "Usage: buildctl workflow list-demos", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return listDemosWorkflow(runner)
-}
-
-func runWorkflowOpenTemplateEditor(args []string) error {
-	cfg, err := parseWorkflowOpenTemplateEditorArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return openTemplateEditorWorkflow(cfg, runner)
-}
-
-func parseWorkflowInstallAPKArgs(args []string) (workflowInstallAPKConfig, error) {
-	cfg := workflowInstallAPKConfig{projectDir: defaultInstallAPKProjectDir}
-
-	fs := flag.NewFlagSet("workflow install-apk", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
-	fs.StringVar(&cfg.projectDir, "project-dir", cfg.projectDir, "project directory used for exportapk --install")
-	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl workflow install-apk [--project-dir tutorial/00-Hello]")
-	}
-
-	if err := fs.Parse(args); err != nil {
-		return workflowInstallAPKConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return workflowInstallAPKConfig{}, errUsage
-	}
-	if cfg.projectDir == "" {
-		return workflowInstallAPKConfig{}, errors.New("--project-dir must not be empty")
-	}
-	return cfg, nil
-}
-
-func parseWorkflowOpenTemplateEditorArgs(args []string) (workflowOpenTemplateEditorConfig, error) {
-	cfg := workflowOpenTemplateEditorConfig{
-		templateDir: defaultTemplateProjectDir,
-	}
-
-	fs := flag.NewFlagSet("workflow open-template-editor", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
-	fs.StringVar(&cfg.templateDir, "template-dir", cfg.templateDir, "template project directory to open in the editor")
-	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl workflow open-template-editor [--template-dir cmd/spx/template/project]")
-	}
-
-	if err := fs.Parse(args); err != nil {
-		return workflowOpenTemplateEditorConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return workflowOpenTemplateEditorConfig{}, errUsage
-	}
-	if cfg.templateDir == "" {
-		return workflowOpenTemplateEditorConfig{}, errors.New("--template-dir must not be empty")
-	}
-	return cfg, nil
-}
-
-func runWorkflowRunDemo(args []string) error {
-	cfg, err := parseWorkflowRunDemoArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return runDemoWorkflow(cfg, runner)
-}
-
-func parseWorkflowRunDemoArgs(args []string) (workflowRunDemoConfig, error) {
-	cfg := workflowRunDemoConfig{
-		mode:  "run",
-		port:  8106,
-		movie: "false",
-	}
+func parseDemoArgs(args []string) (demoOptions, error) {
+	var cfg demoOptions
 
 	fs := flag.NewFlagSet("workflow run-demo", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
 	fs.IntVar(&cfg.demoIndex, "demo-index", 0, "1-based index under tutorial/")
-	fs.StringVar(&cfg.mode, "mode", cfg.mode, "demo mode: editor, run, runnative, rune, or web")
-	fs.IntVar(&cfg.port, "port", cfg.port, "server port for the web demo")
-	fs.StringVar(&cfg.movie, "movie", cfg.movie, "movie flag passed through to spx native/editor modes")
+	fs.StringVar(&cfg.mode, "mode", "run", "demo mode: editor, run, runnative, rune, or web")
+	webserver.RegisterPort(fs, &cfg.port)
+	fs.StringVar(&cfg.movie, "movie", "false", "movie flag passed through to spx native/editor modes")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web] [--port 8106] [--movie false]")
+		fmt.Fprintln(fs.Output(), "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web] [--port 8106] [--movie false]")
 	}
 
-	if err := fs.Parse(args); err != nil {
-		return workflowRunDemoConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return workflowRunDemoConfig{}, errUsage
+	if err := shared.ParseFlags(fs, args); err != nil {
+		return demoOptions{}, err
 	}
 	if cfg.demoIndex <= 0 {
-		return workflowRunDemoConfig{}, errors.New("--demo-index must be greater than 0")
+		return demoOptions{}, errors.New("--demo-index must be greater than 0")
 	}
 	switch cfg.mode {
 	case "editor", "run", "runnative", "rune", "web":
 	default:
-		return workflowRunDemoConfig{}, fmt.Errorf("unsupported demo mode: %s", cfg.mode)
-	}
-	if cfg.port <= 0 {
-		return workflowRunDemoConfig{}, errors.New("--port must be greater than 0")
+		return demoOptions{}, fmt.Errorf("unsupported demo mode: %s", cfg.mode)
 	}
 	return cfg, nil
 }
 
-func runWorkflowStopWeb(args []string) error {
-	if err := shared.ParseNoArgs("workflow stop-web", "Usage: buildctl workflow stop-web", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return stopWebWorkflow(runner)
-}
-
-func buildWebWorkflow(cfg BuildConfig, runner shared.ScriptRunner) error {
+func buildWeb(cfg BuildConfig, runner shared.ScriptRunner) error {
 	if err := engine.BuildEngine(engine.BuildConfig{
 		Target:          "template",
 		Platform:        "web",
@@ -320,118 +206,132 @@ func buildWebWorkflow(cfg BuildConfig, runner shared.ScriptRunner) error {
 	}, runner.RepoRootDir()); err != nil {
 		return err
 	}
-	return runtimecmd.ExportWebTemplateRuntime(cfg.Mode, runner)
+	return runtimecmd.ExportWebTemplate(cfg.Mode, runner)
 }
 
-func buildHostRuntimeWorkflow(runner shared.ScriptRunner) error {
+func buildHostRuntime(runner shared.ScriptRunner) error {
 	if err := engine.BuildEngine(engine.BuildConfig{Target: "template"}, runner.RepoRootDir()); err != nil {
 		return err
 	}
-	return runtimecmd.ExportPackRuntime(runner)
+	return runtimecmd.ExportPack(runner)
 }
 
-func buildDevWorkflow(cfg BuildConfig, runner shared.ScriptRunner) error {
-	printWorkflowStep(1, 4, "Build host editor and test SPX module")
+func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
+	printWorkflowStep(1, "Build host editor and test SPX module")
 	if err := engine.BuildEngine(engine.BuildConfig{Target: "editor", TestModule: true}, runner.RepoRootDir()); err != nil {
 		return err
 	}
 
-	printWorkflowStep(2, 4, "Build host runtime template and export pack")
-	if err := buildHostRuntimeWorkflow(runner); err != nil {
+	printWorkflowStep(2, "Build host runtime template and export pack")
+	if err := buildHostRuntime(runner); err != nil {
 		return err
 	}
 
-	printWorkflowStep(3, 4, "Build web template and export assets")
-	if err := buildWebWorkflow(cfg, runner); err != nil {
+	printWorkflowStep(3, "Build web template and export assets")
+	if err := buildWeb(cfg, runner); err != nil {
 		return err
 	}
 
-	printWorkflowStep(4, 4, "Install spx toolchain and web runtime")
-	if err := toolpkg.InstallTools(toolpkg.InstallConfig{Web: true}, runner); err != nil {
+	printWorkflowStep(4, "Install spx toolchain and web runtime")
+	if err := tool.InstallTools(tool.InstallConfig{Web: true}, runner); err != nil {
 		return err
 	}
 
-	fmt.Fprintln(os.Stdout, "Build complete. Run a demo with: make run DEMO_INDEX=N")
+	fmt.Println("Build complete. Run a demo with: make run DEMO_INDEX=N")
 	return nil
 }
 
-func listDemosWorkflow(runner shared.WorkflowRunner) error {
+func listDemos(runner shared.WorkflowRunner) error {
 	demos, err := runner.ListDemoDirs()
 	if err != nil {
 		return err
 	}
 	for i, demo := range demos {
-		fmt.Fprintf(os.Stdout, "%d: %s\n", i+1, demo)
+		fmt.Printf("%d: %s\n", i+1, demo)
 	}
 	return nil
 }
 
-func runDemoWorkflow(cfg workflowRunDemoConfig, runner shared.WorkflowRunner) error {
+func (cfg demoOptions) run(runner shared.WorkflowRunner) error {
 	demos, err := runner.ListDemoDirs()
 	if err != nil {
 		return err
 	}
-	if cfg.demoIndex > len(demos) {
+	if cfg.demoIndex < 1 || cfg.demoIndex > len(demos) {
 		return fmt.Errorf("demo-index %d out of range (have %d demos)", cfg.demoIndex, len(demos))
 	}
 
 	demo := demos[cfg.demoIndex-1]
-	movieArg := fmt.Sprintf("-movie=%s", cfg.movie)
-
-	switch cfg.mode {
-	case "editor":
-		fmt.Fprintf(os.Stdout, "Opening editor for demo #%d: %s\n", cfg.demoIndex, demo)
-		return runner.RunCommand(demo, "spx", "editor", movieArg)
-	case "run":
-		fmt.Fprintf(os.Stdout, "Running demo #%d: %s\n", cfg.demoIndex, demo)
-		return runner.RunCommand(demo, "spx", "run", movieArg)
-	case "runnative":
-		fmt.Fprintf(os.Stdout, "Running native demo #%d: %s\n", cfg.demoIndex, demo)
-		return runner.RunCommand(demo, "spx", "runnative", movieArg)
-	case "rune":
-		fmt.Fprintf(os.Stdout, "Running editor demo #%d: %s\n", cfg.demoIndex, demo)
-		return runner.RunCommand(demo, "spx", "rune", movieArg)
-	case "web":
-		fmt.Fprintf(os.Stdout, "Running web demo #%d: %s\n", cfg.demoIndex, demo)
-		if err := runtimecmd.BuildWasmRuntime(runtimecmd.BuildWasmConfig{}, runner); err != nil {
-			return err
+	fmt.Printf("Demo #%d (%s): %s\n", cfg.demoIndex, cfg.mode, demo)
+	args := []string{cfg.mode, "-movie=" + cfg.movie}
+	if cfg.mode == "web" {
+		args = []string{"runweb"}
+		if cfg.port != 0 {
+			args = append(args, "--port", strconv.Itoa(cfg.port))
 		}
-		return runner.RunCommand(demo, "spx", "runweb", fmt.Sprintf("-serveraddr=:%d", cfg.port))
-	default:
-		return fmt.Errorf("unsupported demo mode: %s", cfg.mode)
 	}
+	return runInstalled(runner, demo, "spx", args...)
 }
 
-func stopWebWorkflow(runner shared.WorkflowRunner) error {
-	fmt.Fprintln(os.Stdout, "Stopping running processes...")
-	if err := runner.StopWebServers(); err != nil {
+// Installed tools must never fall through to a different worktree on PATH.
+func runInstalled(runner shared.ScriptRunner, dir, name string, args ...string) error {
+	bin, err := shared.ResolveBinDir(runner.RepoRootDir())
+	if err != nil {
 		return err
 	}
-	fmt.Fprintln(os.Stdout, "Processes stopped.")
-	return nil
+	err = runner.RunCommand(dir, spxpath.Executable(bin, name), args...)
+	if errors.Is(err, os.ErrNotExist) {
+		target := "setup"
+		if len(args) > 0 && args[0] == "runweb" {
+			target = "setup-web"
+		}
+		return fmt.Errorf("%w (run make %s)", err, target)
+	}
+	return err
 }
 
-func installAPKWorkflow(cfg workflowInstallAPKConfig, runner shared.WorkflowRunner) error {
-	projectDir := cfg.projectDir
-	if projectDir == "" {
-		projectDir = defaultInstallAPKProjectDir
+func (dir projectDir) resolve(root string) (string, error) {
+	path := string(dir)
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(root, path)
 	}
-	if !filepath.IsAbs(projectDir) {
-		projectDir = filepath.Join(runner.RepoRootDir(), projectDir)
-	}
-	projectDir = filepath.Clean(projectDir)
-
-	info, err := os.Stat(projectDir)
+	path = filepath.Clean(path)
+	info, err := os.Stat(path)
 	if err != nil {
-		return fmt.Errorf("project directory %s: %w", projectDir, err)
+		return "", fmt.Errorf("project directory %s: %w", path, err)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("project directory is not a directory: %s", projectDir)
+		return "", fmt.Errorf("project directory is not a directory: %s", path)
 	}
-
-	return runner.RunCommand(filepath.Join("cmd", "spx"), "go", "run", ".", "exportapk", "--install", "--path", projectDir)
+	return path, nil
 }
 
-func printWorkflowStep(step, total int, label string) {
-	fmt.Fprintf(os.Stdout, "Step %d/%d: %s\n", step, total, label)
+func (dir projectDir) installAPK(runner shared.WorkflowRunner) error {
+	project, err := dir.resolve(runner.RepoRootDir())
+	if err != nil {
+		return err
+	}
+	return runner.RunCommand(filepath.Join("cmd", "spx"), "go", "run", ".", "exportapk", "--install", "--path", project)
+}
+
+func (dir projectDir) openTemplateEditor(runner shared.WorkflowRunner) error {
+	root := runner.RepoRootDir()
+	project, err := dir.resolve(root)
+	if err != nil {
+		return fmt.Errorf("template %w", err)
+	}
+	path := filepath.Join(project, "project.godot")
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("template project directory must contain project.godot: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("template project path contains a directory named project.godot: %s", path)
+	}
+	fmt.Println("Opening template project directly:", project)
+	return runInstalled(runner, root, "gdspx"+release.DefaultRuntimeLock().RuntimeVersion, "--path", project, "--editor", "--recovery-mode")
+}
+
+func printWorkflowStep(step int, label string) {
+	fmt.Printf("Step %d/4: %s\n", step, label)
 }

@@ -71,7 +71,7 @@ Application follows this order: fonts and runtime/physics settings → sprite pr
 
 ### Runtime assets and sprite layouts
 
-CLI and `launchpack` share the `RuntimeNames` naming contract and complete-set `Assets.ValidateFiles` checks. Interpreted execution selects Engine, adjacent PCK and bridge for the actual host. Legacy installation search prefers embedded assets, then GOPATH/bin and the executable directory, accepting the first complete directory without mixing files across directories. Source mode may build its bridge in a separate directory; published and explicit-manifest acquisition retain their version, hash and use-lease checks.
+CLI and `launchpack` share the `RuntimeNames` naming contract and complete-set `Assets.ValidateFiles` checks. Interpreted execution selects Engine, adjacent PCK and bridge for the actual host. The CLI uses embedded assets when available. Otherwise it requires a complete runtime in the directory of the resolved executable or the absolute directory selected by `SPX_BIN`. Source mode may build its bridge in a separate directory; published and explicit-manifest acquisition retain their version, hash and use-lease checks.
 
 Historical installations have no bridge-version metadata. Co-location and selected file names do not prove binary version identity. An incomplete directory may fall through to a later complete one; mismatched Engine/PCK version names and wrong-platform bridge names are rejected. Legacy CLI now also requires regular non-symlink files; installations assembled with file symlinks are no longer accepted.
 

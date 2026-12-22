@@ -35,17 +35,42 @@ import (
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 )
 
-func TestRunCmdRejectsEmptyGOPATH(t *testing.T) {
+func TestRunCmdBinDir(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
 	t.Setenv("GOPATH", "")
 	saved := build.Default.GOPATH
 	t.Cleanup(func() { build.Default.GOPATH = saved })
 	build.Default.GOPATH = ""
-	setTestCommandLine(t, "spx", "build")
-
-	cmd := &CmdTool{}
-	err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
-	if err == nil || !strings.Contains(err.Error(), "GOPATH is empty") {
-		t.Fatalf("RunCmd with no GOPATH = %v", err)
+	t.Setenv("GOBIN", t.TempDir())
+	custom := filepath.Join(t.TempDir(), "custom bin")
+	for _, tt := range []struct{ name, override, want string }{
+		{"installed", "", filepath.Dir(executable)},
+		{"explicit", custom, custom},
+		{"relative", "bin", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("SPX_BIN", tt.override)
+			setTestCommandLine(t, "spx", "help")
+			cmd := &CmdTool{}
+			err := cmd.RunCmd("spx", ".spx", "test", embed.FS{}, "", "project")
+			if tt.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "SPX_BIN") {
+					t.Fatalf("invalid SPX_BIN error = %v", err)
+				}
+				return
+			}
+			if err != nil || cmd.BinDir != tt.want {
+				t.Fatalf("bin dir = %q, %v, want %q", cmd.BinDir, err, tt.want)
+			}
+		})
 	}
 }
 
@@ -290,7 +315,7 @@ fi
 					GoDir:      filepath.Join(projectRoot, ".generated", "engine", "go"),
 					WebDir:     filepath.Join(projectRoot, "custom web"),
 					LibPath:    "stale-library",
-					CmdPath:    filepath.Join(binDir, "godot"),
+					EditorPath: filepath.Join(binDir, "godot"),
 					Args: ExtraArgs{
 						Tags: tags,
 						Arch: arch,
@@ -511,7 +536,7 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 				writeSPXRepoMarker(t, root)
 			}
 			project := filepath.Join(root, "source project")
-			binDir := filepath.Join(root, "gopath", "bin")
+			binDir := filepath.Join(root, ".spx", "bin")
 			logPath := filepath.Join(root, "commands.log")
 			for _, dir := range []string{filepath.Join(project, "assets"), binDir} {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -522,6 +547,9 @@ func TestRunCmdBuildsOnceBeforeImportAndAction(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(project, name), []byte("{}"), 0o644); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if tt.command == "exporttemplateweb" {
+				writeCommandTestFile(t, filepath.Join(binDir, "gdspxtest_webpack.zip"), "template")
 			}
 			if tt.cache {
 				writeProjectImportCache(t, filepath.Join(project, "project"))
@@ -558,7 +586,7 @@ fi
 				}
 			}
 			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			t.Setenv("GOPATH", filepath.Dir(binDir))
+			t.Setenv("SPX_BIN", binDir)
 			t.Setenv(projectImportTimeoutEnvVar, "0")
 			t.Setenv("SPX_TEST_ORDER_LOG", logPath)
 			t.Setenv("SPX_TEST_ORDER_FAIL", tt.failure)
@@ -925,7 +953,7 @@ func TestEngineCommandsUseGeneratedProjectDirectory(t *testing.T) {
 				"godot": `printf '%s\000' "$PWD" "$@" > "$SPX_TEST_ENGINE_LOG"`,
 			})
 			setTestCommandLine(t, "spx", command, "--path", root)
-			cmd := CmdTool{CmdPath: filepath.Join(bin, "godot")}
+			cmd := CmdTool{EditorPath: filepath.Join(bin, "godot")}
 			help := cmd.initializeFlags()
 			if err := cmd.parseCommandLineArgs(help); err != nil {
 				t.Fatal(err)

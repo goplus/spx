@@ -19,5 +19,5 @@ package shared
 type WorkflowRunner interface {
 	ScriptRunner
 	ListDemoDirs() ([]string, error)
-	StopWebServers() error
+	StopWebServers(all bool) error
 }

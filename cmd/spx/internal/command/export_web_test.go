@@ -26,8 +26,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
+
+	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 )
 
 //go:embed template/project/* template/project/.godot/* template/platform/web/* template/platform/webnormal/* template/platform/webminigame/game.json template/platform/webminiprogram/*
@@ -43,9 +45,51 @@ var webExportModes = []struct {
 	mode   string
 	export func(*CmdTool) error
 }{
-	{webNormalMode, (*CmdTool).ExportWeb},
-	{webMinigameMode, (*CmdTool).ExportMinigame},
-	{webMiniprogramMode, (*CmdTool).ExportMiniprogram},
+	{webmode.Normal, (*CmdTool).ExportWeb},
+	{webmode.Minigame, (*CmdTool).ExportMinigame},
+	{webmode.Miniprogram, (*CmdTool).ExportMiniprogram},
+}
+
+func TestConfigureWebTemplateEditsOnlyWebDebugPreset(t *testing.T) {
+	const presets = "[preset.0]\r\nname=\"Android\"\r\n[preset.0.options]\r\ncustom_template/debug=\"mobile\"\r\n" +
+		"[preset.4]\r\nname = \"Web\"\r\n[preset.4.options]\r\n  custom_template/debug = \"old\"  \r\ncustom_template/release=\"release\"\r\n"
+	for _, tt := range []struct{ mode, suffix string }{
+		{"", "pack"}, {"none", "pack"}, {"normal", "pack"}, {"minigame", "minigame"}, {"miniprogram", "miniprogram"},
+	} {
+		t.Run(tt.mode, func(t *testing.T) {
+			cmd := &CmdTool{BinDir: filepath.Join(t.TempDir(), "SPX bin"), Version: "test", ProjectDir: t.TempDir()}
+			cmd.Args.Mode = tt.mode
+			template := filepath.Join(cmd.BinDir, "gdspxtest_web"+tt.suffix+".zip")
+			path := filepath.Join(cmd.ProjectDir, "export_presets.cfg")
+			writeCommandTestFile(t, template, "template")
+			writeCommandTestFile(t, path, presets)
+			if err := cmd.configureWebTemplate(); err != nil {
+				t.Fatal(err)
+			}
+			want := strings.Replace(presets, "old", filepath.ToSlash(template), 1)
+			if got := readTestFile(t, path); got != want {
+				t.Fatalf("updated presets = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestExportTemplateWebRequiresLocalTemplateAndPreset(t *testing.T) {
+	cmd := &CmdTool{BinDir: t.TempDir(), Version: "test", ProjectDir: t.TempDir()}
+	path := filepath.Join(cmd.ProjectDir, "export_presets.cfg")
+	const other = "[preset.0]\nname=\"Linux\"\n[preset.0.options]\ncustom_template/debug=\"\"\n"
+	writeCommandTestFile(t, path, other)
+	template := filepath.Join(cmd.BinDir, "gdspxtest_webpack.zip")
+	if err := cmd.ExportTemplateWeb(); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), template) {
+		t.Fatalf("missing local template error = %v", err)
+	}
+	writeCommandTestFile(t, template, "template")
+	if err := cmd.ExportTemplateWeb(); err == nil || !strings.Contains(err.Error(), "missing Web preset option") {
+		t.Fatalf("missing Web preset error = %v", err)
+	}
+	if got := readTestFile(t, path); got != other {
+		t.Fatalf("unrelated preset changed to %q", got)
+	}
 }
 
 func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
@@ -66,13 +110,12 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	writeCommandTestFile(t, "assets/index.json", "{}\n")
 	writeCommandTestFile(t, "project/.builds/web/old.txt", "stale web file")
 
-	goPath := t.TempDir()
-	binDir := filepath.Join(goPath, "bin")
+	binDir := t.TempDir()
 	runtimeDir := filepath.Join(binDir, "gdspxrttest_webnormal")
 	writeWebEngine(t, runtimeDir, "<html>runtime</html>")
 	writeWebInterpreter(t, binDir)
 	t.Setenv("PATH", t.TempDir()) // An installed Web runtime needs no Go toolchain.
-	t.Setenv("GOPATH", goPath)
+	t.Setenv("SPX_BIN", binDir)
 	t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
 
 	setTestCommandLine(t, "spx", "exportweb", "--path", projectRoot)
@@ -149,7 +192,7 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 		t.Run(pathKind, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			before := workingDirectory(t)
-			cmd := newWebExportFixture(t, webNormalMode)
+			cmd := newWebExportFixture(t, webmode.Normal)
 			projectRoot := cmd.TargetDir
 			wantFiles := map[string]string{
 				"main.spx":          "onStart => {}\n",
@@ -167,7 +210,7 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 			if pathKind == "relative" {
 				projectPath = filepath.Base(projectLink)
 			}
-			t.Setenv("GOPATH", filepath.Dir(cmd.GoBinPath))
+			t.Setenv("SPX_BIN", cmd.BinDir)
 			t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
 			setTestCommandLine(t, "spx", "exportweb", "--path", projectPath)
 
@@ -209,11 +252,11 @@ func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 }
 
 func TestWebRuntimeCopiesInstalledWasm(t *testing.T) {
-	for _, mode := range []string{webNormalMode, webMinigameMode, webMiniprogramMode} {
+	for _, mode := range []string{webmode.Normal, webmode.Minigame, webmode.Miniprogram} {
 		for _, sibling := range []string{"absent", "stale", "invalid"} {
 			t.Run(mode+"/"+sibling, func(t *testing.T) {
-				cmd := CmdTool{GoBinPath: t.TempDir(), WebDir: t.TempDir()}
-				wasmPath := filepath.Join(cmd.GoBinPath, "ispx.wasm")
+				cmd := CmdTool{BinDir: t.TempDir(), WebDir: t.TempDir()}
+				wasmPath := filepath.Join(cmd.BinDir, "ispx.wasm")
 				writeCommandTestFile(t, wasmPath, "interpreter-wasm")
 				switch sibling {
 				case "stale":
@@ -228,7 +271,7 @@ func TestWebRuntimeCopiesInstalledWasm(t *testing.T) {
 				writeCommandTestFile(t, compressedPath, "stale-export-compression")
 
 				err := cmd.webRuntime(mode).copyWasm(cmd.WebDir)
-				if sibling == "invalid" && mode != webMinigameMode {
+				if sibling == "invalid" && mode != webmode.Minigame {
 					if err == nil || !strings.Contains(err.Error(), "failed to copy compressed ispx wasm") {
 						t.Fatalf("copyWasm error = %v, want compressed copy error", err)
 					}
@@ -240,7 +283,7 @@ func TestWebRuntimeCopiesInstalledWasm(t *testing.T) {
 				if got, err := os.ReadFile(filepath.Join(cmd.WebDir, "ispx.wasm")); err != nil || string(got) != "interpreter-wasm" {
 					t.Fatalf("exported wasm = %q, %v", got, err)
 				}
-				if mode == webMinigameMode || sibling == "absent" {
+				if mode == webmode.Minigame || sibling == "absent" {
 					if _, err := os.Stat(compressedPath); !os.IsNotExist(err) {
 						t.Fatalf("unused compressed wasm remains: %v", err)
 					}
@@ -269,8 +312,8 @@ func TestMinigameEngineAssetsCompression(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			paths := minigamePaths{rawWebDir: t.TempDir(), engineDir: t.TempDir()}
-			cmd := CmdTool{GoBinPath: t.TempDir(), WebDir: paths.rawWebDir}
-			writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx.wasm"), "ispx.wasm")
+			cmd := CmdTool{BinDir: t.TempDir(), WebDir: paths.rawWebDir}
+			writeCommandTestFile(t, filepath.Join(cmd.BinDir, "ispx.wasm"), "ispx.wasm")
 			for _, name := range []string{"engine.wasm", "game.zip"} {
 				writeCommandTestFile(t, filepath.Join(paths.rawWebDir, name), name)
 				if tt.staleCompression && strings.HasSuffix(name, ".wasm") {
@@ -278,9 +321,9 @@ func TestMinigameEngineAssetsCompression(t *testing.T) {
 				}
 			}
 			if tt.staleCompression {
-				writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx.wasm.br"), "stale-installed-compression")
+				writeCommandTestFile(t, filepath.Join(cmd.BinDir, "ispx.wasm.br"), "stale-installed-compression")
 			}
-			if err := cmd.webRuntime(webMinigameMode).copyWasm(cmd.WebDir); err != nil {
+			if err := cmd.webRuntime(webmode.Minigame).copyWasm(cmd.WebDir); err != nil {
 				t.Fatal(err)
 			}
 			binDir := t.TempDir()
@@ -476,7 +519,7 @@ func TestWeChatDevToolsUsesTargetProjectDirectory(t *testing.T) {
 func TestWebExportModeWorkflows(t *testing.T) {
 	for _, tc := range webExportModes {
 		t.Run(tc.mode, func(t *testing.T) {
-			if tc.mode == webMinigameMode && runtime.GOOS == "windows" {
+			if tc.mode == webmode.Minigame && runtime.GOOS == "windows" {
 				t.Skip("fake DevTools uses a POSIX shell script")
 			}
 			t.Chdir(t.TempDir())
@@ -498,7 +541,7 @@ func TestWebExportModeWorkflows(t *testing.T) {
 			assertWorkingDirectory(t, before)
 			archivePath := filepath.Join(cmd.WebDir, "game.zip")
 			switch mode {
-			case webMinigameMode:
+			case webmode.Minigame:
 				if got := readTestFile(t, filepath.Join(cmd.WebDir, "game.json")); got != "{\"deviceOrientation\":\"landscape\"}\n" {
 					t.Fatalf("minigame overlay = %q", got)
 				}
@@ -520,7 +563,7 @@ func TestWebExportModeWorkflows(t *testing.T) {
 						t.Fatalf("temporary minigame assets retained: %s: %v", dir, err)
 					}
 				}
-			case webMiniprogramMode:
+			case webmode.Miniprogram:
 				if got := readTestFile(t, filepath.Join(cmd.WebDir, "mini.txt")); got != "miniprogram overlay\n" {
 					t.Fatalf("miniprogram overlay = %q", got)
 				}
@@ -562,7 +605,7 @@ func TestWebExportRejectsMissingModeOverlay(t *testing.T) {
 				t.Fatalf("retry with complete overlay: %v", err)
 			}
 			archivePath := filepath.Join(cmd.WebDir, "game.zip")
-			if tc.mode == webMinigameMode {
+			if tc.mode == webmode.Minigame {
 				archivePath = filepath.Join(cmd.WebDir, "engine", "game.zip")
 				if _, err := os.Stat(cmd.WebDir + "_bck"); !os.IsNotExist(err) {
 					t.Fatalf("successful retry retained backup: %v", err)
@@ -585,7 +628,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 		t.Run(tc.mode, func(t *testing.T) {
 			mode := tc.mode
 			cmd := newWebExportFixture(t, mode)
-			if err := os.RemoveAll(filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+mode)); err != nil {
+			if err := os.RemoveAll(filepath.Join(cmd.BinDir, "gdspxrttest_web"+mode)); err != nil {
 				t.Fatal(err)
 			}
 			err := tc.export(cmd)
@@ -599,7 +642,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 	}
 	for _, failure := range []string{"protected generated directory", "interpreter", "wasm runtime", "project assets", "interpreter wasm"} {
 		t.Run(failure, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
+			cmd := newWebExportFixture(t, webmode.Normal)
 			want := ""
 			switch failure {
 			case "protected generated directory":
@@ -607,12 +650,12 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 				restrictCommandTestPath(t, cmd.ProjectDir, 0o500)
 				want = "failed to create web export directory"
 			case "interpreter":
-				if err := os.RemoveAll(filepath.Join(cmd.GoBinPath, "ispx")); err != nil {
+				if err := os.RemoveAll(filepath.Join(cmd.BinDir, "ispx")); err != nil {
 					t.Fatal(err)
 				}
 				want = "make build-wasm"
 			case "wasm runtime":
-				if err := os.Remove(filepath.Join(cmd.GoBinPath, "ispx", "go.wasm.exec.js")); err != nil {
+				if err := os.Remove(filepath.Join(cmd.BinDir, "ispx", "go.wasm.exec.js")); err != nil {
 					t.Fatal(err)
 				}
 				want = "go.wasm.exec.js"
@@ -622,7 +665,7 @@ func TestWebExportMissingPrerequisites(t *testing.T) {
 				}
 				want = "contains neither"
 			case "interpreter wasm":
-				if err := os.Remove(filepath.Join(cmd.GoBinPath, "ispx.wasm")); err != nil {
+				if err := os.Remove(filepath.Join(cmd.BinDir, "ispx.wasm")); err != nil {
 					t.Fatal(err)
 				}
 				want = "ispx.wasm"
@@ -673,15 +716,15 @@ func TestWebExportCommonFailuresStopBeforePacking(t *testing.T) {
 			writeCommandTestFile(t, filepath.Join(template, "index.html", "keep"), "original")
 		}},
 		{"interpreter destination conflict", "failed to copy interpreter web runtime", nil, func(t *testing.T, cmd *CmdTool, template string) {
-			writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx", "engine.js", "keep"), "conflict")
+			writeCommandTestFile(t, filepath.Join(cmd.BinDir, "ispx", "engine.js", "keep"), "conflict")
 		}},
 		{"common overlay", "failed to copy web overlay template/platform/web", fs.ErrNotExist, func(t *testing.T, cmd *CmdTool, template string) {
 			cmd.PlatformFS = embed.FS{}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
-			template := filepath.Join(cmd.GoBinPath, "gdspxrttest_webnormal")
+			cmd := newWebExportFixture(t, webmode.Normal)
+			template := filepath.Join(cmd.BinDir, "gdspxrttest_webnormal")
 			tc.prepare(t, cmd, template)
 			err := cmd.ExportWeb()
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -710,8 +753,8 @@ func TestWebExportCommonFailuresStopBeforePacking(t *testing.T) {
 func TestMinigameExportFailureCleanup(t *testing.T) {
 	for _, scenario := range []string{"minigame overlay", "minigame workspace", "minigame engine", "minigame JS"} {
 		t.Run(scenario, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webMinigameMode)
-			template := filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+webMinigameMode)
+			cmd := newWebExportFixture(t, webmode.Minigame)
+			template := filepath.Join(cmd.BinDir, "gdspxrttest_web"+webmode.Minigame)
 			want := ""
 			switch scenario {
 			case "minigame workspace":
@@ -750,9 +793,9 @@ func TestMinigameExportFailureCleanup(t *testing.T) {
 }
 
 func TestConcurrentWebExportsPublishOneCompleteBundle(t *testing.T) {
-	cmd := newWebExportFixture(t, webNormalMode)
-	normal := filepath.Join(cmd.GoBinPath, "gdspxrttest_webnormal")
-	mini := filepath.Join(cmd.GoBinPath, "gdspxrttest_webminiprogram")
+	cmd := newWebExportFixture(t, webmode.Normal)
+	normal := filepath.Join(cmd.BinDir, "gdspxrttest_webnormal")
+	mini := filepath.Join(cmd.BinDir, "gdspxrttest_webminiprogram")
 	writeCommandTestFile(t, filepath.Join(normal, "engine.html"), "normal")
 	writeWebEngine(t, mini, "mini")
 	done := make(chan error, 2)
@@ -790,7 +833,7 @@ func TestWebExportPublicationFailures(t *testing.T) {
 		{"refresh server", "install web project template", fs.ErrPermission},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
+			cmd := newWebExportFixture(t, webmode.Normal)
 			index := filepath.Join(cmd.WebDir, "index.html")
 			writeCommandTestFile(t, index, "working")
 			godot := filepath.Join(cmd.ProjectDir, ".godot")
@@ -798,9 +841,9 @@ func TestWebExportPublicationFailures(t *testing.T) {
 			case "staging":
 				restrictCommandTestPath(t, filepath.Dir(cmd.WebDir), 0o500)
 			case "engine copy":
-				restrictCommandTestPath(t, filepath.Join(cmd.webRuntime(webNormalMode).templateDir, "engine.wasm"), 0)
+				restrictCommandTestPath(t, filepath.Join(cmd.webRuntime(webmode.Normal).templateDir, "engine.wasm"), 0)
 			case "wasm destination conflict":
-				writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx", "ispx.wasm", "keep"), "conflict")
+				writeCommandTestFile(t, filepath.Join(cmd.BinDir, "ispx", "ispx.wasm", "keep"), "conflict")
 			case "lock":
 				if err := os.Remove(setInitTestTemp(t)); err != nil {
 					t.Fatal(err)
@@ -830,7 +873,7 @@ func TestWebExportPublicationFailures(t *testing.T) {
 }
 
 func TestWebExportRejectsInvalidDestinations(t *testing.T) {
-	cmd := newWebExportFixture(t, webNormalMode)
+	cmd := newWebExportFixture(t, webmode.Normal)
 	root := t.TempDir()
 	file := filepath.Join(root, "file")
 	writeCommandTestFile(t, file, "keep")
@@ -838,7 +881,7 @@ func TestWebExportRejectsInvalidDestinations(t *testing.T) {
 		t.Fatal("accepted a regular file as a build directory")
 	}
 	cmd.WebDir = file
-	if err := cmd.buildWebBundle(webNormalMode); err == nil || !strings.Contains(err.Error(), "failed to create web export directory") {
+	if err := cmd.buildWebBundle(webmode.Normal); err == nil || !strings.Contains(err.Error(), "failed to create web export directory") {
 		t.Fatalf("staging over a file: %v", err)
 	}
 	if err := installWebProjectTemplate(root, filepath.Join(root, "missing")); !errors.Is(err, fs.ErrNotExist) {
@@ -848,78 +891,12 @@ func TestWebExportRejectsInvalidDestinations(t *testing.T) {
 		t.Fatal("accepted an unresolved template path")
 	}
 	for _, final := range []string{file, filepath.Join(file, "web")} {
-		if err := publishWebDirectory(t.TempDir(), final, filepath.Join(root, "previous"), exchangeWebDirectories); err == nil {
+		if err := fileutil.PublishDir(t.TempDir(), final, filepath.Join(root, "previous")); err == nil {
 			t.Fatalf("accepted invalid web output %s", final)
 		}
 	}
 	if got := readTestFile(t, file); got != "keep" {
 		t.Fatalf("overwrote conflicting file: %q", got)
-	}
-}
-
-func TestPublishWebDirectoryFallback(t *testing.T) {
-	for _, tc := range []struct {
-		name                 string
-		exchangeErr, wantErr error
-	}{
-		{"policy blocked", syscall.EPERM, nil},
-		{"unknown flag", syscall.EINVAL, nil},
-		{"unsupported", errors.ErrUnsupported, nil},
-		{"exchange failure", syscall.EIO, syscall.EIO},
-		{"backup failure", syscall.EPERM, fs.ErrNotExist},
-		{"rollback", syscall.EPERM, fs.ErrNotExist},
-		{"cleanup failure", syscall.EPERM, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			root := t.TempDir()
-			final, previous := filepath.Join(root, "web"), filepath.Join(root, "previous")
-			staged := filepath.Join(root, "new")
-			writeCommandTestFile(t, filepath.Join(final, "index.html"), "old")
-			if tc.name != "rollback" {
-				writeCommandTestFile(t, filepath.Join(staged, "index.html"), "new")
-			}
-			switch tc.name {
-			case "backup failure":
-				previous = filepath.Join(root, "missing", "previous")
-			case "cleanup failure":
-				restrictCommandTestPath(t, final, 0o500)
-				t.Cleanup(func() { os.Chmod(previous, 0o755) })
-			}
-			err := publishWebDirectory(staged, final, previous, func(string, string) error { return tc.exchangeErr })
-			if !errors.Is(err, tc.wantErr) {
-				t.Fatalf("publish error = %v, want %v", err, tc.wantErr)
-			}
-			want := "new"
-			if tc.wantErr != nil {
-				want = "old"
-			}
-			if got := readTestFile(t, filepath.Join(final, "index.html")); got != want {
-				t.Fatalf("published %q, want %q", got, want)
-			}
-			if tc.name == "cleanup failure" {
-				if got := readTestFile(t, filepath.Join(previous, "index.html")); got != "old" {
-					t.Fatalf("retained backup = %q", got)
-				}
-			} else if _, err := os.Stat(previous); !errors.Is(err, fs.ErrNotExist) {
-				t.Fatalf("left backup: %v", err)
-			}
-		})
-	}
-}
-
-func TestRestoreWebDirectoryPreservesBlockedBackup(t *testing.T) {
-	root := t.TempDir()
-	previous, final := filepath.Join(root, "previous"), filepath.Join(root, "web")
-	writeCommandTestFile(t, filepath.Join(previous, "index.html"), "working")
-	writeCommandTestFile(t, filepath.Join(final, "index.html"), "another export")
-	cause := errors.New("installation failed")
-	err := restoreWebDirectory(previous, final, cause)
-	if !errors.Is(err, cause) || !strings.Contains(err.Error(), previous) {
-		t.Fatalf("rollback lost the installation error or backup location: %v", err)
-	}
-	if readTestFile(t, filepath.Join(previous, "index.html")) != "working" ||
-		readTestFile(t, filepath.Join(final, "index.html")) != "another export" {
-		t.Fatal("blocked rollback modified an existing export")
 	}
 }
 
@@ -967,11 +944,11 @@ func TestMinigameEngineAssetsRejectIncompletePublication(t *testing.T) {
 }
 
 func TestWebRuntimePreservesBlockedStaleCompression(t *testing.T) {
-	cmd := &CmdTool{GoBinPath: t.TempDir(), WebDir: t.TempDir()}
-	writeCommandTestFile(t, filepath.Join(cmd.GoBinPath, "ispx.wasm"), "interpreter")
+	cmd := &CmdTool{BinDir: t.TempDir(), WebDir: t.TempDir()}
+	writeCommandTestFile(t, filepath.Join(cmd.BinDir, "ispx.wasm"), "interpreter")
 	blocked := filepath.Join(cmd.WebDir, "ispx.wasm.br", "keep")
 	writeCommandTestFile(t, blocked, "unrelated content")
-	err := cmd.webRuntime(webMinigameMode).copyWasm(cmd.WebDir)
+	err := cmd.webRuntime(webmode.Minigame).copyWasm(cmd.WebDir)
 	if pathErr, ok := errors.AsType[*os.PathError](err); !ok || pathErr.Path != filepath.Dir(blocked) {
 		t.Fatalf("stale compression error = %v", err)
 	}
@@ -1065,13 +1042,13 @@ func newWebExportFixture(t *testing.T, mode string) *CmdTool {
 	t.Setenv("WECHAT_DEV_TOOLS", "")
 	cmd := &CmdTool{
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
-		WebDir: filepath.Join(root, "project", ".builds", "web"), GoBinPath: filepath.Join(root, "bin"), Version: "test",
+		WebDir: filepath.Join(root, "project", ".builds", "web"), BinDir: filepath.Join(root, ".spx", "bin"), Version: "test",
 		ProjectFS: webExportTestFS, PlatformFS: webExportTestFS, Args: ExtraArgs{Build: "fast"},
 	}
 	writeCommandTestFile(t, filepath.Join(root, "main.spx"), "onStart => {}\n")
 	writeCommandTestFile(t, filepath.Join(root, "assets", "index.json"), "{}")
-	writeWebEngine(t, filepath.Join(cmd.GoBinPath, "gdspxrttest_web"+mode), "web entry")
-	writeWebInterpreter(t, cmd.GoBinPath)
+	writeWebEngine(t, filepath.Join(cmd.BinDir, "gdspxrttest_web"+mode), "web entry")
+	writeWebInterpreter(t, cmd.BinDir)
 	return cmd
 }
 

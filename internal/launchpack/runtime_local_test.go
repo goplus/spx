@@ -30,85 +30,73 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/goplus/spx/v4/internal/runtimebundle"
-
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/release"
+	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
 
 func TestAcquireRuntimeAssetsPrefersExplicitLocalManifest(t *testing.T) {
 	lock, spec := defaultHostRuntimeTest(t)
-	root := t.TempDir()
-	sourceRoot := filepath.Join(root, "source")
-	explicitRoot := filepath.Join(root, "explicit")
-	if err := os.MkdirAll(sourceRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(explicitRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	sourceManifest, err := release.LocalRuntimeManifestPath(sourceRoot, lock, runtime.GOOS, runtime.GOARCH)
+	sourceRoot, explicitRoot := t.TempDir(), t.TempDir()
+	sourceManifest, err := release.LocalRuntimeManifestPath(spxpath.WorktreeBin(sourceRoot), lock, spec.GOOS, spec.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}
 	publishLocalRuntimeTest(t, sourceRoot, sourceManifest, spec, "source-engine", "source-pack")
 	explicitManifest := publishLocalRuntimeTest(t, explicitRoot, filepath.Join(explicitRoot, "engine-manifest.json"), spec, "explicit-engine", "explicit-pack")
 
-	cfg := Config{
-		RuntimeSourceRoot: sourceRoot, RuntimeManifestPath: explicitManifest,
-		RuntimeCacheRoot: filepath.Join(root, "cache"),
-		IO:               IO{Env: []string{"SPX_RUNTIME_OFFLINE=1"}},
-	}
-	assets, err := acquireRuntimeAssetsWith(context.Background(), cfg, lock, runtimeAssetDependencies{
-		fetch:     func(context.Context, string, io.Writer) error { return errors.New("network must not be used") },
-		cacheRoot: func() string { return cfg.RuntimeCacheRoot },
+	cfg := sourceRuntimeConfig(sourceRoot, t.TempDir())
+	cfg.RuntimeOffline = true
+	deps := localRuntimeTestDependencies(cfg.RuntimeCacheRoot, func(context.Context, string, io.Writer) error {
+		t.Fatal("offline local manifest lookup attempted a download")
+		return nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer assets.Cleanup()
-	engine, err := os.ReadFile(assets.EnginePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(engine) != "explicit-engine" {
-		t.Fatalf("engine = %q, want explicit manifest asset", engine)
-	}
-
-	cfg.RuntimeManifestPath = ""
-	cfg.Source.SourceMode = true
-	assets, err = acquireRuntimeAssetsWith(context.Background(), cfg, lock, runtimeAssetDependencies{
-		fetch:     func(context.Context, string, io.Writer) error { return errors.New("network must not be used") },
-		cacheRoot: func() string { return filepath.Join(root, "cache-source") },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer assets.Cleanup()
-	engine, err = os.ReadFile(assets.EnginePath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(engine) != "source-engine" {
-		t.Fatalf("engine = %q, want source-root manifest asset", engine)
+	for _, tt := range []struct {
+		want, manifest string
+		env            []string
+	}{
+		{"explicit", explicitManifest, []string{
+			"SPX_RUNTIME_LOCAL_MANIFEST=ignored", "SPX_RUNTIME_LOCAL_MANIFEST=duplicate",
+			"SPX_RUNTIME_ASSET_DIR=unused", "SPX_RUNTIME_ASSET_DIR=duplicate", "SPX_BIN=relative",
+		}},
+		{"source", "", []string{}},
+	} {
+		t.Run(tt.want, func(t *testing.T) {
+			cfg := cfg
+			cfg.RuntimeManifestPath = tt.manifest
+			cfg.IO.Env = tt.env
+			assets, err := acquireRuntimeAssetsWith(t.Context(), cfg, lock, deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer assets.Cleanup()
+			assertRuntimeFile(t, assets.EnginePath, tt.want+"-engine")
+			assertRuntimeFile(t, assets.PackPath, tt.want+"-pack")
+		})
 	}
 }
 
-func TestRuntimeEnvironmentConfigOverridesProcess(t *testing.T) {
-	t.Setenv(runtimeCacheEnv, "/process-cache")
-	env := Config{RuntimeCacheRoot: "/config-cache"}.runtimeEnvironment()
-	value, found, duplicate := environmentValue(env, runtimeCacheEnv)
-	if !found || duplicate || value != "/config-cache" {
-		t.Fatalf("%s = %q, found %v, duplicate %v", runtimeCacheEnv, value, found, duplicate)
-	}
-}
-
-func TestSourceRuntimeGoQueryHonorsEmptyEnvironment(t *testing.T) {
-	t.Setenv("GOPATH", t.TempDir())
-	cfg := Config{WorkDir: t.TempDir(), IO: IO{Env: []string{}}}
-	launcherGoFixture(t, &cfg, `printf '%s' "${GOPATH-}"`)
-	_, err := resolveGoBin(context.Background(), cfg, cfg.runtimeEnvironment())
-	if err == nil || !strings.Contains(err.Error(), "Go environment has no GOPATH") {
-		t.Fatalf("Go query with empty environment: %v", err)
+func TestRuntimePathPrecedence(t *testing.T) {
+	config, process, fallback := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv(runtimeCacheEnv, process)
+	for _, tt := range []struct {
+		name       string
+		env        []string
+		path, want string
+	}{
+		{"configuration", nil, config, config},
+		{"duplicate environment overridden", []string{runtimeCacheEnv + "=first", runtimeCacheEnv + "=second"}, config, config},
+		{"process", nil, "", process},
+		{"empty environment", []string{}, "", fallback},
+		{"empty cache", []string{runtimeCacheEnv + "="}, "", fallback},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := Config{RuntimeCacheRoot: tt.path, IO: IO{Env: tt.env}}
+			got, err := resolveRuntimePath(cfg.runtimeEnvironment(), runtimeCacheEnv, cfg.RuntimeCacheRoot, func() string { return fallback })
+			if err != nil || got != tt.want {
+				t.Fatalf("cache path = %q, %v, want %q", got, err, tt.want)
+			}
+		})
 	}
 }
 
@@ -124,10 +112,6 @@ func TestAcquireRuntimeAssetsRejectsInvalidExplicitManifestWithoutFetch(t *testi
 	}
 	cacheRoot := t.TempDir()
 	dependencies := localRuntimeTestDependencies(cacheRoot, fetch)
-	dependencies.goBin = func(context.Context, Config, []string) (string, error) {
-		calls++
-		return t.TempDir(), nil
-	}
 	cfg := Config{RuntimeCacheRoot: cacheRoot, RuntimeManifestPath: manifestPath, Source: SourceIdentity{SourceMode: true}, IO: IO{Env: []string{runtimeCacheEnv + "=" + cacheRoot}}}
 	_, err := acquireRuntimeAssetsWith(context.Background(), cfg, release.DefaultRuntimeLock(), dependencies)
 	if err == nil {
@@ -204,7 +188,7 @@ func TestAcquireRuntimeAssetsAutoDiscoveredManifestIdentityMismatchFailsClosed(t
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestPath, err := release.LocalRuntimeManifestPath(sourceRoot, lock, runtime.GOOS, runtime.GOARCH)
+	manifestPath, err := release.LocalRuntimeManifestPath(spxpath.WorktreeBin(sourceRoot), lock, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,6 +326,7 @@ func TestRuntimeAcquisitionRejectsInvalidEnvironmentBeforeFetch(t *testing.T) {
 		{"duplicate offline", "duplicate SPX_RUNTIME_OFFLINE", []string{runtimeOfflineEnv + "=1", runtimeOfflineEnv + "=0"}},
 		{"invalid offline", "invalid SPX_RUNTIME_OFFLINE", []string{runtimeOfflineEnv + "=perhaps"}},
 		{"duplicate manifest", "duplicate SPX_RUNTIME_LOCAL_MANIFEST", []string{runtimeLocalManifestEnv + "=/one", runtimeLocalManifestEnv + "=/two"}},
+		{"empty manifest", "must not be empty", []string{runtimeLocalManifestEnv + "="}},
 		{"relative manifest", "absolute clean path", []string{runtimeLocalManifestEnv + "=relative"}},
 		{"duplicate mirror", "duplicate SPX_RUNTIME_ASSET_DIR", []string{runtimeAssetDirEnv + "=/one", runtimeAssetDirEnv + "=/two"}},
 		{"empty mirror", "must not be empty", []string{runtimeAssetDirEnv + "="}},
@@ -405,12 +390,7 @@ func TestLocalRuntimeManifestRejectsUnsafeDiscoveryPaths(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, explicit := range []bool{false, true} {
-				var found bool
-				if explicit {
-					_, found, err = readLocalRuntimeManifest(path, lock, spec, true)
-				} else {
-					_, found, err = findSourceLocalRuntimeManifest(root, lock, spec)
-				}
+				_, found, err := readLocalRuntimeManifest(path, lock, spec, explicit)
 				want := "not a regular non-symlink file"
 				if name == "blocked ancestor" {
 					want = "inspect local runtime manifest"
@@ -423,8 +403,12 @@ func TestLocalRuntimeManifestRejectsUnsafeDiscoveryPaths(t *testing.T) {
 			}
 		})
 	}
-	if _, found, err := findSourceLocalRuntimeManifest("relative", lock, spec); err == nil || found || !strings.Contains(err.Error(), "absolute and clean") {
-		t.Fatalf("relative source root: found=%v, error=%v", found, err)
+	path := filepath.Join(t.TempDir(), "missing.json")
+	if _, found, err := readLocalRuntimeManifest(path, lock, spec, false); found || err != nil {
+		t.Fatalf("absent snapshot: found=%v, error=%v", found, err)
+	}
+	if _, found, err := readLocalRuntimeManifest(path, lock, spec, true); found || !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing explicit manifest: found=%v, error=%v", found, err)
 	}
 }
 
@@ -497,7 +481,6 @@ func TestResolveInstalledRuntimeRejectsInvalidConfiguration(t *testing.T) {
 		name, want string
 		change     func(*RuntimeNames)
 	}{
-		{"no directories", "no runtime installation directories configured", func(*RuntimeNames) {}},
 		{"missing engine name", "invalid runtime file name", func(n *RuntimeNames) { n.Engine = "" }},
 		{"pack outside installation", "invalid runtime file name", func(n *RuntimeNames) { n.Pack = "../gdspxrt1.pck" }},
 		{"bridge path separator", "invalid runtime file name", func(n *RuntimeNames) { n.Bridge = `lib\gdspx.dll` }},
@@ -506,7 +489,7 @@ func TestResolveInstalledRuntimeRejectsInvalidConfiguration(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			names := valid
 			tt.change(&names)
-			assets, err := ResolveInstalledRuntime(nil, names)
+			assets, err := ResolveInstalledRuntime(t.TempDir(), names)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("ResolveInstalledRuntime = %+v, %v; want %q", assets, err, tt.want)
 			}
@@ -517,53 +500,63 @@ func TestResolveInstalledRuntimeRejectsInvalidConfiguration(t *testing.T) {
 	}
 }
 
-func TestResolveInstalledRuntimeSelectsCompleteDirectory(t *testing.T) {
+func TestResolveInstalledRuntimeRequiresCompleteInstallation(t *testing.T) {
 	names := RuntimeNames{Engine: "gdspxrt1", Pack: "gdspxrt1.pck", Bridge: "gdspx-linux-amd64.so"}
-	pair := []string{names.Engine, names.Pack}
-	complete := []string{names.Engine, names.Pack, names.Bridge}
-	for _, test := range []struct {
-		name          string
-		first, second []string
-		want          int
+	for _, dir := range []string{"", "relative", t.TempDir() + string(filepath.Separator) + "."} {
+		if _, err := ResolveInstalledRuntime(dir, names); err == nil || !strings.Contains(err.Error(), "absolute and clean") {
+			t.Fatalf("invalid installation directory %q: %v", dir, err)
+		}
+	}
+
+	complete := t.TempDir()
+	for _, name := range []string{names.Engine, names.Pack, names.Bridge} {
+		writeProjectTestFile(t, filepath.Join(complete, name), "asset")
+	}
+	assets, err := ResolveInstalledRuntime(complete, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if assets.EnginePath != filepath.Join(complete, names.Engine) || assets.PackPath != filepath.Join(complete, names.Pack) || assets.BridgePath != filepath.Join(complete, names.Bridge) {
+		t.Fatalf("installation = %+v, want directory %q", assets, complete)
+	}
+	if assets.Lock.RuntimeVersion != "" || assets.Cleanup != nil {
+		t.Fatalf("installation acquired manifest identity or ownership: %+v", assets)
+	}
+
+	t.Setenv("PATH", complete)
+	for _, tt := range []struct {
+		name  string
+		files []string
+		want  string
 	}{
-		{"first complete", complete, complete, 0},
-		{"missing bridge falls through", pair, complete, 1},
-		{"split installation", pair, []string{names.Bridge}, -1},
-		{"different version", pair, []string{names.Engine, "gdspxrt2.pck", names.Bridge}, -1},
-		{"different platform", pair, []string{names.Engine, names.Pack, "gdspx-linux-arm64.so"}, -1},
-		{"pack directory", pair, []string{names.Engine, names.Bridge}, -1},
-		{"bridge symlink", pair, pair, -1},
+		{"missing engine", []string{names.Pack, names.Bridge}, names.Engine},
+		{"missing bridge", []string{names.Engine, names.Pack}, names.Bridge},
+		{"different version", []string{names.Engine, "gdspxrt2.pck", names.Bridge}, names.Pack},
+		{"different platform", []string{names.Engine, names.Pack, "gdspx-linux-arm64.so"}, names.Bridge},
+		{"pack directory", []string{names.Engine, names.Bridge}, names.Pack},
+		{"bridge symlink", []string{names.Engine, names.Pack}, names.Bridge},
 	} {
-		t.Run(test.name, func(t *testing.T) {
-			dirs := []string{t.TempDir(), t.TempDir()}
-			for i, files := range [][]string{test.first, test.second} {
-				for _, name := range files {
-					writeProjectTestFile(t, filepath.Join(dirs[i], name), "legacy asset without version metadata")
-				}
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range tt.files {
+				writeProjectTestFile(t, filepath.Join(dir, name), "asset")
 			}
-			switch test.name {
+			switch tt.name {
 			case "pack directory":
-				if err := os.Mkdir(filepath.Join(dirs[1], names.Pack), 0o755); err != nil {
+				if err := os.Mkdir(filepath.Join(dir, names.Pack), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			case "bridge symlink":
-				if err := os.Symlink(filepath.Join(dirs[1], names.Engine), filepath.Join(dirs[1], names.Bridge)); err != nil {
+				if err := os.Symlink(filepath.Join(complete, names.Bridge), filepath.Join(dir, names.Bridge)); err != nil {
 					t.Skip(err)
 				}
 			}
-			assets, err := ResolveInstalledRuntime(dirs, names)
-			if test.want < 0 {
-				if err == nil || assets.EnginePath != "" || assets.PackPath != "" || assets.BridgePath != "" {
-					t.Fatalf("invalid installation = %+v, %v", assets, err)
-				}
-				return
+			assets, err := ResolveInstalledRuntime(dir, names)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q", dir)) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("installation error = %v, want directory %q and file %q", err, dir, tt.want)
 			}
-			wantDir := dirs[test.want]
-			if err != nil || assets.EnginePath != filepath.Join(wantDir, names.Engine) || assets.PackPath != filepath.Join(wantDir, names.Pack) || assets.BridgePath != filepath.Join(wantDir, names.Bridge) {
-				t.Fatalf("installation = %+v, %v; want directory %q", assets, err, wantDir)
-			}
-			if assets.Lock.RuntimeVersion != "" || assets.Cleanup != nil {
-				t.Fatalf("legacy installation acquired manifest identity or ownership: %+v", assets)
+			if assets.EnginePath != "" || assets.PackPath != "" || assets.BridgePath != "" {
+				t.Fatalf("incomplete installation returned assets: %+v", assets)
 			}
 		})
 	}
@@ -659,4 +652,15 @@ func publishLocalRuntimeTest(t *testing.T, root, manifestPath string, spec relea
 		t.Fatal(err)
 	}
 	return manifestPath
+}
+
+func TestRuntimeEnvMatchesHostKeys(t *testing.T) {
+	env := []string{"spx_bin=custom=bin", "SPX_BIN_BACKUP=backup", "SPX_BIN"}
+	value, found, err := lookupRuntimeEnv(env, "SPX_BIN")
+	if err != nil || found != (runtime.GOOS == "windows") || found && value != "custom=bin" {
+		t.Fatalf("lookup SPX_BIN = %q, %t, %v", value, found, err)
+	}
+	if _, _, err := lookupRuntimeEnv(append(env, "SPX_BIN=second"), "SPX_BIN"); (err != nil) != found {
+		t.Fatalf("duplicate SPX_BIN check = %v, case insensitive = %t", err, found)
+	}
 }

@@ -13,8 +13,8 @@ OPTIONAL_GO_SUM := $(wildcard go.sum)
 RUNTIME_LOCK_SNAPSHOTS := $(wildcard internal/release/runtime_locks/*.json)
 BUILDCTL_SOURCES := go.mod $(OPTIONAL_GO_SUM) $(MACOS_GO_TOOLCHAIN) internal/release/runtime.lock.json $(RUNTIME_LOCK_SNAPSHOTS) $(shell find cmd internal -type f -name '*.go' ! -name '*_test.go' | LC_ALL=C sort)
 BUILDCTL_CMD := $(BUILDCTL_BIN)
-BUILDCTL_TARGETS := setup setup-web dev doctor list-demos install clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb export-pack export-web stop
-PRIMARY_HELP_TARGETS := setup setup-web dev doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb format generate help-advanced
+BUILDCTL_TARGETS := setup setup-web dev link doctor list-demos install install-global clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb export-pack export-web stop stop-all
+PRIMARY_HELP_TARGETS := setup setup-web dev link doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb format generate help-advanced
 LOCKED_GO_VERSION = $(shell python3 -c 'import json; print(json.load(open("internal/release/runtime.lock.json"))["toolchain"]["go"])')
 LOCKED_GO_HOST_GOOS := $(shell go env GOHOSTOS)
 LOCKED_GO = env GOTOOLCHAIN=go$(LOCKED_GO_VERSION) go
@@ -28,7 +28,7 @@ endif
 DEMO_INDEX ?= 3
 APK_PROJECT_DIR ?= tutorial/00-Hello
 
-PORT    ?= 8106
+PORT    ?=
 MOVIE   ?= false
 WEB     ?= 0
 GODOT_SHA ?=
@@ -45,7 +45,8 @@ VALID_INSTALL_WEB_VALUES := $(VALID_INSTALL_WEB_TRUE_VALUES) $(VALID_INSTALL_WEB
 
 validate-platform-required = $(if $(strip $(PLATFORM)),,$(error PLATFORM is required. Usage: make download-engine PLATFORM=android|ios|web [MODE=normal|minigame|miniprogram]))
 validate-install-web = $(if $(filter $(strip $(WEB)),$(VALID_INSTALL_WEB_VALUES)),,$(error invalid WEB "$(WEB)". Expected one of: $(VALID_INSTALL_WEB_TRUE_VALUES) $(VALID_INSTALL_WEB_FALSE_VALUES)))
-install-web-flag = $(if $(filter $(strip $(WEB)),$(VALID_INSTALL_WEB_TRUE_VALUES)),--web)
+force-flag = $(if $(strip $(FORCE)),--force="$(strip $(FORCE))")
+install-flags = $(if $(filter $(strip $(WEB)),$(VALID_INSTALL_WEB_TRUE_VALUES)),--web="$(WEB_MODE)") $(force-flag)
 web-build-flags = --mode "$(WEB_MODE)"$(if $(strip $(WEB_LINK_OPTIMIZE)), --web-link-optimize="$(strip $(WEB_LINK_OPTIMIZE))")
 
 validate-download-engine:
@@ -116,7 +117,8 @@ help-advanced: ## Show all commands, including low-level targets
 	@echo ""
 	@echo "Advanced variable notes:"
 	@echo "  MODE defaults to normal for Web-related targets."
-	@echo "  WEB defaults to 0; truthy values enable web tooling/runtime for 'make install'."
+	@echo "  WEB=1 includes the Web runtime in install and install-global. FORCE=1 rebuilds selected targets."
+	@echo "  SPX_BIN overrides this worktree's .spx/bin with an absolute path."
 	@echo "  PLATFORM is required by download-engine."
 	@echo "  GODOT_REF is optional for pin-godot targets; omitting it retains the current lock ref."
 	@echo "  bump-release requires authenticated gh access; current tags must be public and target tags unused."
@@ -159,10 +161,16 @@ doctor: ## Validate and print the resolved build configuration
 # ============================================
 # Install & Download
 # ============================================
-install: validate-install-web ## Install SPX command. Usage: make install [WEB=1]
-	$(BUILDCTL_CMD) tool install $(call install-web-flag)
+install: validate-install-web ## Install SPX in this worktree (.spx/bin). Usage: make install [WEB=1] [FORCE=1]
+	$(BUILDCTL_CMD) install $(install-flags)
 
-clean-assets: ## Remove installed SPX/Godot runtime assets from GOPATH/bin
+link: ## Register this installation with the global spx command
+	$(BUILDCTL_CMD) link
+
+install-global: validate-install-web ## Install SPX in Go's global bin directory. Usage: make install-global [WEB=1]
+	@bin="$$($(BUILDCTL_CMD) env bin-dir --global)" && SPX_BIN="$$bin" $(BUILDCTL_CMD) install $(install-flags)
+
+clean-assets: ## Remove SPX assets from this worktree's installation directory
 	$(BUILDCTL_CMD) tool clean-assets
 
 download: ## Download engines
@@ -229,10 +237,13 @@ rune: ## Run demo in editor runtime mode (spx rune): make rune DEMO_INDEX=N
 	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode rune --movie "$(MOVIE)"
 
 runweb: ## Run demo on web: make runweb DEMO_INDEX=N
-	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web --port "$(PORT)"
+	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web $(if $(strip $(PORT)),--port "$(PORT)")
 
-stop: ## Stop running processes
+stop: ## Stop Web previews for this worktree
 	$(BUILDCTL_CMD) workflow stop-web
+
+stop-all: ## Stop Web previews for all worktrees
+	$(BUILDCTL_CMD) workflow stop-web --all
 
 # ============================================
 # Utility Commands

@@ -41,7 +41,7 @@ case "${1:-}" in
       -run '^(TestCommandRunnerRepairsMacOSGoToolchainForChild|TestCommandRunnerRunCommandReturnsEnvironmentError|TestConfigureCurrentMacOSGoToolchainEnv|TestCurrentBuildEnvReturnsIndependentCopy|TestSetupJDKWithHomebrewFixture|TestCompressWasmArtifactsInstallsBrotli|TestBrotliLinuxInstallRejectsMissingReleaseAndTools)$' \
       ./internal/cmd/buildctl/shared ./internal/cmd/buildctl/tool ./internal/cmd/buildctl/runtimecmd
     covered_test coverage-command-macos.out -v \
-      -run '^Test(ResolveAppPathReportsPermissionRepairFailure|ExportWebUsesInstalledRuntimeWithoutProjectBuild)$' ./cmd/spx/internal/command
+      -run '^Test(PrepareEditorReportsPermissionRepairFailure|ExportWebUsesInstalledRuntimeWithoutProjectBuild)$' ./cmd/spx/internal/command
     covered_test coverage-launchpack-macos.out -v \
       -run '^Test(BuildLauncherEndToEnd|CompileLauncherReportsDarwinSigningFailure)$' ./internal/launchpack
     ;;

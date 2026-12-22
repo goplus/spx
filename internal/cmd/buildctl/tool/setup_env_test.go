@@ -225,7 +225,7 @@ func TestDetectPythonCommand(t *testing.T) {
 	}
 	bin := t.TempDir()
 	t.Setenv("PATH", bin)
-	if err := runToolSetupSCons(nil); err == nil {
+	if err := Run([]string{"setup-scons"}); err == nil {
 		t.Fatal("missing Python was accepted")
 	}
 	writeToolFixture(t, filepath.Join(bin, "python"), "#!/bin/sh\nexit 0\n", 0o755)
@@ -338,7 +338,7 @@ printf '%s\n' "$*" >> "$TOOL_LOG"
 if [ "$2" = install ] && [ "$TOOL_FAIL" != verification ]; then : > "$JDK_MARKER"; fi
 `, 0o755)
 			}
-			err := runToolSetupJDK(nil)
+			err := Run([]string{"setup-jdk"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("SetupJDK error = %v, want error %v", err, test.wantErr)
 			}
@@ -402,7 +402,7 @@ printf '%s\n' "$*" >> "$TOOL_LOG"
 if [ "$TOOL_FAIL" != verification ]; then : > "$JDK_MARKER"; fi
 `, 0o755)
 			}
-			err := runToolSetupJDK(nil)
+			err := Run([]string{"setup-jdk"})
 			if tt.wantError == "" {
 				if err != nil {
 					t.Fatal(err)
@@ -430,7 +430,7 @@ func TestSetupJDKWindowsRequiresManualInstallation(t *testing.T) {
 	root := t.TempDir()
 	t.Setenv("PATH", root)
 	t.Setenv("JAVA_HOME", root)
-	err := runToolSetupJDK(nil)
+	err := Run([]string{"setup-jdk"})
 	want := "on Windows, install JDK " + strconv.Itoa(requiredJDKMajor) + " manually and ensure JAVA_HOME is set"
 	if err == nil || err.Error() != want {
 		t.Fatalf("JDK setup error = %v, want %q", err, want)
@@ -513,7 +513,7 @@ printf 'compiler verified\n'
 				t.Setenv("EMSDK_FIXTURE", source)
 				writeToolFixture(t, filepath.Join(fakeBin, "git"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TOOL_LOG\"\n[ \"$TOOL_FAIL\" != clone ] || exit 1\nexec "+strconv.Quote(systemCommands["mv"])+" \"$EMSDK_FIXTURE\" emsdk\n", 0o755)
 			}
-			err = runToolSetupEMSDK(nil)
+			err = Run([]string{"setup-emsdk"})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("SetupEMSDK error = %v, want error %v", err, test.wantErr)
 			}

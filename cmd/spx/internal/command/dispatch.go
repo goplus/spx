@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 )
@@ -48,6 +47,8 @@ type commandSpec struct {
 var commandSpecs = []commandSpec{
 	{name: "help", group: "Basic Commands", summary: "Display help information"},
 	{name: "version", group: "Basic Commands", summary: "Display version information"},
+	{name: "which", group: "Basic Commands", summary: "Print the active SPX executable", run: (*CmdTool).which},
+	{name: "doctor", group: "Basic Commands", summary: "Check the active SPX installation", run: (*CmdTool).doctor},
 	{name: "init", group: "Project Management", summary: "Create a project in the current or specified directory", run: (*CmdTool).Init},
 	{name: "clear", group: "Project Management", summary: "Clear the project", setup: pathSetup, run: (*CmdTool).Clear},
 	{name: "clearbuild", group: "Project Management", summary: "Clear build artifacts", setup: pathSetup, run: (*CmdTool).ClearBuild},
@@ -77,12 +78,16 @@ func (cmd *CmdTool) dispatch(spec commandSpec, fsRelDir, dstRelDir string) error
 	if spec.unavailable {
 		return fmt.Errorf("command %q is not implemented", spec.name)
 	}
-	if spec.name == "help" || spec.name == "version" {
+	if spec.name == "version" {
+		fmt.Printf("%s %s\n", cmd.AppName, cmd.Version)
+		return nil
+	}
+	if spec.name == "help" {
 		cmd.ShowHelpInfo()
 		return nil
 	}
-	if spec.name == "init" || spec.name == "clear" || spec.name == "clearbuild" || strings.HasPrefix(spec.name, "export") {
-		if err := cmd.parseProjectPath(flag.CommandLine); err != nil {
+	if spec.setup != noSetup || spec.name == "init" {
+		if err := cmd.Args.ValidateProjectPath(flag.CommandLine); err != nil {
 			return err
 		}
 	}

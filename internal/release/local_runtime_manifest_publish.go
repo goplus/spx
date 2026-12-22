@@ -17,6 +17,7 @@
 package release
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,8 +28,8 @@ import (
 )
 
 // PublishLocalRuntimeManifest copies the verified local Engine and PCK beside
-// path, then writes the manifest last. The manifest's basename references are
-// therefore self-contained and never point back into GOPATH/bin.
+// path, then writes the manifest last. The snapshot remains self-contained
+// when a subsequent build replaces the installed files.
 func PublishLocalRuntimeManifest(path string, manifest LocalRuntimeManifest, enginePath, packPath string) error {
 	lock, err := RuntimeLockForVersion(manifest.RuntimeVersion)
 	if err != nil {
@@ -39,11 +40,8 @@ func PublishLocalRuntimeManifest(path string, manifest LocalRuntimeManifest, eng
 	}
 	// Verify both sources before publishing either content-addressed object.
 	// The copy below repeats this check while holding each source open.
-	if err := verifyLocalRuntimeFile(enginePath, manifest.Engine); err != nil {
-		return fmt.Errorf("verify local runtime Engine before publish: %w", err)
-	}
-	if err := verifyLocalRuntimeFile(packPath, manifest.Pack); err != nil {
-		return fmt.Errorf("verify local runtime PCK before publish: %w", err)
+	if err := manifest.verifySources(enginePath, packPath); err != nil {
+		return fmt.Errorf("before publishing local runtime: %w", err)
 	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -103,32 +101,16 @@ func writeLocalRuntimeManifest(path string, manifest LocalRuntimeManifest) error
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("create local runtime manifest directory: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".engine-manifest-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".engine-manifest-*")
 	if err != nil {
 		return fmt.Errorf("create local runtime manifest: %w", err)
 	}
-	tmpPath := tmp.Name()
-	defer func() { _ = os.Remove(tmpPath) }()
-	if err := tmp.Chmod(0o644); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("chmod local runtime manifest: %w", err)
-	}
+	defer os.Remove(tmp.Name())
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("write local runtime manifest: %w", err)
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return fmt.Errorf("sync local runtime manifest: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("close local runtime manifest: %w", err)
-	}
-	if err := fileutil.ReplaceRegularFile(tmpPath, path, 0o644); err != nil {
+	if err := installLocalRuntimeFile(tmp, path, 0o644); err != nil {
 		return fmt.Errorf("install local runtime manifest: %w", err)
 	}
 	return nil
@@ -140,50 +122,38 @@ func localRuntimeObjectName(name, digest string) string {
 	return base + "." + digest + extension
 }
 
-func copyVerifiedLocalRuntimeFile(src, dst string, want LocalRuntimeFile, mode os.FileMode) (err error) {
+func copyVerifiedLocalRuntimeFile(src, dst string, want LocalRuntimeFile, mode os.FileMode) error {
 	var tmp *os.File
-	var tmpPath string
-	defer func() {
-		if tmp != nil {
-			_ = tmp.Close()
-		}
-		if tmpPath != "" {
-			_ = os.Remove(tmpPath)
-		}
-	}()
 	got, err := readVerifiedLocalRuntimeFile(src, func() (io.Writer, error) {
 		var err error
 		tmp, err = os.CreateTemp(filepath.Dir(dst), ".local-runtime-file-*")
-		if err != nil {
-			return nil, err
-		}
-		tmpPath = tmp.Name()
-		return tmp, nil
+		return tmp, err
 	})
-	if err != nil {
+	if tmp == nil {
 		return err
 	}
-	if got.Size != want.Size {
-		_ = tmp.Close()
-		return fmt.Errorf("%s size = %d, want %d", src, got.Size, want.Size)
+	defer os.Remove(tmp.Name())
+	if err == nil {
+		err = want.verifyContent(src, got)
 	}
-	if got.SHA256 != want.SHA256 {
+	if err != nil {
 		_ = tmp.Close()
-		return fmt.Errorf("%s SHA-256 = %s, want %s", src, got.SHA256, want.SHA256)
+		return err
 	}
+	if err := installLocalRuntimeFile(tmp, dst, mode); err != nil {
+		return err
+	}
+	return verifyLocalRuntimeFile(dst, want)
+}
+
+// installLocalRuntimeFile closes tmp on every path before replacing dst.
+func installLocalRuntimeFile(tmp *os.File, dst string, mode os.FileMode) error {
 	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+	if err := errors.Join(tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := fileutil.ReplaceRegularFile(tmpPath, dst, mode); err != nil {
-		return err
-	}
-	return verifyLocalRuntimeFile(dst, want)
+	return fileutil.ReplaceRegularFile(tmp.Name(), dst, mode)
 }

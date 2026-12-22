@@ -22,76 +22,56 @@ import (
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
-	toolpkg "github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
+	"github.com/goplus/spx/v4/internal/release"
 )
 
-func ExportWebTemplateRuntime(mode string, runner shared.ScriptRunner) error {
-	if err := shared.ValidateWebMode(mode); err != nil {
+func ExportWebTemplate(mode string, runner shared.ScriptRunner) error {
+	if err := webmode.Validate(mode); err != nil {
+		return err
+	}
+	publish := func(buildDir, binDir string) error {
+		dst := spxpath.WebRuntimeDir(binDir, release.DefaultRuntimeLock().RuntimeVersion, mode)
+		return installWebTemplate(filepath.Join(buildDir, "webi"), dst, mode)
+	}
+	return runExport(runner, "exporttemplateweb", publish, "--mode="+mode)
+}
+
+func installWebTemplate(src, dst, mode string) error {
+	return fileutil.ReplaceDir(dst, func(next string) error {
+		if err := fileutil.CopyDir(src, next); err != nil {
+			return err
+		}
+		return prepareWebTemplate(next, mode)
+	})
+}
+
+func prepareWebTemplate(dir, mode string) error {
+	if err := os.Rename(filepath.Join(dir, "engine.pck"), filepath.Join(dir, "engine.zip")); err != nil {
 		return err
 	}
 
-	workspace, cleanup, err := prepareRuntimeWorkspace(runner.RepoRootDir(), true)
-	if err != nil {
+	if err := spxpath.CheckWebRuntime(dir); err != nil {
 		return err
 	}
-	defer cleanup()
-
-	if err := runRepoSPXCommand(runner, workspace.workDir, "exporttemplateweb"); err != nil {
-		return err
-	}
-
-	srcDir := filepath.Join(workspace.workDir, "project", ".builds", "webi")
-	dstDir := filepath.Join(workspace.goBinDir, fmt.Sprintf("gdspxrt%s_web%s", workspace.version, mode))
-	if err := os.RemoveAll(dstDir); err != nil {
-		return err
-	}
-	if err := fileutil.CopyDir(srcDir, dstDir); err != nil {
-		return err
-	}
-
-	enginePack := filepath.Join(dstDir, "engine.pck")
-	engineZip := filepath.Join(dstDir, "engine.zip")
-	if !shared.FileExists(enginePack) {
-		return fmt.Errorf("web runtime engine pack not found at %s", enginePack)
-	}
-	if err := os.Rename(enginePack, engineZip); err != nil {
-		return err
-	}
-
-	engineJS := filepath.Join(dstDir, "engine.js")
-	content, err := os.ReadFile(engineJS)
+	script := filepath.Join(dir, "engine.js")
+	content, err := os.ReadFile(script)
 	if err != nil {
 		return err
 	}
 	prefix := fmt.Sprintf("var EnginePackMode = '%s';\n", mode)
-	return os.WriteFile(engineJS, append([]byte(prefix), content...), 0o644)
+	return os.WriteFile(script, append([]byte(prefix), content...), 0o644)
 }
 
-func exportWebRuntime(cfg runtimeExportWebConfig, runner shared.ScriptRunner) error {
-	if err := toolpkg.InstallTools(toolpkg.InstallConfig{Web: true, NoEmbedRuntime: true}, runner); err != nil {
-		return err
-	}
-	return ExportPreparedWebRuntime(cfg.mode, runner)
-}
-
-// ExportPreparedWebRuntime exports a bundle using tools and templates already
-// prepared by the caller. The standalone export-web command installs tools first.
-func ExportPreparedWebRuntime(mode string, runner shared.ScriptRunner) error {
-	spec, err := shared.ResolveWebMode(mode)
+// ExportWebBundle packages an already prepared interpreter and template.
+func ExportWebBundle(mode string, runner shared.ScriptRunner) error {
+	spec, err := webmode.Lookup(mode)
 	if err != nil {
 		return err
 	}
-
-	workspace, cleanup, err := prepareRuntimeWorkspace(runner.RepoRootDir(), false)
-	if err != nil {
-		return err
-	}
-	defer cleanup()
-
-	if err := runRepoSPXCommand(runner, workspace.workDir, spec.ExportCommand); err != nil {
-		return err
-	}
-
-	return fileutil.ZipDirectory(filepath.Join(workspace.workDir, "project", ".builds", "web"), filepath.Join(workspace.repoRoot, spec.ExportZip))
+	return runExport(runner, spec.ExportCommand, func(buildDir, _ string) error {
+		return fileutil.ZipDirectory(filepath.Join(buildDir, "web"), filepath.Join(runner.RepoRootDir(), spec.ExportZip))
+	})
 }

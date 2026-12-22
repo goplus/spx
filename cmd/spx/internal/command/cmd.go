@@ -17,48 +17,40 @@
 package command
 
 import (
-	"cmp"
 	"embed"
 	"fmt"
-	"go/build"
 	"os"
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 )
-
-const PcExportName = "gdexport"
 
 // CmdTool stores command state.
 type CmdTool struct {
-	// Project.
-	FileSuffix string
 	AppName    string
+	FileSuffix string
 	Version    string
-	ProjectDir string
+	Args       ExtraArgs
+
+	// Installed tools and runtime.
+	BinDir      string
+	EditorPath  string
+	RuntimePath string
+
+	// Project files and build outputs.
+	TargetDir  string // Canonical absolute source root.
+	ProjectDir string // Generated Godot project.
 	GoDir      string
-	TargetDir  string // Canonical absolute source root; distinct from generated ProjectDir.
 	WebDir     string
-	GoBinPath  string
-
-	// Embedded assets.
-	ProjectFS  embed.FS
-	PlatformFS embed.FS
-
-	// Build.
-	ServerPort int
-	CmdPath    string
 	LibPath    string // Host library produced by a successful shared build.
+	ServerPort int
+
+	ProjectFS     embed.FS
+	PlatformFS    embed.FS
+	GoModTemplate string
 
 	launcherBuilder launcherBuilder
-
-	// CLI args.
-	Args ExtraArgs
-
-	// Runtime.
-	RuntimeCmdPath string
-
-	GoModTemplate string
 }
 
 // RunCmd runs the CLI.
@@ -67,12 +59,12 @@ func (cmd *CmdTool) RunCmd(projectName, fileSuffix, version string, fs embed.FS,
 	cmd.FileSuffix = fileSuffix
 	cmd.Version = version
 	cmd.ProjectFS = fs
-	gopath := cmp.Or(os.Getenv("GOPATH"), build.Default.GOPATH)
-	paths := filepath.SplitList(gopath)
-	if len(paths) == 0 {
-		return fmt.Errorf("cannot locate Go tools: GOPATH is empty")
+	binDir, err := resolveBinDir()
+	if err != nil {
+		logErrorf("Resolving SPX installation: %v", err)
+		return err
 	}
-	cmd.GoBinPath, _ = filepath.Abs(filepath.Join(paths[0], "bin"))
+	cmd.BinDir = binDir
 
 	cmd.Args = ExtraArgs{}
 	help := cmd.initializeFlags()
@@ -96,6 +88,27 @@ func (cmd *CmdTool) RunCmd(projectName, fileSuffix, version string, fs embed.FS,
 	return nil
 }
 
+// Installed commands use their own assets even when invoked through a symlink.
+// buildctl supplies SPX_BIN for commands started with go run.
+func resolveBinDir() (string, error) {
+	if dir := os.Getenv("SPX_BIN"); dir != "" {
+		return spxpath.BinDir("", dir)
+	}
+	exe, err := cliPath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(exe), nil
+}
+
+func cliPath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
+}
+
 // handleInterpretedRunCommand runs the interpreted-mode command with minimal setup.
 func (cmd *CmdTool) handleInterpretedRunCommand() error {
 	args := cmd.checkMovieArgs(cmd.runtimeTempDir())
@@ -106,13 +119,13 @@ func (cmd *CmdTool) handleInterpretedRunCommand() error {
 func (cmd *CmdTool) executeEditor() error {
 	args := cmd.engineArgs(cmd.ProjectDir)
 	args = append(args, "-e")
-	return util.RunCommandInDir(cmd.ProjectDir, cmd.CmdPath, args...)
+	return util.RunCommandInDir(cmd.ProjectDir, cmd.EditorPath, args...)
 }
 
 // executeRune runs the rune command.
 func (cmd *CmdTool) executeRune() error {
 	args := cmd.checkMovieArgs(cmd.ProjectDir)
-	return util.RunCommandInDir(cmd.ProjectDir, cmd.CmdPath, args...)
+	return util.RunCommandInDir(cmd.ProjectDir, cmd.EditorPath, args...)
 }
 
 // executeRunNative runs the native desktop runtime command.

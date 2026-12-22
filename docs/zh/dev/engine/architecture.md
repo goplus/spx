@@ -71,7 +71,7 @@ CLI 路径解析不改变进程工作目录；每条命令显式接收源码目�
 
 ### 运行时资产与精灵布局
 
-CLI 与 `launchpack` 使用同一个 `RuntimeNames` 命名契约和 `Assets.ValidateFiles` 完整集合检查。解释运行按实际 host 选择 Engine、相邻 PCK 和 bridge；旧安装路径依次检查嵌入资源、GOPATH/bin、可执行文件目录，选择第一个完整目录，禁止跨目录拼装。源码模式允许 bridge 来自独立构建目录；发布包和显式 manifest 仍保留原有版本、hash 与资源使用租约校验。
+CLI 与 `launchpack` 使用同一个 `RuntimeNames` 命名契约和 `Assets.ValidateFiles` 完整集合检查。解释运行按实际 host 选择 Engine、相邻 PCK 和 bridge；CLI 优先使用嵌入资源，缺少嵌入资源时从可执行文件真实路径所在目录或 `SPX_BIN` 指定的绝对目录读取完整运行时。源码模式允许 bridge 来自独立构建目录；发布包和显式 manifest 仍保留原有版本、hash 与资源使用租约校验。
 
 旧安装目录没有 bridge 版本元数据，只能断言同目录与选定文件名，不能将其称为已验证的二进制版本一致性。缺少组件的目录可继续向后查找；混合版本的 Engine/PCK 文件名和错误平台 bridge 会被拒绝。旧 CLI 现在也使用普通非符号链接文件检查，不再接受用文件符号链接拼装的安装。
 

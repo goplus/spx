@@ -3,9 +3,12 @@
 The browser assets and JavaScript tests are under `cmd/ispx/web` and `cmd/ispx/tests`.
 
 From the repository root, run `make build-wasm` to install the Web interpreter
-at `$(go env GOPATH)/bin/ispx.wasm`. The installer copies the build toolchain's
-`$(go env GOROOT)/lib/wasm/wasm_exec.js` to `$(go env GOPATH)/bin/ispx/go.wasm.exec.js`.
-`spx runweb` and all Web exports use this matched pair.
+at `.spx/bin/ispx.wasm` by default. Set `SPX_BIN` to an absolute path to change
+the installation directory. The installer copies the build toolchain's
+`$(go env GOROOT)/lib/wasm/wasm_exec.js` to `.spx/bin/ispx/go.wasm.exec.js`.
+`spx runweb` and all Web exports use this matched pair. Run `make build-wasm`
+again after editing the interpreter or browser files. This leaves the installed
+CLI and native library intact.
 
 The Web interpreter omits the ixgo bindings for `syscall/js` and `net/http` by default.
 With `syscall/js`, a game can call browser APIs directly.

@@ -17,14 +17,13 @@
 package fileutil
 
 import (
-	"archive/zip"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
+	"strings"
 )
 
 // CopyFile streams a file from src to dst, creating dst's parent directory and preserving file mode.
@@ -67,15 +66,27 @@ func CopyFile(src, dst string) (err error) {
 	return err
 }
 
+// CheckFileDestination permits a missing path or an existing regular file.
+// Use Lstat to reject symbolic links, including dangling links.
+func CheckFileDestination(dst string) error {
+	info, err := os.Lstat(dst)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("destination %q is not a regular non-symlink file", dst)
+	}
+	return nil
+}
+
 // ReplaceRegularFile rejects an existing non-regular or symlink destination,
 // renames src to dst, then sets mode except on Windows.
 // It does not validate src or pin either path against concurrent changes.
 func ReplaceRegularFile(src, dst string, mode os.FileMode) error {
-	if info, err := os.Lstat(dst); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return fmt.Errorf("destination %q is not a regular non-symlink file", dst)
-		}
-	} else if !os.IsNotExist(err) {
+	if err := CheckFileDestination(dst); err != nil {
 		return err
 	}
 	if err := os.Rename(src, dst); err != nil {
@@ -122,40 +133,33 @@ func ZipDirectory(srcDir, dstZip string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("source path is not a directory: %s", srcDir)
 	}
-	if err := os.MkdirAll(filepath.Dir(dstZip), 0o755); err != nil {
+	// Collect entries before creating a temporary archive. A previous output
+	// may be inside srcDir, including through an alias of its parent directory.
+	previous, err := os.Lstat(dstZip)
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	if err := os.RemoveAll(dstZip); err != nil {
-		return err
-	}
-
-	var files []string
+	files := make(map[string]string)
 	if err := filepath.WalkDir(srcDir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if previous != nil && strings.EqualFold(previous.Name(), entry.Name()) {
+			info, err := entry.Info()
+			if err != nil || os.SameFile(previous, info) {
+				return err
+			}
+		}
+		rel, err := filepath.Rel(srcDir, path)
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			return nil
-		}
-		files = append(files, path)
+		files[filepath.ToSlash(rel)] = path
 		return nil
 	}); err != nil {
 		return err
 	}
-	slices.Sort(files)
-
-	return writeZipFile(dstZip, func(writer *zip.Writer) error {
-		for _, path := range files {
-			rel, err := filepath.Rel(srcDir, path)
-			if err != nil {
-				return err
-			}
-			if err := addFileToZip(writer, path, filepath.ToSlash(rel)); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	return WriteNamedZip(dstZip, files)
 }
 
 func mkdirAllWithMode(path string, mode fs.FileMode) error {

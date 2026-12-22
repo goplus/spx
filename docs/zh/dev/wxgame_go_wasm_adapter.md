@@ -6,7 +6,7 @@
 
 ## 当前导出流程
 
-1. `spx exportminigame` 将已安装的 `$(go env GOPATH)/bin/ispx/go.wasm.exec.js` 合并到 `js/engine.js`。安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制这份文件。
+1. `spx exportminigame` 将已安装的 `.spx/bin/ispx/go.wasm.exec.js` 合并到 `js/engine.js`。安装脚本从构建 `ispx.wasm` 的 Go 工具链中复制这份文件。
 2. 小游戏适配器 [`cmd/spx/template/platform/webminigame/js/adpter.js`](../../../cmd/spx/template/platform/webminigame/js/adpter.js) 将 `GameGlobal.WebAssembly` 指向微信提供的 `WXWebAssembly`。
 3. 页面运行代码 [`cmd/ispx/web/game.js`](../../../cmd/ispx/web/game.js) 通过 `WebAssembly.instantiate(url, go.importObject)` 加载 Go wasm，然后创建兼容 facade 并交给 `go.run`。
 

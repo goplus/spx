@@ -33,8 +33,8 @@ func downloadRuntimePack(env engineDownloadEnv) error {
 
 func installRuntimePack(env engineDownloadEnv, extractDir string) error {
 	installs := []binaryInstall{
-		{"runtime.gdextension", filepath.Join(env.goBinDir, "runtime.gdextension")},
-		{"gdspxrt.pck", filepath.Join(env.goBinDir, "gdspxrt"+env.version+".pck")},
+		{"runtime.gdextension", filepath.Join(env.binDir, "runtime.gdextension")},
+		{"gdspxrt.pck", filepath.Join(env.binDir, "gdspxrt"+env.version+".pck")},
 	}
 	entries, err := os.ReadDir(extractDir)
 	if err != nil {

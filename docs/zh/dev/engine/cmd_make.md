@@ -6,22 +6,19 @@
 
 ## 快速开始
 
-准备预编译的本机编辑器和 runtime 资产，然后运行 demo：
+安装 CLI 和桌面运行时，然后运行示例。首次 Web 预览会按需补齐缺失的组件。
 
 ```sh
-make setup
+make install
 make list-demos
 make run DEMO_INDEX=2
-```
-
-为指定 runtime 模式准备 Web 资产：
-
-```sh
-make setup-web MODE=normal
 make runweb DEMO_INDEX=2
+make stop
 ```
 
-修改引擎或 SPX 模块时，从源码构建完整开发环境：
+要一次准备好桌面和 Web 环境，运行 `make install WEB=1 MODE=normal`。只需 Web 环境时，运行 `make setup-web MODE=normal`。
+
+修改引擎或 SPX 模块时，从源码构建完整开发环境。
 
 ```sh
 GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
@@ -33,10 +30,14 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 
 | 命令 | 说明 |
 | --- | --- |
-| `make setup` | 准备本机编辑器和 native runtime 资产。 |
-| `make setup-web MODE=...` | 为一种 runtime 模式准备 Web 资产。 |
+| `make install` | 增量编译 CLI，准备桌面运行时。 |
+| `make install WEB=1 MODE=...` | 同时准备指定模式的 Web 引擎、WASM 解释器和浏览器文件。 |
+| `make setup` | 准备已发布的本机编辑器和桌面运行时。 |
+| `make setup-web MODE=...` | 仅准备指定模式的 Web 环境。 |
+| `make build-wasm` | 重新编译 Web 解释器并更新浏览器文件。 |
 | `make dev MODE=...` | 测试本机 SPX 模块，再从源码构建完整的本地开发环境。 |
-| `make doctor` | 校验最终解析出的 lock、工具链、模块 profile 和 Godot checkout。 |
+| `make link` | 将当前工作树注册到共用的 `spx` 命令。 |
+| `make doctor` | 检查构建配置，显示选定的 CLI。 |
 | `make build-editor` | 从源码构建本机 editor。 |
 | `make build-desktop` | 从源码构建本机 desktop template 和 runtime pack。 |
 | `make build-web MODE=...` | 从源码构建 Web template 和匹配的 runtime。 |
@@ -51,12 +52,19 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 | --- | --- | --- |
 | `GODOT_SRC` | `./godot` | `dev` 和引擎 `build-*` 目标使用的 Godot 源码 checkout。 |
 | `SPX_MODULE_SRC` | `./godot_modules/spx` | 引擎构建和 `make generate` 使用的外置 SPX Godot 模块。 |
-| `MODE` | `normal` | Web 环境准备、构建、导出，以及 `dev` 中的 Web 构建。 |
+| `WEB` | `0` | 设为 `1` 时，`make install` 会同时准备 Web 环境。 |
+| `MODE` | `normal` | 选择安装、环境准备、构建和导出时使用的 Web 模式。 |
+| `FORCE` | 未设置 | 设为 `1` 时，重新执行选中的安装步骤，复用本地引擎资源。 |
+| `SPX_PREPARE_FORCE_REFRESH` | 本地关闭，GitHub Actions 开启 | 设为 `1` 时，强制刷新已发布的资源。 |
 | `WEB_LINK_OPTIMIZE` | 未设置，继承 module profile | `build-web` 和 `dev` 的 Web 链接覆盖项；设为 `1` 开启完整链接优化，设为 `0` 使用快速链接。 |
 | `DEMO_INDEX` | `3` | demo 命令选择的 tutorial 索引。 |
-| `PORT` | `8106` | Web demo 命令使用的端口。 |
+| `SPX_BIN` | 当前工作树的 `.spx/bin` | 自定义安装目录，须使用绝对路径。 |
+| `PORT` | 自动选择 | 为 `make runweb` 指定固定端口，范围为 1–65535。 |
 
-`MODE` 可选 `normal`、`minigame` 和 `miniprogram`。同一套 Web 环境的准备、构建、运行和导出应保持相同模式，避免 template 与 runtime 不匹配。
+`MODE` 可选 `normal`、`minigame` 和 `miniprogram`。准备环境、构建和导出时应使用同一模式。浏览器预览使用 `normal`。
+
+Web 模板按模式分别保存到选定的 SPX 安装目录。无论下载还是从源码构建，导出时生成的
+Godot 项目都直接引用对应的 ZIP，不改动用户级 Godot Web 模板。
 
 `GODOT_SRC` 和 `SPX_MODULE_SRC` 都支持绝对路径或相对路径；相对路径从 SPX 仓库根目录解析。使用仓库外的 Godot checkout 时，建议为 `GODOT_SRC` 传绝对路径。通常应保持 `SPX_MODULE_SRC` 的默认值，让仓库自有的外置模块及其构建 profile 成为唯一模块来源。
 
@@ -79,20 +87,62 @@ Godot 引擎制品与 SPX runtime pack 使用不同的构建身份：
 
 ## 常用流程
 
-### 使用预编译资产进行本地 SPX 开发
+### 多个工作树共用一个 `spx` 命令
+
+Make 目标直接使用当前工作树 `.spx/bin` 中的 CLI 和运行时。
+可以直接调用 `./.spx/bin/spx`，也可以在每个工作树中执行一次 `make link`，之后在任意目录使用 `spx`。
 
 ```sh
-make setup
 make install
-spx run --path tutorial/00-Hello
+make link
+spx which
+spx doctor
 ```
+
+`make link` 将启动器装入 Go 的 `GOBIN`。若未设置，则使用首个 `GOPATH` 下的 `bin`。
+请把该目录放在 `PATH` 最前面。启动器和 `make install-global` 安装的独立 CLI 同名，
+如果该位置已有独立安装的 `spx`，`make link` 会停止并提示处理。
+
+启动器按以下顺序选择安装目录。
+
+1. `SPX_BIN` 指定的绝对路径。
+2. 目标项目所在的 SPX 工作树。
+3. 当前目录所在的 SPX 工作树。
+4. 默认工作树，初始为第一个完成注册的工作树。
+
+选中的工作树尚未注册时，进入该工作树执行 `make link`。要切换默认工作树，
+可在已注册的工作树中执行 `spx use`，或在其他目录执行 `spx use /path/to/spx`。
+`spx which` 显示实际调用的 CLI 路径，`spx doctor` 检查运行时文件。
+只检查标准 Web 环境时可用 `spx doctor --mode normal`。
+
+修改 CLI 或原生桥接库后，再次执行 `make install` 即可增量更新。加上 `WEB=1` 可同时更新 Web 组件。
+`make install WEB=1 FORCE=1` 会重新执行安装步骤，并复用本地已有的编辑器和模板重新导出 Web 资源。
+需要重新获取已发布的 Web 资源时，执行 `SPX_PREPARE_FORCE_REFRESH=1 make setup-web`。
+
+`./.bin/buildctl env bin-dir` 显示安装目录，`make clean-assets` 清理其中的 SPX 产物。
+自定义 `SPX_BIN` 时，同一工作树内保持一致，不同工作树各用独立路径。
+`make install-global` 忽略 `SPX_BIN`。
 
 ### Web 开发
 
+Web 预览需要 Python 3。执行 `make link` 后，即可从仓库根目录预览示例。
+
 ```sh
-make setup-web MODE=normal
-make runweb DEMO_INDEX=2
+spx runweb tutorial/00-Hello
+spx stopweb tutorial/00-Hello
 ```
+
+在游戏目录中直接执行 `spx runweb` 即可。已有预览时会复用该项目的服务。
+新预览优先使用 8106，端口被占用时自动选择空闲端口。
+用 `spx runweb --port 8107` 或 `make runweb PORT=8107` 可指定固定端口，被占用时会报错。
+给 `spx runweb` 加上 `--no-browser` 可打印预览地址，跳过自动打开浏览器的步骤。
+
+在游戏目录中执行 `spx stopweb` 可停止该项目的预览。`make stop` 停止当前工作树的预览，
+`make stop-all` 停止所有工作树的 SPX 预览。
+
+标准 Web 引擎或解释器缺失、不完整时，`spx runweb` 会在选中工作树的 `.spx/bin` 中按需补齐，仓库外的游戏也能使用。
+自动补装会跳过其他工作树和自定义安装目录。使用自定义 `SPX_BIN` 时，保留该设置并执行 `make install WEB=1`。
+只需更新解释器和浏览器文件时，执行 `make build-wasm`。
 
 本地和普通 CI 继承 `godot_modules/spx/spx_scons_profile.json` 中的 `web_link_optimize=no`，默认快速链接。测量包体积、加载速度或运行性能时，开启完整优化：
 
@@ -143,6 +193,8 @@ VS Code 的 Microsoft C/C++ 扩展可通过 `.vscode/settings.json` 使用它，
 ```sh
 make buildctl
 
+./.bin/buildctl install
+./.bin/buildctl install --web normal --force
 ./.bin/buildctl setup host --published-runtime
 ./.bin/buildctl setup web --mode normal
 ./.bin/buildctl setup full --mode normal
@@ -156,7 +208,7 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-Makefile 会把 `setup`、`setup-web`、`dev` 和 `build-*` 映射到这些命令，并统一补充默认值；其中 `make setup` 明确选择已发布并经 manifest 校验的 runtime pack。除非 CI 任务需要直接执行某个编排步骤，否则优先使用 Make 目标。
+Makefile 会把 `install`、`setup`、`setup-web`、`dev` 和 `build-*` 映射到这些命令，并统一补充默认值；其中 `make setup` 明确选择已发布并经 manifest 校验的 runtime pack。除非 CI 任务需要直接执行某个编排步骤，否则优先使用 Make 目标。
 
 ## 运行和导出命令
 

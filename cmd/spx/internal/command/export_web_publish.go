@@ -25,9 +25,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
+	"github.com/goplus/spx/v4/internal/base/fileutil"
 )
 
 // A value receiver keeps staging paths private to this export.
@@ -70,7 +70,7 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 	if err := installWebProjectTemplate(template, cmd.ProjectDir); err != nil {
 		return fmt.Errorf("install web project template: %w", err)
 	}
-	return publishWebDirectory(cmd.WebDir, final, filepath.Join(stage, "previous"), exchangeWebDirectories)
+	return fileutil.PublishDir(cmd.WebDir, final, filepath.Join(stage, "previous"))
 }
 
 // Fill missing scaffold files without overwriting another target's project settings.
@@ -121,41 +121,4 @@ func ensureWebDirectory(dir string) error {
 		return fmt.Errorf("expected a directory at %q", dir)
 	}
 	return err
-}
-
-func publishWebDirectory(staged, final, previous string, exchange func(string, string) error) error {
-	info, err := os.Lstat(final)
-	if errors.Is(err, os.ErrNotExist) {
-		return os.Rename(staged, final)
-	}
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("web output %q is not a directory", final)
-	}
-	// Some filesystems reject the exchange flag. Sandboxes can also block
-	// renameat2 with EPERM while permitting ordinary renames.
-	err = exchange(staged, final)
-	if !errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.EPERM) {
-		return err
-	}
-
-	if err := os.Rename(final, previous); err != nil {
-		return fmt.Errorf("back up web export: %w", err)
-	}
-	if err := os.Rename(staged, final); err != nil {
-		return restoreWebDirectory(previous, final, err)
-	}
-	if err := os.RemoveAll(previous); err != nil {
-		logWarnf("Could not clean up previous web export at %s: %v", previous, err)
-	}
-	return nil
-}
-
-func restoreWebDirectory(previous, final string, publishErr error) error {
-	if err := os.Rename(previous, final); err != nil {
-		return errors.Join(publishErr, fmt.Errorf("previous web export is at %s: %w", previous, err))
-	}
-	return publishErr
 }

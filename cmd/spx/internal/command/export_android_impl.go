@@ -61,8 +61,8 @@ func (cmd *CmdTool) executeExportApk() error {
 		return fmt.Errorf("failed to create build directory: %w", err)
 	}
 
-	if _, err := os.Stat(cmd.CmdPath); os.IsNotExist(err) {
-		return fmt.Errorf("godot binary not found at %s", cmd.CmdPath)
+	if _, err := os.Stat(cmd.EditorPath); os.IsNotExist(err) {
+		return fmt.Errorf("godot binary not found at %s", cmd.EditorPath)
 	}
 
 	projectFilePath := filepath.Join(cmd.ProjectDir, "project.godot")
@@ -73,7 +73,7 @@ func (cmd *CmdTool) executeExportApk() error {
 	cmd.importMobileProjectResources()
 
 	logInfof("Exporting Godot project to APK")
-	if err := util.ExecCommand(util.CommandOptions{}, cmd.CmdPath,
+	if err := util.ExecCommand(util.CommandOptions{}, cmd.EditorPath,
 		"--headless", "--path", cmd.ProjectDir, "--export-debug", "Android", apkPath,
 	); err != nil {
 		return fmt.Errorf("failed to export APK: %w", err)
