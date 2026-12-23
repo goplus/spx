@@ -143,13 +143,14 @@ TEST_CASE("[SceneTree][SPX] Ask restores input focus when the panel is shown aga
 	Window *window = SceneTree::get_singleton()->get_root();
 	LineEdit *input = memnew(LineEdit);
 	LineEdit *other = memnew(LineEdit);
-	window->add_child(input);
 	window->add_child(other);
-	SpxAskButton *button = memnew(SpxAskButton);
-	input->add_child(button);
-
 	other->grab_focus();
 	input->hide();
+	window->add_child(input);
+	SpxAskButton *button = memnew(SpxAskButton);
+	input->add_child(button);
+	CHECK(other->has_focus());
+
 	input->show();
 	CHECK(input->has_focus());
 

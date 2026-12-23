@@ -1,3 +1,5 @@
+import "fmt"
+
 var (
 	items List
 	empty List
@@ -5,9 +7,42 @@ var (
 )
 
 onStart => {
-	items.init("苹果", 1.23456789, true, "", "[b]literal text[/b]", "A very long item is clipped inside its row", "first line\nsecond line")
-	for i := 0; i < 10000; i++ {
+	items.init("苹果", 1.23456789, true, "", "[b]literal text[/b]", "A very long item is clipped inside its row", "first line\nsecond line", "中文😃\"Q\"\\path\tend")
+	for i := 0; i < 9999; i++ {
 		items.append(items.len() + 1)
+	}
+	println "Ready: Space dumps Go values, T changes row 1 after 5 seconds"
+	shift, anyDown := false, false
+	for {
+		s, a := keyPressed(KeyShift), keyPressed(KeyAny)
+		if s != shift || a != anyDown {
+			fmt.Printf("KeyPressed Shift=%t Any=%t\n", s, a)
+			shift, anyDown = s, a
+		}
+		wait 0.02s
+	}
+}
+
+onKey KeyShift, => { println "OnKey Shift" }
+onKey KeyAny, => { println "OnKey Any" }
+
+onKey KeySpace, => {
+	n := items.len()
+	fmt.Printf("Go length=%d hidden=%t\n", n, hidden)
+	for i := 0; i < n && i < 8; i++ {
+		fmt.Printf("row %d = %q\n", i+1, items.at(i).string())
+	}
+	if n > 8 {
+		fmt.Printf("last = %q\n", items.at(n-1).string())
+	}
+}
+
+onKey KeyT, => {
+	println "Edit row 1 now and leave the draft open"
+	wait 5s
+	if items.len() > 0 {
+		items.set(0, "timer: " + items.at(0).string())
+		println "Go replaced row 1"
 	}
 }
 

@@ -35,6 +35,7 @@
 #include "core/templates/vector.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/slider.h"
+#include "scene/gui/text_edit.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 #include "tests/test_macros.h"
@@ -193,6 +194,41 @@ TEST_CASE("[SceneTree][SPX] Input proxy normalizes key codes in priority order")
 		CHECK_EQ(key_releases[0], (GdInt)test_case.expected);
 		CHECK_FALSE(fixture.input->get_key(key_releases[0]));
 	}
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy pairs keys without a viewport and filters focused TextEdit presses") {
+	struct TestProxy : SpxInputProxy {
+		using SpxInputProxy::input;
+		using SpxInputProxy::unhandled_input;
+	};
+	InputFixture fixture;
+	TestProxy *proxy = memnew(TestProxy);
+	Ref<InputEventKey> shift;
+	shift.instantiate();
+	shift->set_keycode(Key::SHIFT);
+	shift->set_pressed(true);
+	proxy->unhandled_input(shift);
+	CHECK(proxy->is_game_key_pressed(int(Key::SHIFT)));
+	CHECK_EQ(key_presses.size(), 1);
+	shift->set_pressed(false);
+	proxy->input(shift);
+	CHECK_FALSE(proxy->has_game_keys());
+	CHECK_EQ(key_releases.size(), 1);
+
+	fixture.root->add_child(proxy);
+	TextEdit *edit = memnew(TextEdit);
+	fixture.root->add_child(edit);
+	edit->grab_focus();
+	CHECK(edit->has_focus());
+	// Exercise the fallback even if the GUI consumes Shift on this platform.
+	shift->set_pressed(true);
+	proxy->unhandled_input(shift);
+	CHECK_FALSE(proxy->has_game_keys());
+	shift->set_pressed(false);
+	proxy->input(shift);
+	CHECK_EQ(key_presses.size(), 1);
+	CHECK_EQ(key_releases.size(), 1);
+	memdelete(proxy);
 }
 
 TEST_CASE("[SceneTree][SPX] Input proxy filters GUI presses and pairs releases across focus changes") {
