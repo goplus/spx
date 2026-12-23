@@ -14,9 +14,23 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 # Only the preview response gets the polling script. The published page stays
 # ready to deploy, even while the preview is running.
-RELOAD_SCRIPT = b"""
+RELOAD_SCRIPT = """
 <script>
 (() => {
+    // Only the running tab follows a save. The lab enables Start once the
+    // new engine is ready, which can take longer than one polling interval.
+    const start = document.getElementById("startGameBtn");
+    if (start && history.state?.spxRestart === %(pid)d) {
+        const ready = new MutationObserver(() => {
+            if (start.disabled) return;
+            ready.disconnect();
+            const {spxRestart, ...state} = history.state;
+            history.replaceState(state, "");
+            start.click();
+        });
+        ready.observe(start, {attributeFilter: ["disabled"]});
+    }
+
     const error = document.createElement("pre");
     error.style.cssText = `position:fixed;inset:0 0 auto;max-height:50vh;overflow:auto;
         z-index:2147483647;margin:0;padding:1em;background:#421717;color:white;white-space:pre-wrap`;
@@ -27,7 +41,13 @@ RELOAD_SCRIPT = b"""
             const response = await fetch("/.spx-reload", {cache: "no-store"});
             if (response.status === 404) return location.reload();
             const status = await response.json();
-            if (status.pid !== %d || status.revision !== %d) return location.reload();
+            if (status.pid !== %(pid)d) return location.reload();
+            if (status.revision !== %(revision)d) {
+                if (document.getElementById("stopGameBtn")?.disabled === false) {
+                    history.replaceState({...history.state, spxRestart: status.pid}, "");
+                }
+                return location.reload();
+            }
             error.hidden = !status.error;
             if (error.textContent !== status.error) error.textContent = status.error;
         } catch {
@@ -132,7 +152,7 @@ class SPXRequestHandler(SimpleHTTPRequestHandler):
                 self.send_error(503, "Preview unavailable")
                 return None
             before, body, after = html.partition(b"</body>")
-            script = RELOAD_SCRIPT % (status["pid"], status["revision"])
+            script = (RELOAD_SCRIPT % status).encode()
             return self.reply(before + script + body + after, "text/html")
         return super().send_head()
 

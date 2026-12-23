@@ -423,6 +423,13 @@ func TestPreviewRequiresProjectLock(t *testing.T) {
 	}
 }
 
+func TestPreviewRequiresDedicatedStdout(t *testing.T) {
+	server := &exec.Cmd{Stdout: io.Discard}
+	if _, err := startPreview(server); err == nil || !strings.Contains(err.Error(), "Stdout") {
+		t.Fatalf("preview with redirected stdout: %v", err)
+	}
+}
+
 func TestPreviewStartupTimeoutReapsServer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires sleep")
@@ -515,11 +522,7 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 			script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
 			wantArgs := fmt.Sprintf("%s -r %s -p %d", script, cmd.WebDir, cmd.ServerPort)
 			if cmd.Args.Watch {
-				cli, err := cliPath()
-				if err != nil {
-					t.Fatal(err)
-				}
-				wantArgs += " --watch " + cli
+				wantArgs += " --watch"
 			}
 			if !strings.Contains(calls, wantArgs+" ") || !strings.Contains(calls, " --spx-project=") {
 				t.Fatalf("server invocation = %q, want %q", calls, wantArgs)
@@ -575,6 +578,43 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 				t.Fatalf("stale PID file retained: %v", err)
 			}
 		})
+	}
+}
+
+func TestPreviewRetainsStateOnStopFailure(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a known PID limit")
+	}
+	cmd := CmdTool{TargetDir: t.TempDir(), BinDir: t.TempDir()}
+	// Simulate the watcher exiting between ps and kill. Use a PID outside
+	// the kernel's PID range so no running process can receive a signal.
+	const pid = "2147483647"
+	const state = pid + " 8060 true"
+	writeCommandTestFile(t, cmd.webServerPIDPath(), state)
+	started := filepath.Join(cmd.TargetDir, "started")
+	t.Setenv("SPX_STARTED", started)
+	installCommandTestTools(t, map[string]string{
+		"ps":     "echo gdspx_web_server.py " + webserver.Project(cmd.TargetDir) + " " + webserver.Worktree(cmd.BinDir),
+		"python": `echo started > "$SPX_STARTED"; echo 8061`,
+	})
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "stop web server "+pid) {
+			t.Fatalf("expected stop failure, got %v", err)
+		}
+		if got := readTestFile(t, cmd.webServerPIDPath()); got != state {
+			t.Fatalf("failed stop changed preview record to %q", got)
+		}
+	}
+	check(cmd.StopWeb())
+	for _, port := range []int{8060, 0} {
+		cmd.ServerPort = port
+		_, err := cmd.ensureWebServer(0)
+		check(err)
+		// Only an automatic port allows a replacement to start before stopping.
+		if fileExists(started) != (port == 0) {
+			t.Fatalf("unexpected preview startup order on port %d", port)
+		}
 	}
 }
 
@@ -915,14 +955,16 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	if port == other {
 		t.Fatalf("two projects sharing port %d", port)
 	}
-	if again, err := first.ensureWebServer(0); err != nil || again != port {
-		t.Fatalf("reuse preview = %d, %v, want %d", again, err, port)
-	}
-	// A failed mode change on an automatic port must keep the old server.
 	previous, err := first.previewState()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A preview started before --watch was introduced must still be reusable.
+	writeCommandTestFile(t, first.webServerPIDPath(), fmt.Sprintf("%d %d\n", previous.pid, port))
+	if again, err := first.ensureWebServer(0); err != nil || again != port {
+		t.Fatalf("reuse preview = %d, %v, want %d", again, err, port)
+	}
+	// A failed mode change on an automatic port must keep the old server.
 	broken := *first
 	broken.ProjectDir = t.TempDir() // No server script.
 	if _, err := broken.ensureWebServer(time.Now().UnixNano()); err == nil {
@@ -957,6 +999,40 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	}
 	if again, err := second.ensureWebServer(0); err != nil || again != other {
 		t.Fatalf("foreign stop affected preview: %d, %v", again, err)
+	}
+}
+
+func TestWatchExporterLifetime(t *testing.T) {
+	cmd := newPreviewFixture(t)
+	cli, err := cliPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.BinDir = filepath.Dir(cli)
+	if got, err := cmd.watchCLI(); err != nil || got != cli {
+		t.Fatalf("installed exporter = %q, %v, want %q", got, err, cli)
+	}
+
+	// Simulate go run with a separate runtime installation. The watcher
+	// must be able to execute its copy independently of the parent binary.
+	cmd.BinDir = t.TempDir()
+	exporter, err := cmd.watchCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(exporter) != filepath.Dir(cmd.WebDir) {
+		t.Fatalf("expected exporter alongside the served directory, got %q", exporter)
+	}
+	if err := exec.CommandContext(t.Context(), exporter, "-test.run=^$").Run(); err != nil {
+		t.Fatalf("run retained exporter: %v", err)
+	}
+	cmd.BinDir = t.TempDir()
+	if other, err := cmd.watchCLI(); err != nil || other == exporter {
+		t.Fatalf("another worktree reused exporter %q: %v", other, err)
+	}
+	cmd.WebDir = filepath.Join(exporter, "web") // A file blocks the copy.
+	if _, err := cmd.previewCommand(webserver.Project(cmd.TargetDir), 1); err == nil {
+		t.Fatal("accepted a watcher without a durable exporter")
 	}
 }
 

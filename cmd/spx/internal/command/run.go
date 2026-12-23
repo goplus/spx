@@ -19,6 +19,7 @@ package command
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -268,7 +269,7 @@ func (cmd *CmdTool) previewCommand(project string, watchSince int64) (*exec.Cmd,
 	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
 	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort))
 	if watchSince != 0 {
-		cli, err := cliPath()
+		cli, err := cmd.watchCLI()
 		if err != nil {
 			return nil, err
 		}
@@ -278,6 +279,22 @@ func (cmd *CmdTool) previewCommand(project string, watchSince int64) (*exec.Cmd,
 	}
 	server.Args = append(server.Args, project, webserver.Worktree(cmd.BinDir))
 	return server, nil
+}
+
+// With SPX_BIN set, go run can start a preview from a temporary executable.
+// Keep that exact exporter alongside the Web output, outside the served tree.
+func (cmd *CmdTool) watchCLI() (string, error) {
+	cli, err := cliPath()
+	if err != nil || filepath.Dir(cli) == cmd.BinDir {
+		return cli, err
+	}
+	// A failed switch to another worktree must not replace the active exporter.
+	name := fmt.Sprintf("spx-watch-%.8x", sha256.Sum256([]byte(cmd.BinDir)))
+	dst := spxpath.Executable(filepath.Dir(cmd.WebDir), name)
+	return dst, fileutil.WriteFileAtomic(dst, func(f *os.File) error {
+		_, err := (fileutil.StableReader{}).Copy(cli, f)
+		return errors.Join(err, f.Chmod(0o700))
+	}, nil)
 }
 
 type webPreview struct {
@@ -300,7 +317,10 @@ func (cmd *CmdTool) previewState() (webPreview, error) {
 		return webPreview{}, fmt.Errorf("failed to read web server pid: %w", err)
 	}
 	var prev webPreview
-	_, err = fmt.Sscan(string(data), &prev.pid, &prev.port, &prev.watch)
+	n, err := fmt.Sscan(string(data), &prev.pid, &prev.port, &prev.watch)
+	if n == 2 && err == io.EOF {
+		err = nil // Pre-watch previews recorded only the PID and port.
+	}
 	if err != nil || prev.pid <= 0 || prev.port <= 0 || prev.port > 65535 {
 		return webPreview{}, nil
 	}
