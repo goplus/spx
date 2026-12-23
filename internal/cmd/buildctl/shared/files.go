@@ -62,17 +62,8 @@ func ExtractZipWithOptions(srcZip, dstDir string, options ZipExtractOptions) err
 	return err
 }
 
-func FetchURLToFile(url, dst string) error {
-	return FetchURLToFileWithLimit(url, dst, runtimebundle.MaxArchiveBytes)
-}
-
-// FetchURLToFileWithLimit downloads atomically within maxBytes.
-func FetchURLToFileWithLimit(url, dst string, maxBytes int64) error {
-	return DownloadURL(url, dst, maxBytes, nil)
-}
-
-// DownloadURL publishes a bounded response only after its body closes cleanly.
-func DownloadURL(url, dst string, maxBytes int64, progress func(int64, int64)) error {
+// DownloadFile publishes a bounded response only after its body closes cleanly.
+func DownloadFile(url, dst string, maxBytes int64) error {
 	resp, err := openDownload(context.Background(), url, maxBytes)
 	if err != nil {
 		return err
@@ -80,7 +71,7 @@ func DownloadURL(url, dst string, maxBytes int64, progress func(int64, int64)) e
 	closeBody := sync.OnceValue(resp.Body.Close)
 	defer closeBody() // Staging or copying can fail before publication.
 	return fileutil.WriteFileAtomic(dst, func(file *os.File) error {
-		if err := copyDownload(file, resp, url, maxBytes, progress); err != nil {
+		if err := copyDownload(file, resp, url, maxBytes); err != nil {
 			return err
 		}
 		return closeBody()
@@ -99,7 +90,19 @@ func DownloadTo(ctx context.Context, url string, dst io.Writer, maxBytes int64, 
 			err = closeErr
 		}
 	}()
-	return copyDownload(dst, resp, url, maxBytes, progress)
+	output := dst
+	if progress != nil && resp.ContentLength > 0 {
+		var downloaded int64
+		output = writerFunc(func(p []byte) (int, error) {
+			n, writeErr := dst.Write(p)
+			downloaded += int64(n)
+			if n > 0 && downloaded <= maxBytes {
+				progress(downloaded, resp.ContentLength)
+			}
+			return n, writeErr
+		})
+	}
+	return copyDownload(output, resp, url, maxBytes)
 }
 
 func openDownload(ctx context.Context, url string, maxBytes int64) (*http.Response, error) {
@@ -125,20 +128,8 @@ func openDownload(ctx context.Context, url string, maxBytes int64) (*http.Respon
 	return resp, nil
 }
 
-func copyDownload(dst io.Writer, resp *http.Response, url string, maxBytes int64, progress func(int64, int64)) error {
-	output := dst
-	if progress != nil && resp.ContentLength > 0 {
-		var downloaded int64
-		output = writerFunc(func(p []byte) (int, error) {
-			n, writeErr := dst.Write(p)
-			downloaded += int64(n)
-			if n > 0 && downloaded <= maxBytes {
-				progress(downloaded, resp.ContentLength)
-			}
-			return n, writeErr
-		})
-	}
-	downloaded, err := io.Copy(output, io.LimitReader(resp.Body, downloadLimitWithOverflow(maxBytes)))
+func copyDownload(dst io.Writer, resp *http.Response, url string, maxBytes int64) error {
+	downloaded, err := io.Copy(dst, io.LimitReader(resp.Body, downloadReadLimit(maxBytes)))
 	if downloaded > maxBytes {
 		return fmt.Errorf("%w: download %s exceeds limit %d", runtimebundle.ErrArchiveLimit, url, maxBytes)
 	}
@@ -157,7 +148,8 @@ func (e *HTTPStatusError) Error() string {
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-func downloadLimitWithOverflow(maxBytes int64) int64 {
+// Read one extra byte to detect oversized responses even without a declared length.
+func downloadReadLimit(maxBytes int64) int64 {
 	if maxBytes == math.MaxInt64 {
 		return maxBytes
 	}

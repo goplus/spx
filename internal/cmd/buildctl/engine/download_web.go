@@ -28,9 +28,20 @@ import (
 // PrepareWebAssets only resolves published assets when a local export input
 // is missing. A source-built editor and template work offline.
 func PrepareWebAssets(repoRoot, mode, assetDir string) error {
-	editor, template, err := webInputs(repoRoot, mode, assetDir)
-	if err != nil || (!editor && !template) {
+	spec, err := webmode.Lookup(mode)
+	if err != nil {
 		return err
+	}
+	bin, err := shared.ResolveBinDir(repoRoot)
+	if err != nil {
+		return err
+	}
+	version := release.DefaultRuntimeLock().RuntimeVersion
+	template := spec.TemplatePath(bin, version)
+	needEditor := shouldDownloadPreparedAsset(spxpath.Executable(bin, "gdspx"+version))
+	needTemplate := shouldDownloadWebTemplate(template, assetDir)
+	if !needEditor && !needTemplate {
+		return nil
 	}
 
 	// Both inputs share one manifest and the worktree's Web installation.
@@ -38,7 +49,7 @@ func PrepareWebAssets(repoRoot, mode, assetDir string) error {
 	if err != nil {
 		return err
 	}
-	if editor {
+	if needEditor {
 		env.platform, err = shared.HostPlatform()
 		if err != nil {
 			return err
@@ -47,29 +58,14 @@ func PrepareWebAssets(repoRoot, mode, assetDir string) error {
 			return err
 		}
 	}
-	if template {
-		return downloadWebAssets(env, mode)
+	if needTemplate {
+		return fetchEngineAsset(env, spec.ReleaseTemplate, template)
 	}
 	return nil
 }
 
-func webInputs(repoRoot, mode, assetDir string) (editor, template bool, err error) {
-	spec, err := webmode.Lookup(mode)
-	if err != nil {
-		return false, false, err
-	}
-	bin, err := shared.ResolveBinDir(repoRoot)
-	if err != nil {
-		return false, false, err
-	}
-	version := release.DefaultRuntimeLock().RuntimeVersion
-	editor = shouldDownloadPreparedAsset(spxpath.Executable(bin, "gdspx"+version))
-	template = assetDir != "" || needWebTemplate(spec.TemplatePath(bin, version))
-	return editor, template, nil
-}
-
-func needWebTemplate(path string) bool {
-	if shouldDownloadPreparedAsset(path) {
+func shouldDownloadWebTemplate(path, assetDir string) bool {
+	if assetDir != "" || shouldDownloadPreparedAsset(path) {
 		return true
 	}
 	z, err := zip.OpenReader(path)
@@ -85,9 +81,9 @@ func downloadWebAssets(env engineDownloadEnv, mode string) error {
 	if err != nil {
 		return err
 	}
-	cachedZip := spec.TemplatePath(env.binDir, env.version)
-	if env.assetDir == "" && !needWebTemplate(cachedZip) {
+	template := spec.TemplatePath(env.binDir, env.version)
+	if !shouldDownloadWebTemplate(template, env.assetDir) {
 		return nil
 	}
-	return fetchEngineAsset(env, spec.ReleaseTemplate, cachedZip)
+	return fetchEngineAsset(env, spec.ReleaseTemplate, template)
 }

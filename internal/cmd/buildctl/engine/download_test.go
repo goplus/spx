@@ -639,7 +639,7 @@ func TestWebTemplateReuseRequiresReadableArchive(t *testing.T) {
 	env.assetDir = ""
 	path := filepath.Join(env.binDir, "gdspxtest_webpack.zip")
 	mustWriteFile(t, path, []byte("truncated"))
-	if !needWebTemplate(path) {
+	if !shouldDownloadWebTemplate(path, "") {
 		t.Fatal("truncated Web template reused")
 	}
 	if err := writeZipFixture(path, map[string]string{"godot.js": "built"}); err != nil {

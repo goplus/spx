@@ -105,7 +105,7 @@ func androidNDKArchiveForOS(goos string) (androidNDKArchive, error) {
 }
 
 func fetchAndroidNDK(url, dst string) error {
-	return shared.FetchURLToFileWithLimit(url, dst, maxNDKArchiveBytes)
+	return shared.DownloadFile(url, dst, maxNDKArchiveBytes)
 }
 
 func parseToolSetupNDKArgs(args []string) (toolSetupNDKConfig, error) {
