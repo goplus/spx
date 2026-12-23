@@ -31,6 +31,9 @@
 #include "spx_input_proxy.h"
 
 #include "core/os/keyboard.h"
+#include "scene/gui/line_edit.h"
+#include "scene/gui/text_edit.h"
+#include "scene/main/viewport.h"
 #include "spx_engine.h"
 
 // Prefer Unicode so shifted symbols such as '!' keep their character code.
@@ -54,6 +57,16 @@ static Vector2i key_identity(const Ref<InputEventKey> &p_event) {
 		key = p_event->get_keycode();
 	}
 	return Vector2i(int(key != Key::NONE ? key : p_event->get_key_label()), int(p_event->get_location()));
+}
+
+static bool text_input_has_focus(const SpxInputProxy *p_proxy) {
+	Viewport *viewport = p_proxy->get_viewport();
+	if (viewport == nullptr) {
+		return false;
+	}
+	Control *focus_owner = viewport->gui_get_focus_owner();
+	return Object::cast_to<LineEdit>(focus_owner) != nullptr ||
+			Object::cast_to<TextEdit>(focus_owner) != nullptr;
 }
 
 bool SpxInputProxy::is_game_key_pressed(GdInt p_key) const {
@@ -118,6 +131,12 @@ void SpxInputProxy::input(const Ref<InputEvent> &p_event) {
 void SpxInputProxy::unhandled_input(const Ref<InputEvent> &p_event) {
 	Ref<InputEventKey> key_event = p_event;
 	if (key_event.is_valid() && key_event->is_pressed()) {
+		// Key events that the text control does not consume, including modifier
+		// presses, still belong to the active text entry. Keep them out of game
+		// scripts while a text control owns keyboard focus.
+		if (text_input_has_focus(this)) {
+			return;
+		}
 		const Vector2i id = key_identity(key_event);
 		if (const GdInt *held = keys_awaiting_release.getptr(id)) {
 			SPX_CALLBACK->func_on_key_pressed(*held);

@@ -199,12 +199,23 @@ TEST_CASE("[SceneTree][SPX] Input proxy filters GUI presses and pairs releases a
 	InputFixture fixture;
 	LineEdit *edit = memnew(LineEdit);
 	fixture.root->add_child(edit);
+	Ref<InputEventKey> shift;
+	shift.instantiate();
+	shift->set_keycode(Key::SHIFT);
+	shift->set_physical_keycode(Key::SHIFT);
+	shift->set_pressed(true);
+	edit->grab_focus();
+	fixture.window->push_input(shift, true);
+	CHECK(key_presses.is_empty());
+	shift->set_pressed(false);
+	fixture.window->push_input(shift, true);
+	CHECK(key_releases.is_empty());
+
 	Ref<InputEventKey> key;
 	key.instantiate();
 	key->set_keycode(Key::A);
 	key->set_unicode(U'a');
 	key->set_pressed(true);
-	edit->grab_focus();
 	fixture.window->push_input(key, true);
 	CHECK_EQ(edit->get_text(), "a");
 	CHECK_FALSE(fixture.input->get_key(-1));

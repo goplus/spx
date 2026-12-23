@@ -139,6 +139,29 @@ TEST_CASE("[SceneTree][SPX] Ask forwards only its own text submissions through t
 	memdelete(input);
 }
 
+TEST_CASE("[SceneTree][SPX] Ask restores input focus when the panel is shown again") {
+	Window *window = SceneTree::get_singleton()->get_root();
+	LineEdit *input = memnew(LineEdit);
+	LineEdit *other = memnew(LineEdit);
+	window->add_child(input);
+	window->add_child(other);
+	SpxAskButton *button = memnew(SpxAskButton);
+	input->add_child(button);
+
+	other->grab_focus();
+	input->hide();
+	input->show();
+	CHECK(input->has_focus());
+
+	other->grab_focus();
+	input->hide();
+	input->show();
+	CHECK(input->has_focus());
+
+	memdelete(other);
+	memdelete(input);
+}
+
 TEST_CASE("[SceneTree][SPX] UI binding preserves click order and observes destruction") {
 	BindingListener binding_listener;
 	PressedListener pressed_listener;
