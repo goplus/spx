@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/goplus/spx/v4/internal/base/spxlink"
@@ -166,22 +167,21 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 	cfg := workflow.BuildConfig{Target: args[0]}
 	fs := flag.NewFlagSet("build "+cfg.Target, flag.ContinueOnError)
 	fs.StringVar(&cfg.Mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
-	webLinkOptimize := fs.Bool("web-link-optimize", true, "override the module profile's Web link optimization (true for release optimization)")
+	fs.BoolVar(&cfg.Force, "force", false, "run all dev build steps")
+	fs.BoolFunc("web-link-optimize", "override the module profile's Web link optimization", func(value string) error {
+		optimize, err := strconv.ParseBool(value)
+		cfg.WebLinkOptimize = &optimize
+		return err
+	})
 	fs.Usage = printBuildCommandUsage
 	if err := shared.ParseFlags(fs, args[1:]); err != nil {
 		return workflow.BuildConfig{}, err
 	}
-
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "web-link-optimize" {
-			cfg.WebLinkOptimize = webLinkOptimize
-		}
-	})
 	return workflow.NormalizeBuildConfig(cfg)
 }
 
 func printBuildCommandUsage() {
-	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|minigame|miniprogram] [--web-link-optimize]")
+	fmt.Fprintln(os.Stderr, "Usage: buildctl build <dev|editor|desktop|web|android|ios> [--mode normal|minigame|miniprogram] [--web-link-optimize] [--force]")
 }
 
 func runDoctor(args []string) error {

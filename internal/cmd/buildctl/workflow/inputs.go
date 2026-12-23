@@ -122,7 +122,13 @@ func hashFiles(seed string, files []string) (string, error) {
 }
 
 func templateInputs(root string) (string, error) {
-	files := sources(root, "cmd/spx/internal/command/export*.go", "internal/cmd/buildctl/runtimecmd/*.go")
+	// The exporter prepares and copies the project before invoking Godot.
+	// Track the packages involved in that path, including shared helpers.
+	files := sources(root,
+		"cmd/spx/appname.txt", "cmd/spx/internal/command/*.go", "cmd/spx/internal/util/*.go",
+		"internal/base/fileutil/*.go", "internal/base/spxpath/*.go", "internal/base/webmode/*.go",
+		"internal/cmd/buildctl/runtimecmd/*.go",
+	)
 	err := filepath.WalkDir(filepath.Join(root, defaultTemplateProjectDir), func(path string, entry fs.DirEntry, err error) error {
 		if err == nil && !entry.IsDir() {
 			files = append(files, path)

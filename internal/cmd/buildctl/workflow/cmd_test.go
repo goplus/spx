@@ -165,7 +165,6 @@ func TestWorkflowLifecycleAndRunnerErrors(t *testing.T) {
 }
 
 func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
-	optimized, unoptimized := true, false
 	for _, tt := range []struct {
 		cfg     BuildConfig
 		message string
@@ -175,8 +174,8 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 		{BuildConfig{Target: "web", Mode: "unknown"}, "unsupported web-mode: unknown"},
 		{BuildConfig{Target: "editor", Mode: "minigame"}, "--mode is only supported by build dev and build web"},
 		{BuildConfig{Target: "desktop", Mode: "normal"}, "--mode is only supported by build dev and build web"},
-		{BuildConfig{Target: "android", WebLinkOptimize: &unoptimized}, "--web-link-optimize is only supported by build dev and build web"},
-		{BuildConfig{Target: "ios", WebLinkOptimize: &optimized}, "--web-link-optimize is only supported by build dev and build web"},
+		{BuildConfig{Target: "android", WebLinkOptimize: new(false)}, "--web-link-optimize is only supported by build dev and build web"},
+		{BuildConfig{Target: "ios", WebLinkOptimize: new(true)}, "--web-link-optimize is only supported by build dev and build web"},
 	} {
 		t.Run(tt.cfg.Target, func(t *testing.T) {
 			runner := &recordingRunner{repoRoot: t.TempDir()}
@@ -407,11 +406,18 @@ func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 	}
 }
 
+func (r *installFixture) exportSteps() []string {
+	var steps []string
+	for _, cmd := range r.commands {
+		steps = append(steps, cmd.args[2])
+	}
+	return steps
+}
+
 func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("fixture executables require Linux or macOS")
 	}
-	optimized, unoptimized := true, false
 	install := []recordedCall{{script: "cmd/spx/install.sh"}}
 	installWeb := []recordedCall{{script: "cmd/spx/install.sh", args: []string{"--web"}}}
 	for _, tt := range []struct {
@@ -426,61 +432,53 @@ func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 		{"web", "web", nil, install, []string{"exporttemplateweb"}},
 		{"android", "android", nil, nil, nil},
 		{"ios", "ios", nil, nil, nil},
-		{"fast web", "web", &unoptimized, install, []string{"exporttemplateweb"}},
-		{"optimized dev", "dev", &optimized, installWeb, []string{"exportpack", "exporttemplateweb"}},
+		{"fast web", "web", new(false), install, []string{"exporttemplateweb"}},
+		{"optimized dev", "dev", new(true), installWeb, []string{"exportpack", "exporttemplateweb"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			target, webLinkOptimize := tt.target, tt.optimize
 			runner := newWorkflowBuildFixture(t)
 			database := filepath.Join(os.Getenv("GODOT_SRC"), "compile_commands.json")
-			previousDatabase := []byte("[{\"command\":\"previous editor\"}]\n")
-			mustWriteFile(t, database, previousDatabase)
-			if err := Build(BuildConfig{Target: target, WebLinkOptimize: webLinkOptimize}, runner); err != nil {
+			wantDatabase := "[{\"command\":\"previous editor\"}]\n"
+			mustWriteFile(t, database, []byte(wantDatabase))
+			if err := Build(BuildConfig{Target: tt.target, WebLinkOptimize: tt.optimize}, runner); err != nil {
 				t.Fatal(err)
 			}
-			commands, err := os.ReadFile(filepath.Join(runner.repoRoot, "scons-commands"))
-			if err != nil {
-				t.Fatal(err)
+			commands := readBuildFile(t, filepath.Join(runner.repoRoot, "scons-commands"))
+			var wantOverride string
+			if tt.optimize != nil {
+				wantOverride = fmt.Sprintf("web_link_optimize=%t", *tt.optimize)
 			}
-			overrideCommands := 0
-			for command := range strings.SplitSeq(string(commands), "\n") {
-				if strings.Contains(command, "web_link_optimize=") {
-					overrideCommands++
-					if !strings.Contains(command, "platform=web") {
-						t.Fatalf("Web link optimization override reached a non-Web build: %s", command)
-					}
-					if webLinkOptimize == nil || !strings.Contains(command, fmt.Sprintf("web_link_optimize=%t", *webLinkOptimize)) {
-						t.Fatalf("incorrect Web link optimization override: %s", command)
-					}
+			for command := range strings.Lines(commands) {
+				if !strings.Contains(command, "web_link_optimize=") {
+					continue
 				}
+				if !strings.Contains(command, "platform=web") || !slices.Contains(strings.Fields(command), wantOverride) {
+					t.Fatalf("unexpected Web link override in %q, want %q", command, wantOverride)
+				}
+				wantOverride = "" // The override must appear exactly once.
 			}
-			if (webLinkOptimize != nil && overrideCommands != 1) || (webLinkOptimize == nil && overrideCommands != 0) {
-				t.Fatalf("Web link optimization override = %v, got %d override commands", webLinkOptimize, overrideCommands)
+			if wantOverride != "" {
+				t.Fatalf("missing Web link override %q", wantOverride)
 			}
-			wantDatabase := previousDatabase
-			if target == "dev" || target == "editor" {
-				wantDatabase = []byte("[{\"command\":\"editor\"}]\n")
+			if tt.target == "dev" || tt.target == "editor" {
+				wantDatabase = "[{\"command\":\"editor\"}]\n"
 			}
-			if data, err := os.ReadFile(database); err != nil || string(data) != string(wantDatabase) {
-				t.Fatalf("%s compilation database = %q (%v), want %q", target, data, err, wantDatabase)
+			if got := readBuildFile(t, database); got != wantDatabase {
+				t.Fatalf("%s compilation database = %q, want %q", tt.target, got, wantDatabase)
 			}
 			if !reflect.DeepEqual(runner.calls, tt.wantScripts) {
 				t.Fatalf("tool installation=%v,want %v", runner.calls, tt.wantScripts)
 			}
-			var gotExports []string
-			for _, cmd := range runner.commands {
-				gotExports = append(gotExports, cmd.args[2])
-			}
-			if !reflect.DeepEqual(gotExports, tt.wantExports) {
-				t.Fatalf("exports=%v,want %v", gotExports, tt.wantExports)
+			if got := runner.exportSteps(); !slices.Equal(got, tt.wantExports) {
+				t.Fatalf("exports = %v, want %v", got, tt.wantExports)
 			}
 			testRecord, err := os.ReadFile(filepath.Join(runner.repoRoot, "module-tests"))
-			if target == "dev" {
+			if tt.target == "dev" {
 				if err != nil || string(testRecord) != "list\ntest\n" {
 					t.Fatalf("module tests = %q (%v), want list then test", testRecord, err)
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("%s unexpectedly ran module tests: %q (%v)", target, testRecord, err)
+				t.Fatalf("%s unexpectedly ran module tests: %q (%v)", tt.target, testRecord, err)
 			}
 			if entries, err := os.ReadDir(filepath.Join(runner.repoRoot, ".tmp")); err == nil && len(entries) != 0 {
 				t.Fatalf("temporary export workspaces leaked: %v", entries)
@@ -500,7 +498,10 @@ func TestBuildWorkflowFailureStopsSubsequentSteps(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("fixture executables require Linux or macOS")
 	}
-	for _, stage := range []string{"editor", "test-list", "test-empty", "test-run", "host", "web", "install"} {
+	for stage, wantExports := range map[string]int{
+		"editor": 0, "test-list": 0, "test-empty": 0, "test-run": 0, "host": 0,
+		"exportpack": 1, "web": 1, "exporttemplateweb": 2, "install": 2,
+	} {
 		t.Run("dev/"+stage, func(t *testing.T) {
 			runner := newWorkflowBuildFixture(t)
 			t.Setenv("WORKFLOW_FAIL", stage)
@@ -514,7 +515,6 @@ func TestBuildWorkflowFailureStopsSubsequentSteps(t *testing.T) {
 			if err == nil {
 				t.Fatal("failed build succeeded")
 			}
-			wantExports := map[string]int{"editor": 0, "test-list": 0, "test-empty": 0, "test-run": 0, "host": 0, "web": 1, "install": 2}[stage]
 			if len(runner.commands) != wantExports {
 				t.Fatalf("exports after %s failure=%v,want %d", stage, runner.commands, wantExports)
 			}
@@ -655,16 +655,17 @@ func (r *recordingRunner) StopWebServers(all bool) error {
 	return r.stopErr
 }
 
-func newWorkflowBuildFixture(t *testing.T) *recordingRunner {
+func newWorkflowBuildFixture(t *testing.T) *installFixture {
 	t.Helper()
-	root := newWorkflowFixture(t)
+	runner := newInstallFixture(t)
+	root := runner.repoRoot
 	for _, name := range []string{"SCsub", "config.py"} {
 		mustWriteFile(t, filepath.Join(root, "module", name), nil)
 	}
 	mustWriteFile(t, filepath.Join(root, "module", "spx_scons_profile.json"), []byte(`{"schema":1,"common":[],"editor_release":[],"template_release":[]}`))
 	lock := release.DefaultRuntimeLock()
 	bin := filepath.Join(root, "tools")
-	for _, name := range []string{"xgo", "go", "python3"} {
+	for _, name := range []string{"xgo", "python3"} {
 		writeWorkflowTool(t, filepath.Join(bin, name), "exit 0\n")
 	}
 	// Avoid consulting the host SDK or compiler when resolving macOS build flags.
@@ -674,9 +675,13 @@ func newWorkflowBuildFixture(t *testing.T) *recordingRunner {
 	for _, name := range []string{"CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"} {
 		t.Setenv(name, "")
 	}
-	t.Setenv("WORKFLOW_ROOT", root)
 	t.Setenv("WORKFLOW_FAIL", "")
-	writeWorkflowTool(t, filepath.Join(bin, "git"), "printf '%s\\n' '"+lock.Godot.Commit+"'\n")
+	writeWorkflowTool(t, filepath.Join(bin, "git"), `case "$*" in
+    *status*) [ "$WORKFLOW_FAIL" != status ] ;;
+    *init*) exit 23 ;;
+    *) echo `+lock.Godot.Commit+` ;;
+esac
+`)
 	venv := filepath.Join(root, ".bin", "scons-"+lock.Toolchain.SCons, "bin")
 	writeWorkflowTool(t, filepath.Join(venv, "python"), "printf '%s\\n' '"+lock.Toolchain.SCons+"'\n")
 	writeWorkflowTool(t, filepath.Join(venv, "scons"), `printf '%s\n' "$*" >> "$WORKFLOW_ROOT/scons-commands"
@@ -703,7 +708,6 @@ if [ "$compiledb" = yes ]; then
 fi
 exit 0
 `)
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	env, err := shared.ResolveBuildEnvironment(root, "")
 	if err != nil {
 		t.Fatal(err)
@@ -746,7 +750,6 @@ fi
 	t.Setenv("EM_CACHE", filepath.Join(root, "em-cache"))
 	t.Setenv("EM_CONFIG", filepath.Join(root, "em-config"))
 	mustWriteFile(t, filepath.Join(root, "cmd", "spx", "template", "project", "runtime.gdextension.txt"), []byte("extension"))
-	runner := &recordingRunner{repoRoot: root}
 	runner.commandHook = func(dir, name string, args ...string) error {
 		if len(args) == 6 && args[2] == "exporttemplateweb" && strings.HasPrefix(args[5], "--mode=") {
 			args = args[:5]
@@ -755,9 +758,12 @@ fi
 			t.Fatalf("unexpected export command %s %s %q", dir, name, args)
 		}
 		if shared.FileExists(filepath.Join(root, "module-tests-enabled")) {
-			if data, err := os.ReadFile(filepath.Join(root, "module-tests")); err != nil || string(data) != "list\ntest\n" {
+			if data, err := os.ReadFile(filepath.Join(root, "module-tests")); err != nil || !strings.HasSuffix(string(data), "list\ntest\n") {
 				t.Fatalf("export ran before successful module tests: %q (%v)", data, err)
 			}
+		}
+		if os.Getenv("WORKFLOW_FAIL") == args[2] {
+			return errors.New("export failed")
 		}
 		output := filepath.Join(args[4], "project", ".builds")
 		switch args[2] {
@@ -768,6 +774,7 @@ fi
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.js"), []byte("engine"))
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.html"), []byte("engine markup"))
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.wasm"), []byte("engine wasm"))
+			mustWriteFile(t, filepath.Join(output, "webi", "engine.audio.worklet.js"), []byte("audio"))
 		default:
 			t.Fatalf("unexpected export %q", args[2])
 		}

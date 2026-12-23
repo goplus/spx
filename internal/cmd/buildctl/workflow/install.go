@@ -48,9 +48,15 @@ func Install(cfg InstallConfig, runner shared.ScriptRunner) error {
 	if err != nil {
 		return err
 	}
-	if cfg.Mode != "" && s.webChanged(cfg.Mode, engine.ShouldRefreshPreparedAssets()) {
-		if err := PrepareWebRuntime(cfg.Mode, runner); err != nil {
+	if cfg.Mode != "" {
+		resources, err := templateInputs(s.root)
+		if err != nil {
 			return err
+		}
+		if s.webChanged(cfg.Mode, resources, engine.ShouldRefreshPreparedAssets()) {
+			if err := PrepareWebRuntime(cfg.Mode, runner); err != nil {
+				return err
+			}
 		}
 	}
 	return s.install(plan, runner)
