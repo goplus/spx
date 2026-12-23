@@ -58,9 +58,7 @@ func TestInstallRegistersWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeBuildctlTool(t, cli, "exit 0")
-	mustWriteFile(t, filepath.Join(bin, names.Bridge), []byte("bridge"))
-	install := func() error { return run([]string{"install", "--register"}) }
+	install := func() error { return run([]string{"install"}) }
 	writeBuildctlTool(t, "cmd/spx/install.sh", "exit 1")
 	if err := install(); err == nil {
 		t.Fatal("failed installation reported success")
@@ -68,14 +66,20 @@ func TestInstallRegistersWorktree(t *testing.T) {
 	if _, err := os.Stat(global); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("failed installation touched global bin: %v", err)
 	}
-	writeBuildctlTool(t, "cmd/spx/install.sh", "exit 0")
-	if err := run([]string{"install"}); err != nil {
+	writeBuildctlTool(t, "cmd/spx/install.sh", `set -eu
+mkdir -p "$SPX_BIN"
+printf 'standalone' > "$SPX_BIN/spx"
+chmod +x "$SPX_BIN/spx"
+printf 'bridge' > "$SPX_BIN/`+names.Bridge+`"`)
+	if err := run([]string{"install", "--global"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(global); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("plain install touched the global bin: %v", err)
+	if got := os.Getenv("SPX_BIN"); got != bin {
+		t.Fatalf("global install left SPX_BIN=%q, want %q", got, bin)
 	}
-	writeBuildctlTool(t, dispatcher, "echo standalone")
+	if _, err := os.Stat(cli); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("global install touched the worktree CLI: %v", err)
+	}
 	out, err := captureBuildctlOutput(t, func() error {
 		stderr := os.Stderr
 		os.Stderr = os.Stdout
@@ -131,9 +135,14 @@ func TestInstallRegistersWorktree(t *testing.T) {
 	if got, err := registry.Resolve("", root, ""); err != nil || got != cli {
 		t.Fatalf("repaired CLI = %q, %v, want %q", got, err, cli)
 	}
-	t.Setenv("SPX_BIN", global)
-	if err := install(); err == nil || !strings.Contains(err.Error(), "dispatcher") {
+	if err := os.Unsetenv("SPX_BIN"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"install", "--global"}); err == nil || !strings.Contains(err.Error(), "dispatcher") {
 		t.Fatalf("tried to replace the launcher: %v", err)
+	}
+	if _, ok := os.LookupEnv("SPX_BIN"); ok {
+		t.Fatal("failed global install left SPX_BIN set")
 	}
 }
 
@@ -143,7 +152,7 @@ func TestInstallRejectsSharedDestination(t *testing.T) {
 	t.Setenv("GOBIN", global)
 	t.Setenv("SPX_BIN", "relative")
 	for _, args := range [][]string{
-		{"install", "--register"}, {"install", "--web=normal"}, {"setup", "web"}, {"setup", "preview"},
+		{"install"}, {"install", "--web=normal"}, {"setup", "web"}, {"setup", "preview"},
 	} {
 		if err := run(args); err == nil || !strings.Contains(err.Error(), "absolute") {
 			t.Fatalf("%v with relative SPX_BIN: %v", args, err)
@@ -156,9 +165,13 @@ func TestInstallRejectsSharedDestination(t *testing.T) {
 	}
 	for _, bin := range []string{global, alias} {
 		t.Setenv("SPX_BIN", bin)
-		if err := run([]string{"install", "--register"}); err == nil || !strings.Contains(err.Error(), "install-global") {
+		if err := run([]string{"install"}); err == nil || !strings.Contains(err.Error(), "install-global") {
 			t.Fatalf("install into global bin via %s: %v", bin, err)
 		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if err := run([]string{"install", "--global"}); err == nil || !strings.Contains(err.Error(), "resolve Go installation directory") {
+		t.Fatalf("global install without Go: %v", err)
 	}
 }
 

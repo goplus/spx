@@ -162,10 +162,10 @@ doctor: ## Validate and print the resolved build configuration
 # Install & Download
 # ============================================
 install: validate-install-web ## Install and register this worktree (.spx/bin). Usage: make install [WEB=1] [FORCE=1]
-	$(BUILDCTL_CMD) install --register $(install-flags)
+	$(BUILDCTL_CMD) install $(install-flags)
 
 install-global: validate-install-web ## Install SPX in Go's global bin directory. Usage: make install-global [WEB=1]
-	@bin="$$($(BUILDCTL_CMD) env bin-dir --global)" && SPX_BIN="$$bin" $(BUILDCTL_CMD) install $(install-flags)
+	$(BUILDCTL_CMD) install --global $(install-flags)
 
 clean-assets: ## Remove SPX assets from this worktree's installation directory
 	$(BUILDCTL_CMD) tool clean-assets

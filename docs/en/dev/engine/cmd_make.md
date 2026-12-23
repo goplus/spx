@@ -219,9 +219,9 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-`buildctl install` installs locally by default. `make install` adds `--register`
-to register the worktree with the shared launcher. `make setup` selects the
-published, manifest-verified runtime pack.
+`buildctl install` and `make install` both register the worktree with the shared launcher.
+Use `buildctl install --global` or `make install-global` for a standalone CLI.
+`make setup` selects the published, manifest-verified runtime pack.
 
 ## Run and export commands
 

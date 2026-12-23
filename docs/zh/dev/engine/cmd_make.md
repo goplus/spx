@@ -208,7 +208,8 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-`buildctl install` 默认仅执行本地安装。`make install` 会额外传入 `--register`，将当前工作树注册到共用启动器。
+`buildctl install` 和 `make install` 都会将当前工作树注册到共用启动器。
+使用 `buildctl install --global` 或 `make install-global` 安装独立 CLI。
 `make setup` 选择已发布并经 manifest 校验的 runtime pack。
 
 ## 运行和导出命令

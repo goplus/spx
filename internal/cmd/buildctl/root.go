@@ -62,7 +62,7 @@ func printRootUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: buildctl <command> [options]")
 	fmt.Fprintln(os.Stderr)
 	fmt.Fprintln(os.Stderr, "Commands:")
-	fmt.Fprintln(os.Stderr, "  install    Install desktop tools and optionally a Web runtime")
+	fmt.Fprintln(os.Stderr, "  install    Install and register this worktree, or use --global for a standalone CLI")
 	fmt.Fprintln(os.Stderr, "  setup      Prepare host, Web, or full development assets")
 	fmt.Fprintln(os.Stderr, "  build      Build a complete developer-facing target")
 	fmt.Fprintln(os.Stderr, "  doctor     Validate and print the resolved build configuration")

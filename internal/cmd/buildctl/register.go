@@ -29,6 +29,23 @@ import (
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/workflow"
 )
 
+func installGlobal(cfg workflow.InstallConfig, runner shared.CommandRunner) error {
+	bin, err := globalBinDir()
+	if err != nil {
+		return err
+	}
+	// The install planner and its child processes share SPX_BIN.
+	if old, ok := os.LookupEnv("SPX_BIN"); ok {
+		defer os.Setenv("SPX_BIN", old)
+	} else {
+		defer os.Unsetenv("SPX_BIN")
+	}
+	if err := os.Setenv("SPX_BIN", bin); err != nil {
+		return err
+	}
+	return workflow.Install(cfg, runner)
+}
+
 func installWorktree(cfg workflow.InstallConfig, runner shared.CommandRunner) error {
 	root := runner.RepoRoot
 	bin, err := shared.ResolveBinDir(root)
