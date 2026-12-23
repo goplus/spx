@@ -124,8 +124,12 @@ func TestIncrementalDev(t *testing.T) {
 	run()
 	mustWriteFile(t, filepath.Join(root, "cmd/ispxnative/main.go"), []byte("bridge"))
 	run("install")
-	mustWriteFile(t, filepath.Join(root, defaultTemplateProjectDir, "main.tscn"), []byte("resource"))
-	run("exportpack", "exporttemplateweb", "install", "--reuse-bridge")
+	// Both exports depend on the template and on how the CLI prepares it.
+	for _, input := range []string{defaultTemplateProjectDir + "/main.tscn", "cmd/spx/internal/command/env.go"} {
+		mustWriteFile(t, filepath.Join(root, input), []byte("changed"))
+		run("exportpack", "exporttemplateweb", "install", "--reuse-bridge")
+	}
+	run()
 	cfg.Mode = webmode.Minigame
 	run("web", "exporttemplateweb")
 	cfg.Mode = webmode.Normal

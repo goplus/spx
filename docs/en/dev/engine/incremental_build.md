@@ -16,10 +16,10 @@ The log lists steps marked for rebuild. If nothing changed, it reports `all step
 | --- | --- |
 | Browser scripts or runner page in `cmd/ispx/web` | Sync browser files, keeping the existing WASM and its compressed copy |
 | Go code used only by the Web interpreter | Build WASM, remove stale compressed WASM and install matching browser files |
-| CLI-only Go code | Build the CLI with the installed native bridge |
+| CLI-only Go code outside the export packages | Build the CLI with the installed native bridge |
 | Native bridge Go code | Rebuild the bridge and CLI |
 | Shared Go dependency | Rebuild the Go targets that import it |
-| Project template resources | Export the desktop pack and Web assets and refresh the CLI |
+| Project template resources or exporter code, including helpers in `cmd/spx/internal/command` and `cmd/spx/internal/util` | Export the desktop pack and Web assets and refresh the CLI |
 | `MODE` or `WEB_LINK_OPTIMIZE` | Build and export only if the selected mode has no matching template or its inputs changed |
 | Missing or changed Web export files, including audio worklets | Export Web assets again |
 | Godot source, its local `custom.py`, or SPX module source | Rebuild the editor and templates, run module tests, export assets and refresh the CLI |
