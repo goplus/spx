@@ -96,12 +96,11 @@ Use `make install WEB=1 FORCE=1` to rerun all selected steps. To refresh
 published assets, run `SPX_PREPARE_FORCE_REFRESH=1 make setup` for the host
 editor and runtime or `SPX_PREPARE_FORCE_REFRESH=1 make setup-web` for Web only.
 
-To use `spx` across worktrees, run `make link` once in each prepared checkout
-and put Go's bin directory first on `PATH`. Use `spx which` to verify the
-selected executable and `spx doctor` to check its runtime files. Run `spx use`
-in a linked checkout to make it the default for external games. The Make
-targets work without linking. See the [Make guide](docs/en/dev/engine/cmd_make.md)
-for custom paths and global installs.
+`make install` registers each worktree with the shared `spx` launcher. Put
+Go's bin directory first on `PATH`. Use `spx which` to verify the selected
+executable and `spx doctor` to check its runtime files. Run `spx use` in a
+registered worktree to make it the default for external games. See the
+[Make guide](docs/en/dev/engine/cmd_make.md) for custom paths and global installs.
 
 Changes to the engine, the SPX Godot module, native bindings, or Web bridge may
 require the [goplus/godot](https://github.com/goplus/godot) source tree. Point

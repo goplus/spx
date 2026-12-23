@@ -36,12 +36,13 @@ Run `make install` again to update changed components in `.spx/bin`. Use
 `make setup-web` for Web only. Use `make setup` for the published host editor
 and runtime.
 
-To use `spx` from any directory, run `make link` once per worktree. It installs
-a launcher in Go's bin directory. Put that directory first on `PATH`.
-If it already contains a standalone `spx`, linking stops without replacing it.
+`make install` also registers this worktree with a shared `spx` launcher.
+The first install creates the launcher in Go's bin directory. Later installs
+reuse it. Put that directory first on `PATH` to use `spx` from anywhere.
+If a standalone `spx` already exists there, the installer warns and keeps it.
+You can still use the Make targets or run `./.spx/bin/spx` directly.
 
 ```sh
-make link
 spx which
 spx doctor
 cd tutorial/00-Hello
@@ -50,8 +51,8 @@ spx stopweb
 ```
 
 By default, the launcher checks the game's worktree first, then the current
-directory. Elsewhere it uses the first linked worktree. Run `spx use` in a
-linked worktree to change that default.
+directory. Elsewhere it uses the first registered worktree. Run `spx use` in
+another registered worktree to change that default.
 
 For games inside or outside the checkout, `spx runweb` prepares missing Web
 components only in the selected worktree's `.spx/bin`. For a custom `SPX_BIN`,

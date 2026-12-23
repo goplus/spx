@@ -36,6 +36,7 @@ import (
 func runInstall(args []string) error {
 	var cfg workflow.InstallConfig
 	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	register := fs.Bool("register", false, "register this worktree with the shared spx launcher")
 	fs.StringVar(&cfg.Mode, "web", "", "include a Web runtime (normal, minigame or miniprogram)")
 	fs.BoolVar(&cfg.Force, "force", false, "rebuild selected tools and re-export Web assets")
 	if err := shared.ParseFlags(fs, args); err != nil {
@@ -53,7 +54,11 @@ func runInstall(args []string) error {
 	if err != nil {
 		return err
 	}
-	return workflow.Install(cfg, shared.CommandRunner{RepoRoot: root})
+	runner := shared.CommandRunner{RepoRoot: root}
+	if !*register {
+		return workflow.Install(cfg, runner)
+	}
+	return installWorktree(cfg, runner)
 }
 
 func runSetup(args []string) error {

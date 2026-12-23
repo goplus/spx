@@ -100,7 +100,7 @@ func TestDispatchLinkedInstallations(t *testing.T) {
 			t.Fatal("did not inherit standard streams")
 		}
 	}
-	if _, err := dispatch(nil); err == nil || !strings.Contains(err.Error(), "make link") {
+	if _, err := dispatch(nil); err == nil || !strings.Contains(err.Error(), "make install") {
 		t.Fatalf("no default: %v", err)
 	}
 	a, cliA := link()

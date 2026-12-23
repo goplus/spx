@@ -72,7 +72,7 @@ func TestResolveInstallation(t *testing.T) {
 	if IsLinkedOverride(b, bbin) || IsLinkedOverride(a, spxpath.WorktreeBin(a)) {
 		t.Fatal("unlinked or default installation granted an override")
 	}
-	if _, err := r.Resolve(b, a, ""); err == nil || !strings.Contains(err.Error(), "make link") {
+	if _, err := r.Resolve(b, a, ""); err == nil || !strings.Contains(err.Error(), "make install") {
 		t.Fatalf("unregistered project: %v", err)
 	}
 	if err := r.Use(b); err == nil {
@@ -97,8 +97,27 @@ func TestResolveInstallation(t *testing.T) {
 	if err := r.Use(b); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(r.entry(a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(a, abin); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.Stat(r.entry(a)); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("unchanged registration was rewritten: %v", err)
+	}
 	if got, err := r.Resolve("", outside, ""); err != nil || got != bcli {
-		t.Fatalf("changed default: %q, %v", got, err)
+		t.Fatalf("reinstall changed the chosen default: %q, %v", got, err)
+	}
+	if err := os.Remove(r.defaultPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Register(a, abin); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Resolve("", outside, ""); err != nil || got != acli {
+		t.Fatalf("missing default was not restored: %q, %v", got, err)
 	}
 	if err := os.Remove(acli); err != nil {
 		t.Fatal(err)

@@ -30,13 +30,12 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 
 | 命令 | 说明 |
 | --- | --- |
-| `make install` | 增量编译 CLI，准备桌面运行时。 |
+| `make install` | 增量更新 CLI 和桌面运行时，将当前工作树注册到共用的 `spx` 命令。 |
 | `make install WEB=1 MODE=...` | 同时准备指定模式的 Web 引擎、WASM 解释器和浏览器文件。 |
 | `make setup` | 准备已发布的本机编辑器和桌面运行时。 |
 | `make setup-web MODE=...` | 仅准备指定模式的 Web 环境。 |
 | `make build-wasm` | 重新编译 Web 解释器并更新浏览器文件。 |
 | `make dev MODE=...` | 测试本机 SPX 模块，再从源码构建完整的本地开发环境。 |
-| `make link` | 将当前工作树注册到共用的 `spx` 命令。 |
 | `make doctor` | 检查构建配置，显示选定的 CLI。 |
 | `make build-editor` | 从源码构建本机 editor。 |
 | `make build-desktop` | 从源码构建本机 desktop template 和 runtime pack。 |
@@ -89,19 +88,15 @@ Godot 引擎制品与 SPX runtime pack 使用不同的构建身份：
 
 ### 多个工作树共用一个 `spx` 命令
 
-Make 目标直接使用当前工作树 `.spx/bin` 中的 CLI 和运行时。
-可以直接调用 `./.spx/bin/spx`，也可以在每个工作树中执行一次 `make link`，之后在任意目录使用 `spx`。
+在每个工作树中执行 `make install`。各工作树的 CLI 和运行时分别保存在自己的 `.spx/bin` 中。
+首次安装会在 Go 的 `GOBIN` 目录中创建共用的 `spx` 启动器，后续安装复用它。
+若未设置 `GOBIN`，则使用首个 `GOPATH` 下的 `bin` 目录。请将该目录放在 `PATH` 最前面。
 
 ```sh
 make install
-make link
 spx which
 spx doctor
 ```
-
-`make link` 将启动器装入 Go 的 `GOBIN`。若未设置，则使用首个 `GOPATH` 下的 `bin`。
-请把该目录放在 `PATH` 最前面。启动器和 `make install-global` 安装的独立 CLI 同名，
-如果该位置已有独立安装的 `spx`，`make link` 会停止并提示处理。
 
 启动器按以下顺序选择安装目录。
 
@@ -110,10 +105,14 @@ spx doctor
 3. 当前目录所在的 SPX 工作树。
 4. 默认工作树，初始为第一个完成注册的工作树。
 
-选中的工作树尚未注册时，进入该工作树执行 `make link`。要切换默认工作树，
-可在已注册的工作树中执行 `spx use`，或在其他目录执行 `spx use /path/to/spx`。
+要切换默认工作树，可在已注册的工作树中执行 `spx use`，或在其他目录执行 `spx use /path/to/spx`。
 `spx which` 显示实际调用的 CLI 路径，`spx doctor` 检查运行时文件。
 只检查标准 Web 环境时可用 `spx doctor --mode normal`。
+
+`make install-global` 将独立 CLI 安装到 Go 的 bin 目录。它忽略 `SPX_BIN`，也不会覆盖已有的启动器。
+如果该位置已有独立安装的 `spx`，`make install` 会提示并保留原文件。
+如需改用启动器，先移走独立 CLI，再在各工作树中重新执行 `make install`。
+即使注册失败，仍可使用 Make 目标或直接运行 `./.spx/bin/spx`。
 
 修改 CLI 或原生桥接库后，再次执行 `make install` 即可增量更新。加上 `WEB=1` 可同时更新 Web 组件。
 `make install WEB=1 FORCE=1` 会重新执行安装步骤，并复用本地已有的编辑器和模板重新导出 Web 资源。
@@ -121,11 +120,10 @@ spx doctor
 
 `./.bin/buildctl env bin-dir` 显示安装目录，`make clean-assets` 清理其中的 SPX 产物。
 自定义 `SPX_BIN` 时，同一工作树内保持一致，不同工作树各用独立路径。
-`make install-global` 忽略 `SPX_BIN`。
 
 ### Web 开发
 
-Web 预览需要 Python 3。执行 `make link` 后，即可从仓库根目录预览示例。
+Web 预览需要 Python 3。在仓库根目录执行以下命令即可预览 Hello 示例。
 
 ```sh
 spx runweb tutorial/00-Hello
@@ -210,7 +208,8 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-Makefile 会把 `install`、`setup`、`setup-web`、`dev` 和 `build-*` 映射到这些命令，并统一补充默认值；其中 `make setup` 明确选择已发布并经 manifest 校验的 runtime pack。除非 CI 任务需要直接执行某个编排步骤，否则优先使用 Make 目标。
+`buildctl install` 默认仅执行本地安装。`make install` 会额外传入 `--register`，将当前工作树注册到共用启动器。
+`make setup` 选择已发布并经 manifest 校验的 runtime pack。
 
 ## 运行和导出命令
 

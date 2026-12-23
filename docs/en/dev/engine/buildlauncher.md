@@ -30,7 +30,7 @@ priority and fails closed. Otherwise, the command uses the verified release
 cache and download first. When the selected SPX module is a source checkout,
 an unpublished runtime or failed acquisition falls back to one local installation.
 An absolute `SPX_BIN` takes precedence. Otherwise, the launcher uses the running
-CLI's custom directory if `make link` registered it for the selected checkout.
+CLI's custom directory if `make install` registered it for the selected checkout.
 All other source checkouts use their own `.spx/bin`.
 
 The launcher checks the local manifest in `.spx-runtime/` under the selected

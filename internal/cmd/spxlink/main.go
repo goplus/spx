@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Command spxlink is the small global spx dispatcher installed by make link.
+// Command spxlink is the shared spx launcher created by make install.
 package main
 
 import (

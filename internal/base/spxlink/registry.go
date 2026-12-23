@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Package spxlink selects explicitly registered installations for the spx command.
+// Package spxlink selects registered installations for the spx command.
 package spxlink
 
 import (
@@ -67,10 +67,16 @@ func (r Registry) Register(root, bin string) error {
 	if _, err := Executable(bin); err != nil {
 		return err
 	}
-	if err := writePath(r.entry(root), bin); err != nil {
-		return err
+	entry := r.entry(root)
+	if current, err := os.ReadFile(entry); err != nil || string(current) != bin {
+		if err := writePath(entry, bin); err != nil {
+			return err
+		}
 	}
 	// The first worktree becomes the default. Linking another never changes it.
+	if _, err := os.Lstat(r.defaultPath()); err == nil {
+		return nil
+	}
 	file, err := os.CreateTemp(r.dir, ".default-*")
 	if err != nil {
 		return err
@@ -80,7 +86,7 @@ func (r Registry) Register(root, bin string) error {
 	if err := errors.Join(err, file.Close()); err != nil {
 		return err
 	}
-	// Publish the complete file only if no concurrent link or use won first.
+	// Publish only if no concurrent install or spx use won first.
 	if err := os.Link(file.Name(), r.defaultPath()); !errors.Is(err, os.ErrExist) {
 		return err
 	}
@@ -91,7 +97,7 @@ func (r Registry) defaultPath() string { return filepath.Join(r.dir, "default") 
 
 func (r Registry) Use(root string) error {
 	if root == "" {
-		return errors.New("run spx use in a linked SPX checkout")
+		return errors.New("run spx use in a registered SPX checkout")
 	}
 	if _, err := r.lookup(root); err != nil {
 		return err
@@ -102,7 +108,7 @@ func (r Registry) Use(root string) error {
 func (r Registry) lookup(root string) (string, error) {
 	data, err := os.ReadFile(r.entry(root))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("unlinked SPX checkout %q; run make link there", root)
+		return "", fmt.Errorf("unregistered SPX checkout %q; run make install there", root)
 	}
 	if err != nil {
 		return "", err
@@ -110,7 +116,7 @@ func (r Registry) lookup(root string) (string, error) {
 	bin := string(data)
 	canonical, err := filepath.EvalSymlinks(bin)
 	if err != nil || canonical != bin {
-		return "", fmt.Errorf("linked SPX directory %q has moved; run make install and make link in its checkout", bin)
+		return "", fmt.Errorf("SPX directory %q has moved; run make install in its checkout", bin)
 	}
 	return Executable(bin)
 }
@@ -142,7 +148,7 @@ func (r Registry) Resolve(project, cwd, override string) (string, error) {
 	if root == "" {
 		data, err := os.ReadFile(r.defaultPath())
 		if errors.Is(err, os.ErrNotExist) {
-			return "", errors.New("no default SPX installation; run make link in an SPX checkout")
+			return "", errors.New("no default SPX installation; run make install in an SPX checkout")
 		}
 		if err != nil {
 			return "", err

@@ -30,13 +30,12 @@ Run `make help` for the primary commands and `make help-advanced` for lower-leve
 
 | Command | Description |
 | --- | --- |
-| `make install` | Incrementally build the CLI and prepare the desktop runtime. |
+| `make install` | Update the CLI and desktop runtime, then register this worktree with the shared `spx` command. |
 | `make install WEB=1 MODE=...` | Also prepare the Web engine, WASM interpreter and browser files for one mode. |
 | `make setup` | Set up the published host editor and desktop runtime. |
 | `make setup-web MODE=...` | Prepare a Web-only installation for one mode. |
 | `make build-wasm` | Rebuild the Web interpreter and update browser files. |
 | `make dev MODE=...` | Test the host SPX module, then build the complete local development stack from source. |
-| `make link` | Register this worktree with the shared `spx` command. |
 | `make doctor` | Check the build configuration and report the selected CLI. |
 | `make build-editor` | Build the host editor from source. |
 | `make build-desktop` | Build the host desktop template and runtime pack from source. |
@@ -90,32 +89,34 @@ The current runtime tag publishes both asset classes atomically, so a change to 
 
 ### Use one `spx` command across worktrees
 
-Make targets use the CLI and runtime in the worktree's `.spx/bin`. Call
-`./.spx/bin/spx` directly or link each worktree once to use `spx` from anywhere.
+Run `make install` in each worktree to keep its CLI and runtime in its own
+`.spx/bin`. The first install creates a shared `spx` launcher in Go's `GOBIN`
+or the first `GOPATH` entry's `bin` directory. Later installs reuse the launcher.
+Put that directory first on `PATH`.
 
 ```sh
 make install
-make link
 spx which
 spx doctor
 ```
-
-`make link` installs a launcher in Go's `GOBIN` or the first `GOPATH` entry's
-`bin` directory. Put it first on `PATH`. The launcher and the standalone CLI
-from `make install-global` share the name `spx`. Linking stops if a standalone
-CLI already occupies that path.
 
 The launcher checks these locations in order.
 
 1. The absolute installation directory in `SPX_BIN`, if set.
 2. The SPX worktree containing the target project.
 3. The SPX worktree containing the current directory.
-4. The first linked worktree, unless you changed the default with `spx use`.
+4. The first registered worktree, unless you changed the default with `spx use`.
 
-If the selected worktree is unlinked, run `make link` there. Set the default
-with `spx use` in a linked worktree or `spx use /path/to/spx` from elsewhere.
+Set the default with `spx use` in a registered worktree or
+`spx use /path/to/spx` from elsewhere.
 `spx which` prints the selected executable. `spx doctor` checks its runtime
 files. Use `spx doctor --mode normal` for the standard Web runtime alone.
+
+`make install-global` installs a standalone CLI in Go's bin directory.
+It ignores `SPX_BIN` and refuses to overwrite the launcher. If a standalone
+`spx` already exists, `make install` warns and leaves it in place. To switch
+to the launcher, move the standalone CLI aside and rerun `make install` in
+each worktree. The Make targets and `./.spx/bin/spx` work even if registration fails.
 
 Repeat `make install` after editing the CLI or native bridge. Add `WEB=1`
 to update Web components too. `make install WEB=1 FORCE=1` reruns the install
@@ -124,11 +125,11 @@ Use `SPX_PREPARE_FORCE_REFRESH=1 make setup-web` to fetch published Web assets a
 
 `./.bin/buildctl env bin-dir` shows the directory that `make clean-assets`
 cleans. For custom installations, keep `SPX_BIN` consistent within each
-worktree and distinct across worktrees. `make install-global` ignores it.
+worktree and distinct across worktrees.
 
 ### Web development
 
-Web previews require Python 3. After `make link`, preview a game from the checkout.
+Web previews require Python 3. From the checkout root, try the Hello demo.
 
 ```sh
 spx runweb tutorial/00-Hello
@@ -218,7 +219,9 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-The Makefile maps `install`, `setup`, `setup-web`, `dev`, and `build-*` to these commands and supplies defaults consistently. In particular, `make setup` selects the published, manifest-verified runtime pack. Prefer the Make targets unless a CI job needs a direct orchestration step.
+`buildctl install` installs locally by default. `make install` adds `--register`
+to register the worktree with the shared launcher. `make setup` selects the
+published, manifest-verified runtime pack.
 
 ## Run and export commands
 

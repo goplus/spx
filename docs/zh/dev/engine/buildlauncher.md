@@ -23,7 +23,7 @@ module 和 local replacement，不依赖本地 XGo driver。
 显式设置的 `SPX_RUNTIME_LOCAL_MANIFEST` 或 `SPX_RUNTIME_ASSET_DIR` 优先，校验失败时立即报错。
 其他情况优先使用已校验的发布缓存或下载。只有 Go 模块图选中了 SPX 源码工作树，且运行时尚未发布
 或无法获取时，才会查找本地安装。显式指定的 `SPX_BIN` 绝对路径优先。未指定时，如果当前 CLI
-所在的自定义目录已通过 `make link` 注册给该工作树，就使用该目录。其余情况使用所选工作树的 `.spx/bin`。
+所在的自定义目录已通过 `make install` 注册给该工作树，就使用该目录。其余情况使用所选工作树的 `.spx/bin`。
 
 启动器先检查所选目录内
 `.spx-runtime/` 中的本地清单，缺少清单时才直接查找对应版本的 Engine 与 PCK。两者必须是普通非符号

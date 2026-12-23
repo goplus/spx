@@ -60,7 +60,7 @@ func ResolveBinDir(repoRoot string) (string, error) {
 	return bin, err
 }
 
-// IsDispatcher distinguishes make link from a standalone SPX installation.
+// IsDispatcher identifies the shared spx launcher by its Go command path.
 func IsDispatcher(path string) bool {
 	stat, err := os.Lstat(path)
 	if err != nil || !stat.Mode().IsRegular() {

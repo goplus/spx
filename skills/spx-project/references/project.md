@@ -33,8 +33,9 @@ inside their family's directory. [Project asset guide](https://github.com/goplus
 ## Run and verify
 
 In an SPX checkout, run `make install` for desktop or `make install WEB=1`
-to include Web. For Web only, use `make setup-web`. Run `make link` once and
-put Go's bin directory first on `PATH`. Check the selected CLI with `spx which`.
+to include Web. Both register the checkout with the shared `spx` launcher.
+Put Go's bin directory first on `PATH` and check the selected CLI with
+`spx which`. Use `make setup-web` to prepare Web only.
 
 `spx runweb` prepares a missing Web engine or interpreter in the selected
 worktree's default installation, even for games outside the checkout. Prepare

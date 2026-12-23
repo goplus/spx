@@ -39,8 +39,6 @@ func runOtherRootCommand(args []string) error {
 		return runSetup(args[1:])
 	case "build":
 		return runBuild(args[1:])
-	case "link":
-		return runLink(args[1:])
 	case "doctor":
 		return runDoctor(args[1:])
 	case "env":
@@ -67,7 +65,6 @@ func printRootUsage() {
 	fmt.Fprintln(os.Stderr, "  install    Install desktop tools and optionally a Web runtime")
 	fmt.Fprintln(os.Stderr, "  setup      Prepare host, Web, or full development assets")
 	fmt.Fprintln(os.Stderr, "  build      Build a complete developer-facing target")
-	fmt.Fprintln(os.Stderr, "  link       Register this checkout with the global spx command")
 	fmt.Fprintln(os.Stderr, "  doctor     Validate and print the resolved build configuration")
 	fmt.Fprintln(os.Stderr, "  env        Print shared build environment values")
 	fmt.Fprintln(os.Stderr, "  tool       Install build tooling")

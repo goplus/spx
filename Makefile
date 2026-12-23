@@ -13,8 +13,8 @@ OPTIONAL_GO_SUM := $(wildcard go.sum)
 RUNTIME_LOCK_SNAPSHOTS := $(wildcard internal/release/runtime_locks/*.json)
 BUILDCTL_SOURCES := go.mod $(OPTIONAL_GO_SUM) $(MACOS_GO_TOOLCHAIN) internal/release/runtime.lock.json $(RUNTIME_LOCK_SNAPSHOTS) $(shell find cmd internal -type f -name '*.go' ! -name '*_test.go' | LC_ALL=C sort)
 BUILDCTL_CMD := $(BUILDCTL_BIN)
-BUILDCTL_TARGETS := setup setup-web dev link doctor list-demos install install-global clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb export-pack export-web stop stop-all
-PRIMARY_HELP_TARGETS := setup setup-web dev link doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb format generate help-advanced
+BUILDCTL_TARGETS := setup setup-web dev doctor list-demos install install-global clean-assets download download-engine build-editor build-desktop build-web build-wasm build-wasm-opt build-android build-ios install-apk editor template-editor run runnative rune runweb export-pack export-web stop stop-all
+PRIMARY_HELP_TARGETS := setup setup-web dev install doctor build-editor build-desktop build-web build-android build-ios list-demos editor template-editor run runnative rune runweb format generate help-advanced
 LOCKED_GO_VERSION = $(shell python3 -c 'import json; print(json.load(open("internal/release/runtime.lock.json"))["toolchain"]["go"])')
 LOCKED_GO_HOST_GOOS := $(shell go env GOHOSTOS)
 LOCKED_GO = env GOTOOLCHAIN=go$(LOCKED_GO_VERSION) go
@@ -161,11 +161,8 @@ doctor: ## Validate and print the resolved build configuration
 # ============================================
 # Install & Download
 # ============================================
-install: validate-install-web ## Install SPX in this worktree (.spx/bin). Usage: make install [WEB=1] [FORCE=1]
-	$(BUILDCTL_CMD) install $(install-flags)
-
-link: ## Register this installation with the global spx command
-	$(BUILDCTL_CMD) link
+install: validate-install-web ## Install and register this worktree (.spx/bin). Usage: make install [WEB=1] [FORCE=1]
+	$(BUILDCTL_CMD) install --register $(install-flags)
 
 install-global: validate-install-web ## Install SPX in Go's global bin directory. Usage: make install-global [WEB=1]
 	@bin="$$($(BUILDCTL_CMD) env bin-dir --global)" && SPX_BIN="$$bin" $(BUILDCTL_CMD) install $(install-flags)

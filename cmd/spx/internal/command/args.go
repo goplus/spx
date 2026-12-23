@@ -53,7 +53,7 @@ Examples:
     #CMDNAME build --servermode           # Build in server mode
     #CMDNAME runweb ./myproject           # Preview a project in a browser
     #CMDNAME runweb --port 8107 --no-browser
-    #CMDNAME use ./spx-dev                # Choose a default after make link
+    #CMDNAME use ./spx-dev                # Choose the default SPX worktree
     #CMDNAME which                        # Show the selected CLI
     #CMDNAME buildtinygo                  # Build TinyGo static library for ESP32
     #CMDNAME buildlauncher --path ./game # Build ./game/.builds/game

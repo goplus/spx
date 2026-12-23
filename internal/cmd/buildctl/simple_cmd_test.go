@@ -276,19 +276,19 @@ func TestInspectBuildConfigurationRejectsStaleEmbeddedLock(t *testing.T) {
 }
 
 func TestRootCommandEntryPoints(t *testing.T) {
-	for _, command := range []string{"link", "install", "setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
+	for _, command := range []string{"install", "setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
 		t.Run(command+"/help", func(t *testing.T) {
 			if err := run([]string{command, "--help"}); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	for _, args := range [][]string{{"link", "other"}, {"setup", "preview", "other"}, {"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
+	for _, args := range [][]string{{"link"}, {"setup", "preview", "other"}, {"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
 		if err := run(args); err == nil {
 			t.Fatalf("run(%q) accepted invalid arguments", args)
 		}
 	}
-	for _, args := range [][]string{{"link"}, {"install"}, {"setup", "host"}, {"build", "dev"}, {"doctor"}} {
+	for _, args := range [][]string{{"install"}, {"setup", "host"}, {"build", "dev"}, {"doctor"}} {
 		t.Run(strings.Join(args, "/")+"/missing-repository", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := run(args); err == nil || !strings.Contains(err.Error(), "repository root") {
