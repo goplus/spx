@@ -119,7 +119,12 @@ func TestInstallRegistersWorktree(t *testing.T) {
 	if err := os.Remove(links); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("PATH", global+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// An equivalent directory on PATH must not trigger misleading setup advice.
+	alias := filepath.Join(root, "bin alias")
+	if err := os.Symlink(global, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", alias+string(os.PathListSeparator)+os.Getenv("PATH"))
 	if out, err := captureBuildctlOutput(t, install); err != nil || strings.Contains(out, "first on PATH") {
 		t.Fatalf("reinstall: %q, %v", out, err)
 	}

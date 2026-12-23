@@ -31,7 +31,7 @@ func TestPreviewArgumentsRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"--path", "my game", "--port=8060", "--no-browser"}
-	if got := cmd.Args.String(); !slices.Equal(got, want) {
+	if got := cmd.Args.RuntimeArgs(); !slices.Equal(got, want) {
 		t.Fatalf("preview arguments = %q, want %q", got, want)
 	}
 }
@@ -111,7 +111,7 @@ func TestParseFlagsPreservesExplicitValues(t *testing.T) {
 	if got := flag.Args(); !slices.Equal(got, []string{"positional", "-path=not-a-flag"}) {
 		t.Fatalf("remaining arguments = %q", got)
 	}
-	if got := cmd.Args.String(); !slices.Equal(got, []string{
+	if got := cmd.Args.RuntimeArgs(); !slices.Equal(got, []string{
 		"-serveraddr", "host:42", "-servermode", "-controller", "Player",
 		"--headless", "--nomap", "--debugweb", "--fullscreen",
 	}) {
@@ -140,7 +140,7 @@ func TestLauncherExplicitEmptyDefaults(t *testing.T) {
 
 func TestExtraArgsZeroValue(t *testing.T) {
 	cmd := &CmdTool{}
-	if got := cmd.Args.String(); got != nil {
+	if got := cmd.Args.RuntimeArgs(); got != nil {
 		t.Fatalf("zero runtime arguments = %q, want nil", got)
 	}
 	if got := cmd.Args.WithBuildTags(); got != nil {

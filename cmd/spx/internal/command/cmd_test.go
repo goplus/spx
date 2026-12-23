@@ -92,7 +92,7 @@ func TestRunCmdRejectsInvalidFlags(t *testing.T) {
 	}
 }
 
-func TestExtraArgsString(t *testing.T) {
+func TestRuntimeArgs(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		args []string
@@ -117,7 +117,7 @@ func TestExtraArgsString(t *testing.T) {
 			if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err != nil {
 				t.Fatal(err)
 			}
-			if got := cmd.Args.String(); !slices.Equal(got, test.want) {
+			if got := cmd.Args.RuntimeArgs(); !slices.Equal(got, test.want) {
 				t.Fatalf("runtime arguments = %q, want %q", got, test.want)
 			}
 		})

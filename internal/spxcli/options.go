@@ -52,49 +52,41 @@ type Options struct {
 	Output          string
 }
 
-func (e *Options) String() []string {
+// RuntimeArgs returns the arguments forwarded to the runtime, omitting build flags.
+func (o *Options) RuntimeArgs() []string {
 	var args []string
-	if e.Path != "" {
-		args = append(args, "--path", e.Path)
+	if o.Path != "" {
+		args = append(args, "--path", o.Path)
 	}
-	if e.ServerAddr != "" {
-		args = append(args, "-serveraddr", e.ServerAddr)
+	if o.ServerAddr != "" {
+		args = append(args, "-serveraddr", o.ServerAddr)
 	}
-	if e.Port != 0 {
-		args = append(args, fmt.Sprintf("--port=%d", e.Port))
+	if o.Port != 0 {
+		args = append(args, fmt.Sprintf("--port=%d", o.Port))
 	}
-	if e.NoBrowser {
-		args = append(args, "--no-browser")
+	addFlag := func(name string, enabled bool) {
+		if enabled {
+			args = append(args, name)
+		}
 	}
-	if e.ServerMode {
-		args = append(args, "-servermode")
+	addFlag("--no-browser", o.NoBrowser)
+	addFlag("-servermode", o.ServerMode)
+	if o.ControllerName != "" {
+		args = append(args, "-controller", o.ControllerName)
 	}
-	if e.ControllerName != "" {
-		args = append(args, "-controller", e.ControllerName)
-	}
-	if e.HeadlessMode {
-		args = append(args, "--headless")
-	}
-	if e.NoMap {
-		args = append(args, "--nomap")
-	}
-	if e.DebugWebService {
-		args = append(args, "--debugweb")
-	}
-	if e.FullScreen {
-		args = append(args, "--fullscreen")
-	}
-	if e.Verbose {
-		args = append(args, "-v")
-	}
+	addFlag("--headless", o.HeadlessMode)
+	addFlag("--nomap", o.NoMap)
+	addFlag("--debugweb", o.DebugWebService)
+	addFlag("--fullscreen", o.FullScreen)
+	addFlag("-v", o.Verbose)
 	return args
 }
 
-func (a *Options) WithBuildTags(args ...string) []string {
-	if a.Tags == "" {
+func (o *Options) WithBuildTags(args ...string) []string {
+	if o.Tags == "" {
 		return args
 	}
-	return append(args, "-tags="+a.Tags)
+	return append(args, "-tags="+o.Tags)
 }
 
 // Bind adds the command flags and returns the help flag.

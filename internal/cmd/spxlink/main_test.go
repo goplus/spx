@@ -56,7 +56,7 @@ func TestProjectPath(t *testing.T) {
 	}
 }
 
-func TestDispatchLinkedInstallations(t *testing.T) {
+func TestDispatchRegisteredInstallations(t *testing.T) {
 	home := t.TempDir()
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(key, home)
@@ -67,7 +67,7 @@ func TestDispatchLinkedInstallations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	link := func() (root, cli string) {
+	register := func() (root, cli string) {
 		t.Helper()
 		root, err := fileutil.CanonicalPath(t.TempDir())
 		if err != nil {
@@ -103,8 +103,8 @@ func TestDispatchLinkedInstallations(t *testing.T) {
 	if _, err := dispatch(nil); err == nil || !strings.Contains(err.Error(), "make install") {
 		t.Fatalf("no default: %v", err)
 	}
-	a, cliA := link()
-	b, cliB := link()
+	a, cliA := register()
+	b, cliB := register()
 	for _, args := range [][]string{{"use"}, {"use", "a", "b"}, {"use", "missing"}, {"init", "\x00"}} {
 		if _, err := dispatch(args); err == nil {
 			t.Errorf("dispatch(%q) succeeded", args)

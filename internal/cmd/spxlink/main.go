@@ -82,7 +82,7 @@ func dispatch(args []string) (*exec.Cmd, error) {
 			}
 		}
 		root := spxpath.CheckoutRoot(cwd)
-		if err := registry.Use(root); err != nil {
+		if err := registry.SetDefault(root); err != nil {
 			return nil, err
 		}
 		fmt.Println("Default SPX checkout:", root)

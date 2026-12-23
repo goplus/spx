@@ -69,19 +69,19 @@ func TestResolveInstallation(t *testing.T) {
 	if err := r.Register(a, abin); err != nil {
 		t.Fatal(err)
 	}
-	if IsLinkedOverride(b, bbin) || IsLinkedOverride(a, spxpath.WorktreeBin(a)) {
-		t.Fatal("unlinked or default installation granted an override")
+	if IsRegisteredOverride(b, bbin) || IsRegisteredOverride(a, spxpath.WorktreeBin(a)) {
+		t.Fatal("unregistered or default installation granted an override")
 	}
 	if _, err := r.Resolve(b, a, ""); err == nil || !strings.Contains(err.Error(), "make install") {
 		t.Fatalf("unregistered project: %v", err)
 	}
-	if err := r.Use(b); err == nil {
-		t.Fatal("selected an unlinked checkout")
+	if err := r.SetDefault(b); err == nil {
+		t.Fatal("selected an unregistered checkout")
 	}
 	if err := r.Register(b, bbin); err != nil {
 		t.Fatal(err)
 	}
-	if !IsLinkedOverride(a, abin) || IsLinkedOverride(b, abin) || IsLinkedOverride(a, bbin) {
+	if !IsRegisteredOverride(a, abin) || IsRegisteredOverride(b, abin) || IsRegisteredOverride(a, bbin) {
 		t.Fatal("override must match both checkout and installation")
 	}
 	for _, tc := range []struct{ project, cwd, override, want string }{
@@ -94,7 +94,7 @@ func TestResolveInstallation(t *testing.T) {
 			t.Errorf("Resolve(%+v) = %q, %v", tc, got, err)
 		}
 	}
-	if err := r.Use(b); err != nil {
+	if err := r.SetDefault(b); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.Stat(r.entry(a))
@@ -122,7 +122,7 @@ func TestResolveInstallation(t *testing.T) {
 	if err := os.Remove(acli); err != nil {
 		t.Fatal(err)
 	}
-	if IsLinkedOverride(a, abin) {
+	if IsRegisteredOverride(a, abin) {
 		t.Fatal("stale installation granted an override")
 	}
 	if _, err := r.Resolve("", a, ""); !errors.Is(err, os.ErrNotExist) {
@@ -175,7 +175,7 @@ func TestRegisterRejectsUnavailablePaths(t *testing.T) {
 	if _, err := os.Stat(r.entry(root)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("invalid registration left an entry: %v", err)
 	}
-	if err := r.Use(""); err == nil {
+	if err := r.SetDefault(""); err == nil {
 		t.Fatal("selected an empty checkout")
 	}
 }
@@ -185,7 +185,7 @@ func TestUnavailableConfigDoesNotGrantOverride(t *testing.T) {
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(key, "")
 	}
-	if _, err := Open(); err == nil || IsLinkedOverride(root, bin) {
+	if _, err := Open(); err == nil || IsRegisteredOverride(root, bin) {
 		t.Fatal("accepted a link without a configuration directory")
 	}
 }

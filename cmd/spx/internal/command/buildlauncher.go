@@ -39,7 +39,7 @@ type launcherBuilder func(context.Context, launchpack.Config) (launchpack.Result
 // Only the resolved source checkout can opt into the CLI's registered location.
 // Leave the environment captured for module graph verification unchanged.
 func (s launcherSource) runtimeEnv(bin string) []string {
-	if !s.sourceMode || os.Getenv("SPX_BIN") != "" || !spxlink.IsLinkedOverride(s.root, bin) {
+	if !s.sourceMode || os.Getenv("SPX_BIN") != "" || !spxlink.IsRegisteredOverride(s.root, bin) {
 		return s.env
 	}
 	env := slices.DeleteFunc(slices.Clone(s.env), func(entry string) bool {

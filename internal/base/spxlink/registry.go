@@ -49,6 +49,9 @@ func (r Registry) entry(root string) string {
 }
 
 func writePath(name, value string) error {
+	if current, err := os.ReadFile(name); err == nil && string(current) == value {
+		return nil
+	}
 	return fileutil.WriteFileAtomic(name, func(f *os.File) error {
 		_, err := f.WriteString(value)
 		return err
@@ -67,15 +70,17 @@ func (r Registry) Register(root, bin string) error {
 	if _, err := Executable(bin); err != nil {
 		return err
 	}
-	entry := r.entry(root)
-	if current, err := os.ReadFile(entry); err != nil || string(current) != bin {
-		if err := writePath(entry, bin); err != nil {
-			return err
-		}
+	if err := writePath(r.entry(root), bin); err != nil {
+		return err
 	}
-	// The first worktree becomes the default. Linking another never changes it.
-	if _, err := os.Lstat(r.defaultPath()); err == nil {
-		return nil
+	return r.ensureDefault(root)
+}
+
+// Only the first registration sets the default. Later changes require spx use.
+func (r Registry) ensureDefault(root string) error {
+	path := r.defaultPath()
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	file, err := os.CreateTemp(r.dir, ".default-*")
 	if err != nil {
@@ -87,7 +92,7 @@ func (r Registry) Register(root, bin string) error {
 		return err
 	}
 	// Publish only if no concurrent install or spx use won first.
-	if err := os.Link(file.Name(), r.defaultPath()); !errors.Is(err, os.ErrExist) {
+	if err := os.Link(file.Name(), path); !errors.Is(err, os.ErrExist) {
 		return err
 	}
 	return nil
@@ -95,17 +100,17 @@ func (r Registry) Register(root, bin string) error {
 
 func (r Registry) defaultPath() string { return filepath.Join(r.dir, "default") }
 
-func (r Registry) Use(root string) error {
+func (r Registry) SetDefault(root string) error {
 	if root == "" {
 		return errors.New("run spx use in a registered SPX checkout")
 	}
-	if _, err := r.lookup(root); err != nil {
+	if _, err := r.registeredCLI(root); err != nil {
 		return err
 	}
 	return writePath(r.defaultPath(), root)
 }
 
-func (r Registry) lookup(root string) (string, error) {
+func (r Registry) registeredCLI(root string) (string, error) {
 	data, err := os.ReadFile(r.entry(root))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", fmt.Errorf("unregistered SPX checkout %q; run make install there", root)
@@ -121,9 +126,9 @@ func (r Registry) lookup(root string) (string, error) {
 	return Executable(bin)
 }
 
-// IsLinkedOverride reports whether this checkout registered the running CLI's
-// custom installation. An unlinked or moved installation grants no override.
-func IsLinkedOverride(root, bin string) bool {
+// IsRegisteredOverride reports whether this checkout registered the running CLI's
+// custom installation.
+func IsRegisteredOverride(root, bin string) bool {
 	if root == "" || bin == "" || bin == spxpath.WorktreeBin(root) {
 		return false
 	}
@@ -131,7 +136,7 @@ func IsLinkedOverride(root, bin string) bool {
 	if err != nil {
 		return false
 	}
-	cli, err := registry.lookup(root)
+	cli, err := registry.registeredCLI(root)
 	return err == nil && filepath.Dir(cli) == bin
 }
 
@@ -155,7 +160,7 @@ func (r Registry) Resolve(project, cwd, override string) (string, error) {
 		}
 		root = string(data)
 	}
-	return r.lookup(root)
+	return r.registeredCLI(root)
 }
 
 // Executable requires a concrete CLI and never searches PATH.

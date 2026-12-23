@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
+	"github.com/goplus/spx/v4/internal/base/fileutil"
 	"github.com/goplus/spx/v4/internal/base/spxpath"
 )
 
@@ -111,7 +112,7 @@ func cliPath() (string, error) {
 
 // handleInterpretedRunCommand runs the interpreted-mode command with minimal setup.
 func (cmd *CmdTool) handleInterpretedRunCommand() error {
-	args := cmd.checkMovieArgs(cmd.runtimeTempDir())
+	args := cmd.runArgs(cmd.runtimeTempDir())
 	return cmd.RunInterpreted(args...)
 }
 
@@ -124,24 +125,20 @@ func (cmd *CmdTool) executeEditor() error {
 
 // executeRune runs the rune command.
 func (cmd *CmdTool) executeRune() error {
-	args := cmd.checkMovieArgs(cmd.ProjectDir)
+	args := cmd.runArgs(cmd.ProjectDir)
 	return util.RunCommandInDir(cmd.ProjectDir, cmd.EditorPath, args...)
 }
 
 // executeRunNative runs the native desktop runtime command.
 func (cmd *CmdTool) executeRunNative() error {
-	args := cmd.checkMovieArgs(cmd.runtimeTempDir())
+	args := cmd.runArgs(cmd.runtimeTempDir())
 	return cmd.RunPackMode(args...)
 }
 
 // resolveProjectPaths resolves the real source root and generated project path
 // without changing the process working directory.
 func (cmd *CmdTool) resolveProjectPaths(sourceDir, dstRelDir string) error {
-	targetDir, err := filepath.Abs(sourceDir)
-	if err != nil {
-		return fmt.Errorf("failed to resolve target directory: %w", err)
-	}
-	targetDir, err = filepath.EvalSymlinks(targetDir)
+	targetDir, err := fileutil.CanonicalPath(sourceDir)
 	if err != nil {
 		return fmt.Errorf("failed to resolve target directory: %w", err)
 	}
@@ -151,7 +148,7 @@ func (cmd *CmdTool) resolveProjectPaths(sourceDir, dstRelDir string) error {
 	return nil
 }
 
-func (cmd *CmdTool) checkMovieArgs(rootDir string) []string {
+func (cmd *CmdTool) runArgs(rootDir string) []string {
 	args := cmd.engineArgs(rootDir)
 	if cmd.Args.Movie {
 		dir, _ := filepath.Abs(filepath.Join(rootDir, "output"))
@@ -165,5 +162,5 @@ func (cmd *CmdTool) checkMovieArgs(rootDir string) []string {
 func (cmd *CmdTool) engineArgs(rootDir string) []string {
 	args := cmd.Args
 	args.Path = rootDir
-	return args.String()
+	return args.RuntimeArgs()
 }

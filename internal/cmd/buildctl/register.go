@@ -36,7 +36,7 @@ func installWorktree(cfg workflow.InstallConfig, runner shared.CommandRunner) er
 		return err
 	}
 	global, registerErr := globalBinDir()
-	if registerErr == nil && sameDir(bin, global) {
+	if registerErr == nil && samePath(bin, global) {
 		return fmt.Errorf("%s is Go's global bin directory; choose a separate SPX_BIN or use make install-global", bin)
 	}
 	if err := workflow.Install(cfg, runner); err != nil {
@@ -48,21 +48,21 @@ func installWorktree(cfg workflow.InstallConfig, runner shared.CommandRunner) er
 		registerErr = registerWorktree(root, bin, global)
 	}
 	if registerErr != nil {
-		fmt.Fprintf(os.Stderr, "Warning: could not register this worktree: %v\nUse %s directly or retry make install after resolving the issue.\n", registerErr, spxpath.Executable(bin, "spx"))
+		fmt.Fprintf(os.Stderr, "Warning: could not register this worktree: %v\nUse %s directly or retry make install.\n", registerErr, spxpath.Executable(bin, "spx"))
 	}
 	return nil
 }
 
-func sameDir(a, b string) bool {
+func samePath(a, b string) bool {
 	if a == b {
 		return true
 	}
-	x, err := os.Stat(a)
+	first, err := os.Stat(a)
 	if err != nil {
 		return false
 	}
-	y, err := os.Stat(b)
-	return err == nil && os.SameFile(x, y)
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
 }
 
 func registerWorktree(root, bin, global string) error {
@@ -77,7 +77,7 @@ func registerWorktree(root, bin, global string) error {
 	if err := registry.Register(root, bin); err != nil {
 		return err
 	}
-	if found, err := exec.LookPath("spx"); err != nil || filepath.Clean(found) != dst {
+	if found, err := exec.LookPath("spx"); err != nil || !samePath(found, dst) {
 		fmt.Printf("Put %s first on PATH to use the shared spx launcher.\n", global)
 	}
 	return nil
