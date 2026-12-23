@@ -241,8 +241,7 @@ func (p *Game) ask(sprite *SpriteImpl, question any) {
 		}
 		panel.Show(showInPanel, message, func(answer string) { finish(&answer) })
 	})
-	for panel := active.Load(); panel != nil; panel = active.Load() {
-		engine.WaitMainThread(panel.Update)
+	for active.Load() != nil {
 		engine.WaitNextFrame()
 	}
 }

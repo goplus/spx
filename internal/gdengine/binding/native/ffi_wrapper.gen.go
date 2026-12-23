@@ -359,6 +359,8 @@ type GDExtensionSpxUiSetText C.GDExtensionSpxUiSetText
 type GDExtensionSpxUiSetTextMaxWidth C.GDExtensionSpxUiSetTextMaxWidth
 type GDExtensionSpxUiSetSayBubbleText C.GDExtensionSpxUiSetSayBubbleText
 type GDExtensionSpxUiSetListItems C.GDExtensionSpxUiSetListItems
+type GDExtensionSpxUiSetListState C.GDExtensionSpxUiSetListState
+type GDExtensionSpxUiTakeListOperations C.GDExtensionSpxUiTakeListOperations
 type GDExtensionSpxUiSetRange C.GDExtensionSpxUiSetRange
 type GDExtensionSpxUiGetRangeValue C.GDExtensionSpxUiGetRangeValue
 type GDExtensionSpxUiGetText C.GDExtensionSpxUiGetText
@@ -3620,6 +3622,35 @@ func CallUiSetListItems(
 
 	C.cgo_callfn_GDExtensionSpxUiSetListItems(arg0, arg1, arg2, arg3, arg4)
 
+}
+func CallUiSetListState(
+	obj GdObj,
+	label GdString,
+	items GdArray,
+	color GdColor,
+	editable GdBool,
+) {
+	arg0 := (C.GDExtensionSpxUiSetListState)(api.SpxUiSetListState)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdString)(label)
+	arg3 := (C.GdArray)(items)
+	arg4 := (C.GdColor)(color)
+	arg5 := (C.GdBool)(editable)
+
+	C.cgo_callfn_GDExtensionSpxUiSetListState(arg0, arg1, arg2, arg3, arg4, arg5)
+
+}
+func CallUiTakeListOperations(
+	obj GdObj,
+	finish_edit GdBool,
+) GdString {
+	arg0 := (C.GDExtensionSpxUiTakeListOperations)(api.SpxUiTakeListOperations)
+	arg1 := (C.GdObj)(obj)
+	arg2 := (C.GdBool)(finish_edit)
+	var ret_val C.GdString
+	C.cgo_callfn_GDExtensionSpxUiTakeListOperations(arg0, arg1, arg2, &ret_val)
+
+	return (GdString)(ret_val)
 }
 func CallUiSetRange(
 	obj GdObj,

@@ -62,6 +62,7 @@ TEST_CASE("[SceneTree][SPX] Input actions expose equivalent name and registered-
 	CHECK_FALSE(manager->is_action_just_pressed_id(right));
 	CHECK_FALSE(manager->is_action_just_released_id(right));
 	input->action_press(positive, 0.75);
+	CHECK_FALSE(manager->get_key(-1));
 	CHECK(manager->is_action_pressed(positive));
 	CHECK(manager->is_action_pressed_id(right));
 	CHECK(manager->is_action_just_pressed(positive));
@@ -97,15 +98,15 @@ TEST_CASE("[SceneTree][SPX] Input snapshots keep mouse and key states distinct")
 	Ref<InputEventKey> key;
 	key.instantiate();
 	key->set_keycode(Key::A);
-	// The layout label may differ from the logical keycode. Both are accepted.
+	// The forwarded layout label wins over the logical keycode.
 	key->set_key_label(Key::B);
 	key->set_pressed(true);
 	input->parse_input_event(key);
 	input->flush_buffered_events();
-	CHECK(manager->get_key(int(Key::A)));
+	CHECK_FALSE(manager->get_key(int(Key::A)));
 	CHECK(manager->get_key(int(Key::B)));
 	CHECK(manager->get_key_state(int(Key::B)) == 1);
-	CHECK(manager->get_key_state(int(Key::A)) == 1);
+	CHECK(manager->get_key_state(int(Key::A)) == 0);
 	CHECK(manager->get_key(-1));
 	key = key->duplicate();
 	key->set_pressed(false);
@@ -114,6 +115,18 @@ TEST_CASE("[SceneTree][SPX] Input snapshots keep mouse and key states distinct")
 	CHECK_FALSE(manager->get_key(int(Key::A)));
 	CHECK_FALSE(manager->get_key(int(Key::B)));
 	CHECK(manager->get_key_state(int(Key::A)) == 0);
+	Ref<InputEventJoypadButton> joy;
+	joy.instantiate();
+	joy->set_button_index(JoyButton::A);
+	joy->set_pressed(true);
+	input->parse_input_event(joy);
+	input->flush_buffered_events();
+	CHECK(input->is_joy_button_pressed(0, JoyButton::A));
+	CHECK_FALSE(manager->get_key(-1));
+	joy = joy->duplicate();
+	joy->set_pressed(false);
+	input->parse_input_event(joy);
+	input->flush_buffered_events();
 	Ref<InputEventMouseButton> button;
 	button.instantiate();
 	button->set_button_index(MouseButton::LEFT);

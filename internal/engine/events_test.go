@@ -23,6 +23,22 @@ import (
 	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
 )
 
+func TestLiveKeyStateTracksRepeatedPressAndRelease(t *testing.T) {
+	keyInput.reset()
+	t.Cleanup(keyInput.reset)
+	const key = int64(gdx.KeyExclam)
+	onKeyPressed(key)
+	onKeyPressed(key)
+	if !IsKeyPressed(key) || !IsKeyPressed(KeyAny) || IsKeyPressed(int64(gdx.Key1)) {
+		t.Fatal("live query must match the event code before frame publication")
+	}
+	keyInput.cache()
+	onKeyReleased(key)
+	if IsKeyPressed(key) || IsKeyPressed(KeyAny) {
+		t.Fatal("one release must clear the repeated press before the next frame")
+	}
+}
+
 func TestKeyInputIncludesHeldStateAtUpdateBoundary(t *testing.T) {
 	keyInput.reset()
 	t.Cleanup(DiscardPendingKeyEvents)

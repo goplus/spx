@@ -529,6 +529,8 @@ typedef void (*GDExtensionSpxUiSetText)(GdObj obj, GdString text);
 typedef void (*GDExtensionSpxUiSetTextMaxWidth)(GdObj obj, GdString text, GdFloat max_width, GdFloat *ret_value);
 typedef void (*GDExtensionSpxUiSetSayBubbleText)(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence);
 typedef void (*GDExtensionSpxUiSetListItems)(GdObj obj, GdString label, GdArray items, GdColor color);
+typedef void (*GDExtensionSpxUiSetListState)(GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable);
+typedef void (*GDExtensionSpxUiTakeListOperations)(GdObj obj, GdBool finish_edit, GdString *ret_value);
 typedef void (*GDExtensionSpxUiSetRange)(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value);
 typedef void (*GDExtensionSpxUiGetRangeValue)(GdObj obj, GdFloat *ret_value);
 typedef void (*GDExtensionSpxUiGetText)(GdObj obj, GdString *ret_value);

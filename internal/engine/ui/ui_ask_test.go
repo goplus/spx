@@ -30,11 +30,6 @@ type askShowUiMgr struct {
 	text    map[gdx.Object]string
 }
 
-type askInputMgr struct {
-	gdx.IInputMgr
-	pressed map[int64]bool
-}
-
 func TestUiAskShow(t *testing.T) {
 	wrap.Init(func(call func()) { call() })
 	original := gdx.UiMgr
@@ -91,7 +86,6 @@ func TestUiAskShow(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			mgr.visible = make(map[gdx.Object]bool)
 			mgr.text = make(map[gdx.Object]string)
-			panel.lastEnterState = true
 			callbackCalled := false
 
 			panel.Show(test.showQuestionInPanel, test.question, func(answer string) {
@@ -117,9 +111,6 @@ func TestUiAskShow(t *testing.T) {
 			if !mgr.visible[rootID] {
 				t.Error("Ask root was not shown")
 			}
-			if !panel.lastEnterState {
-				t.Error("showing a new question reset a held Enter key")
-			}
 			mgr.text[inputID] = "answer"
 			panel.handleCheck()
 			if !callbackCalled {
@@ -137,51 +128,6 @@ func TestUiAskShow(t *testing.T) {
 	}
 }
 
-func TestUiAskUpdateOnlySubmitsOnKeyEdge(t *testing.T) {
-	wrap.Init(func(f func()) { f() })
-	oldInput, oldUI := gdx.InputMgr, gdx.UiMgr
-	input := &askInputMgr{pressed: map[int64]bool{}}
-	mgr := &askShowUiMgr{visible: map[gdx.Object]bool{}, text: map[gdx.Object]string{2: "answer"}}
-	gdx.InputMgr, gdx.UiMgr = input, mgr
-	t.Cleanup(func() { gdx.InputMgr, gdx.UiMgr = oldInput, oldUI; wrap.Init(engine.WaitMainThread) })
-	field := &UiNode{}
-	field.SetId(2)
-	count := 0
-	panel := &UiAsk{input: field, askLabel: field, askBody: field}
-	submit := func(s string) {
-		if s != "answer" {
-			t.Errorf("answer=%q", s)
-		}
-		count++
-	}
-	panel.SetId(1)
-	show := func() {
-		panel.Show(false, "", submit)
-		mgr.text[2] = "answer"
-	}
-	show()
-	for i, key := range []int64{int64(gdx.KeyEnter), int64(gdx.KeyKPEnter)} {
-		input.pressed[key] = true
-		panel.Update()
-		if count != i+1 || mgr.visible[1] {
-			t.Fatalf("key %d: submissions=%d visible=%v", key, count, mgr.visible[1])
-		}
-		show() // The next question must wait for release.
-		panel.Update()
-		delete(input.pressed, key)
-		panel.Update()
-	}
-	if count != 2 || panel.lastEnterState || !mgr.visible[1] {
-		t.Fatalf("submissions=%d held=%v visible=%v", count, panel.lastEnterState, mgr.visible[1])
-	}
-	panel.OnCheck = nil
-	input.pressed[int64(gdx.KeyEnter)] = true
-	panel.Update()
-	if count != 2 {
-		t.Fatal("submitted without callback")
-	}
-}
-
 func (m *askShowUiMgr) SetVisible(id gdx.Object, visible bool) {
 	m.visible[id] = visible
 }
@@ -191,5 +137,3 @@ func (m *askShowUiMgr) SetText(id gdx.Object, text string) {
 }
 
 func (m *askShowUiMgr) GetText(id gdx.Object) string { return m.text[id] }
-
-func (m *askInputMgr) GetKey(key int64) bool { return m.pressed[key] }

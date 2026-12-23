@@ -67,8 +67,10 @@ type MonitorStyle struct {
 type MonitorValue struct {
 	Text string
 	// Raw retains the source value for Scratch-compatible numeric formatting.
-	Raw   any
-	Items []string
+	Raw          any
+	Items        []string
+	ListEditable bool
+	ResetList    bool
 }
 
 type MonitorAppearance uint8
@@ -136,7 +138,7 @@ type monitorRenderSink interface {
 	SetText(engine.Object, string)
 	SetTextMaxWidth(engine.Object, string, float64) float64
 	SetColor(engine.Object, Color)
-	SetListItems(engine.Object, string, engine.Array, Color)
+	SetListState(engine.Object, string, engine.Array, Color, bool)
 	SetSize(engine.Object, Vec2)
 	SetRange(engine.Object, float64, float64, float64, float64)
 	GetRangeValue(engine.Object) float64
@@ -222,14 +224,14 @@ func (p *UiMonitor) initialize(sink monitorRenderSink, style MonitorStyle, bind 
 	}
 	if style.Appearance == MonitorAppearanceList {
 		sink.SetSize(p.view.root.GetId(), style.Dimensions)
-		sink.SetListItems(p.view.root.GetId(), style.Label, []string(nil), style.Color)
+		sink.SetListState(p.view.root.GetId(), style.Label, []string(nil), style.Color, false)
 	}
 }
 
 func (p *UiMonitor) render(sink monitorRenderSink, value MonitorValue) {
 	if p.style.Appearance == MonitorAppearanceList {
-		if !slices.Equal(p.listItems, value.Items) {
-			sink.SetListItems(p.view.root.GetId(), p.style.Label, value.Items, p.style.Color)
+		if value.ResetList || !slices.Equal(p.listItems, value.Items) {
+			sink.SetListState(p.view.root.GetId(), p.style.Label, value.Items, p.style.Color, value.ListEditable)
 			p.listItems = slices.Clone(value.Items)
 		}
 		return

@@ -31,40 +31,31 @@
 #ifndef SPX_LIST_MONITOR_H
 #define SPX_LIST_MONITOR_H
 
-#include "scene/gui/control.h"
-#include "scene/gui/scroll_bar.h"
-#include "scene/resources/style_box_flat.h"
-#include "scene/resources/text_paragraph.h"
+#include "scene/gui/panel_container.h"
+#include <memory>
 
-// Scratch's player list monitor. Drawing only the visible rows keeps the node
-// count and text shaping cost independent of the list length.
-class SpxListMonitor : public Control {
-	GDCLASS(SpxListMonitor, Control);
-
-	static constexpr int ROW_HEIGHT = 24;
-	static constexpr int BAR_HEIGHT = 22;
-	static constexpr int FONT_SIZE = 12;
-	String label;
-	Ref<TextParagraph> title;
-	float title_height = BAR_HEIGHT;
-	PackedStringArray items;
-	VScrollBar *scroll = nullptr;
-	Ref<StyleBoxFlat> panel_style;
-	Ref<StyleBoxFlat> row_style;
-
-	void update_title();
-	void update_scroll();
-	void scroll_changed(double p_value);
-	void draw_text(const String &p_text, const Rect2 &p_rect, const Color &p_color, HorizontalAlignment p_alignment = HORIZONTAL_ALIGNMENT_LEFT);
+class SpxListMonitor : public PanelContainer
+{
+    GDCLASS(SpxListMonitor, PanelContainer);
 
 protected:
-	static void _bind_methods();
-	void _notification(int p_what);
-	void gui_input(const Ref<InputEvent> &p_event) override;
+    static void _bind_methods();
 
 public:
-	void set_items(const String &p_label, const PackedStringArray &p_items, const Color &p_color);
-	SpxListMonitor();
+    SpxListMonitor();
+    ~SpxListMonitor();
+
+    void set_items(
+        const String &p_label,
+        const PackedStringArray &p_items,
+        const Color &p_color);
+    void set_list_state(const String &p_label, const PackedStringArray &p_items, const Color &p_color, bool p_editable);
+    Array pending_operations(bool p_finish_edit);
+    void on_length_changed(int p_length);
+    void on_add_requested();
+protected:
+    class Internal;
+    std::unique_ptr<Internal> mData;
 };
 
 #endif

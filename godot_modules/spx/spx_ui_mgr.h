@@ -37,9 +37,16 @@
 #include "spx_ui_binding.h"
 class Node;
 class CanvasLayer;
+namespace TestSpxUiMgr {
+struct ListQueueAccess;
+}
 class SpxUiMgr : public SpxManager, private SpxUiBindingListener {
 private:
 	RBMap<GdObj, SpxUi *> id_objects;
+	// Shared arrays survive SceneTree teardown until the final Go drain.
+	HashMap<GdObj, Array> list_queues;
+	friend struct TestSpxUiMgr::ListQueueAccess;
+	GdString drain_list_operations(GdObj obj, GdString (*copy_payload)(const String &));
 	CanvasLayer *canvas_layer = nullptr;
 
 	Control *create_control(GdString path);
@@ -76,6 +83,8 @@ public:
 	SPX_BIND GdFloat set_text_max_width(GdObj obj, GdString text, GdFloat max_width);
 	SPX_BIND void set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence);
 	SPX_BIND void set_list_items(GdObj obj, GdString label, GdArray items, GdColor color);
+	SPX_BIND void set_list_state(GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable);
+	SPX_BIND GdString take_list_operations(GdObj obj, GdBool finish_edit);
 	SPX_BIND void set_range(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value);
 	SPX_BIND GdFloat get_range_value(GdObj obj);
 	SPX_BIND GdString get_text(GdObj obj);

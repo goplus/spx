@@ -398,6 +398,8 @@ type IUiMgr interface {
 	SetTextMaxWidth(obj Object, text string, max_width float64) float64
 	SetSayBubbleText(obj Object, bubble_type int64, text string, speech_sequence int64)
 	SetListItems(obj Object, label string, items Array, color Color)
+	SetListState(obj Object, label string, items Array, color Color, editable bool)
+	TakeListOperations(obj Object, finish_edit bool) string
 	SetRange(obj Object, minimum float64, maximum float64, step float64, value float64)
 	GetRangeValue(obj Object) float64
 	GetText(obj Object) string

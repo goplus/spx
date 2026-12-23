@@ -67,6 +67,18 @@ var (
 
 var triggerEvents triggerEventQueue
 
+const KeyAny = -1
+
+// IsKeyPressed reads live game key codes, independently of frame snapshots.
+func IsKeyPressed(key int64) bool {
+	keyInput.mu.Lock()
+	defer keyInput.mu.Unlock()
+	if key == KeyAny {
+		return len(keyInput.pressed) != 0
+	}
+	return keyInput.pressed[key]
+}
+
 // GetKeyInput drains key edges and returns a sorted held-key snapshot.
 func GetKeyInput(dst []KeyEvent) ([]KeyEvent, []int64) {
 	return keyInput.drainInput(dst)

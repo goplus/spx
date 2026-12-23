@@ -3034,6 +3034,33 @@ gdspx_ui_set_list_items(obj_low,obj_high,label,items,color) {
 		if (_arg3) FreeGdColor(_arg3);
 	}
 }
+gdspx_ui_set_list_state(obj_low,obj_high,label,items,color,editable) {
+	var _call = Module['_gdspx_ui_set_list_state'];
+	var _arg1;
+	var _arg2;
+	var _arg3;
+	try {
+		_arg1 = ToGdString(label);
+		_arg2 = ToGdArray(items);
+		_arg3 = ToGdColor(color);
+		_call(GdInt64FromParts(obj_low, obj_high), _arg1, _arg2, _arg3, editable ? 1 : 0);
+	} finally {
+		if (_arg1) FreeGdString(_arg1);
+		if (_arg2) FreeGdArray(_arg2);
+		if (_arg3) FreeGdColor(_arg3);
+	}
+}
+gdspx_ui_take_list_operations(obj_low,obj_high,finish_edit) {
+	var _call = Module['_gdspx_ui_take_list_operations'];
+	var _resultPtr;
+	try {
+		_resultPtr = AllocGdString();
+		_call(GdInt64FromParts(obj_low, obj_high), finish_edit ? 1 : 0, _resultPtr);
+		return ToJsString(_resultPtr);
+	} finally {
+		if (_resultPtr) FreeGdString(_resultPtr);
+	}
+}
 gdspx_ui_set_range(obj_low,obj_high,minimum,maximum,step,value) {
 	var _call = Module['_gdspx_ui_set_range'];
 	_call(GdInt64FromParts(obj_low, obj_high), minimum, maximum, step, value);
@@ -3661,6 +3688,8 @@ GdspxFuncs.prototype['gdspx_ui_set_text'] = GdspxFuncs.prototype.gdspx_ui_set_te
 GdspxFuncs.prototype['gdspx_ui_set_text_max_width'] = GdspxFuncs.prototype.gdspx_ui_set_text_max_width;
 GdspxFuncs.prototype['gdspx_ui_set_say_bubble_text'] = GdspxFuncs.prototype.gdspx_ui_set_say_bubble_text;
 GdspxFuncs.prototype['gdspx_ui_set_list_items'] = GdspxFuncs.prototype.gdspx_ui_set_list_items;
+GdspxFuncs.prototype['gdspx_ui_set_list_state'] = GdspxFuncs.prototype.gdspx_ui_set_list_state;
+GdspxFuncs.prototype['gdspx_ui_take_list_operations'] = GdspxFuncs.prototype.gdspx_ui_take_list_operations;
 GdspxFuncs.prototype['gdspx_ui_set_range'] = GdspxFuncs.prototype.gdspx_ui_set_range;
 GdspxFuncs.prototype['gdspx_ui_get_range_value'] = GdspxFuncs.prototype.gdspx_ui_get_range_value;
 GdspxFuncs.prototype['gdspx_ui_get_text'] = GdspxFuncs.prototype.gdspx_ui_get_text;

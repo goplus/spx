@@ -1523,8 +1523,8 @@ func TestReplayInputQueriesUseFrozenState(t *testing.T) {
 		t.Fatalf("live position = %v", got)
 	}
 	pkgengine.InputMgr = &replayQueryInputMgr{mgr}
-	if game.inputMgr.effectiveKeyPressed(KeyA) || !game.inputMgr.effectiveKeyPressed(KeyB) {
-		t.Fatal("live key query ignored backend")
+	if game.KeyPressed(KeyAny) || game.KeyPressed(KeyB) {
+		t.Fatal("live key query must ignore the backend-only key")
 	}
 	_ = game.inputMgr.effectiveMousePressed()
 	game.inputSlot.session = &inputSession{mode: InputSessionModeReplaying, phase: InputSessionPhaseRunning, current: InputReplayState{KeysDown: []int64{int64(KeyA)}, Mouse: InputReplayMouse{X: 5, Y: 6}, Buttons: 2}}
@@ -1546,7 +1546,7 @@ func TestReplayInputQueriesUseFrozenState(t *testing.T) {
 	if game.KeyPressed(KeyAny) || game.KeyPressed(KeyA) {
 		t.Fatal("empty replay key state reported a held key")
 	}
-	// Keep a replay-held key that differs from the live backend.
+	// The replay holds A, the backend reports B, and the game has received neither.
 	game.inputSlot.session.current.KeysDown = []int64{int64(KeyA)}
 	for _, inactive := range []struct {
 		mode  InputSessionMode
@@ -1557,7 +1557,7 @@ func TestReplayInputQueriesUseFrozenState(t *testing.T) {
 	} {
 		game.inputSlot.session.mode = inactive.mode
 		game.inputSlot.session.phase = inactive.phase
-		if game.KeyPressed(KeyA) || !game.KeyPressed(KeyB) || game.MouseX() != 3 {
+		if game.KeyPressed(KeyA) || game.KeyPressed(KeyB) || game.MouseX() != 3 {
 			t.Fatal("inactive replay did not return to live queries")
 		}
 	}

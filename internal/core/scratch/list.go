@@ -67,6 +67,15 @@ func (p *List) Len() int {
 	return len(p.data)
 }
 
+// SameListStorage checks whether two List values start at the same backing
+// storage. A monitor keeps an old slice header to detect field replacement.
+func SameListStorage(a, b List) bool {
+	if cap(a.data) == 0 || cap(b.data) == 0 {
+		return cap(a.data) == cap(b.data) && (a.data == nil) == (b.data == nil)
+	}
+	return &a.data[:1][0] == &b.data[:1][0]
+}
+
 // ListItems returns a string snapshot without retaining the list's storage.
 func ListItems(list List) []string {
 	items := make([]string, len(list.data))

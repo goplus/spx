@@ -1949,6 +1949,29 @@ func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color)
 	arg3 := ToGdColor(color)
 	CallUiSetListItems(arg0, arg1, arg2, arg3)
 }
+func (u *uiMgr) SetListState(obj Object, label string, items Array, color Color, editable bool) {
+	arg0 := ToGdObj(obj)
+	arg1Str := C.CString(label)
+	arg1 := (GdString)(arg1Str)
+	defer C.free(unsafe.Pointer(arg1Str))
+	arg2Info := ToGdArrayInfo(items)
+	if arg2Info != nil {
+		defer arg2Info.Free()
+	}
+	arg2 := GdArray(nil)
+	if arg2Info != nil {
+		arg2 = arg2Info.Raw()
+	}
+	arg3 := ToGdColor(color)
+	arg4 := ToGdBool(editable)
+	CallUiSetListState(arg0, arg1, arg2, arg3, arg4)
+}
+func (u *uiMgr) TakeListOperations(obj Object, finish_edit bool) string {
+	arg0 := ToGdObj(obj)
+	arg1 := ToGdBool(finish_edit)
+	retValue := CallUiTakeListOperations(arg0, arg1)
+	return ToString(retValue)
+}
 func (u *uiMgr) SetRange(obj Object, minimum float64, maximum float64, step float64, value float64) {
 	arg0 := ToGdObj(obj)
 	arg1 := ToGdFloat(minimum)

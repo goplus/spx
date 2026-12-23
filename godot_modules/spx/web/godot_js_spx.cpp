@@ -1745,6 +1745,27 @@ void gdspx_ui_set_list_items(GdObj obj, GdString *label, GdArray *items, GdColor
 	 uiMgr->set_list_items(obj, gdspx_string_arg_1, *items, *color);
 }
 EMSCRIPTEN_KEEPALIVE
+void gdspx_ui_set_list_state(GdObj obj, GdString *label, GdArray *items, GdColor *color, GdBool editable) {
+	GdString gdspx_string_arg_1 = nullptr;
+	if (!gdspx_get_string_value(label, &gdspx_string_arg_1)) {
+		return;
+	}
+	if (!gdspx_validate_array_wrapper(items)) {
+		return;
+	}
+	 uiMgr->set_list_state(obj, gdspx_string_arg_1, *items, *color, editable);
+}
+EMSCRIPTEN_KEEPALIVE
+void gdspx_ui_take_list_operations(GdObj obj, GdBool finish_edit, GdString *ret_val) {
+	if (!gdspx_prepare_string_wrapper(ret_val)) {
+		return;
+	}
+	GdString result = uiMgr->take_list_operations(obj, finish_edit);
+	if (!gdspx_bind_string_wrapper(ret_val, result)) {
+		return;
+	}
+}
+EMSCRIPTEN_KEEPALIVE
 void gdspx_ui_set_range(GdObj obj, GdFloat minimum, GdFloat maximum, GdFloat step, GdFloat value) {
 	 uiMgr->set_range(obj, minimum, maximum, step, value);
 }

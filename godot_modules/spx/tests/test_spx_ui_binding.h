@@ -31,9 +31,12 @@
 #ifndef TEST_SPX_UI_BINDING_H
 #define TEST_SPX_UI_BINDING_H
 
+#include "../spx_ask_button.h"
 #include "../spx_ui.h"
 #include "../spx_ui_binding.h"
 #include "scene/gui/button.h"
+#include "scene/gui/line_edit.h"
+#include "scene/main/window.h"
 #include "scene/main/scene_tree.h"
 #include "tests/test_macros.h"
 
@@ -66,6 +69,99 @@ struct PressedListener : Object {
 		events->push_back(2);
 	}
 };
+
+TEST_CASE("[SceneTree][SPX] Ask ignores submissions when the input is not its direct parent") {
+	LineEdit *input = memnew(LineEdit);
+	Control *container = memnew(Control);
+	SpxAskButton *button = memnew(SpxAskButton);
+	input->add_child(container);
+	container->add_child(button);
+	ERR_PRINT_OFF;
+	SceneTree::get_singleton()->get_root()->add_child(input);
+	ERR_PRINT_ON;
+	CHECK_FALSE(input->has_connections(SNAME("text_submitted")));
+	memdelete(input);
+}
+
+TEST_CASE("[SceneTree][SPX] Ask forwards only its own text submissions through the bound button") {
+	Window *window = SceneTree::get_singleton()->get_root();
+	LineEdit *input = memnew(LineEdit);
+	LineEdit *other = memnew(LineEdit);
+	window->add_child(input);
+	window->add_child(other);
+
+	auto submit = [window](Key p_code, bool p_echo = false) {
+		Ref<InputEventKey> key;
+		key.instantiate();
+		key->set_keycode(p_code);
+		key->set_pressed(true);
+		key->set_echo(p_echo);
+		window->push_input(key, true);
+		key->set_pressed(false);
+		key->set_echo(false);
+		window->push_input(key, true);
+	};
+
+	// Recreate the button while the original input remains alive.
+	for (Key code : { Key::ENTER, Key::KP_ENTER }) {
+		BindingListener listener;
+		SpxAskButton *button = memnew(SpxAskButton);
+		input->add_child(button);
+		SpxUiBinding *binding = memnew(SpxUiBinding);
+		button->add_child(binding);
+		REQUIRE(binding->attach(button, 42, &listener) == OK);
+
+		other->grab_focus();
+		submit(code);
+		CHECK(listener.events.is_empty());
+		input->grab_focus();
+		input->edit();
+		submit(code, true);
+		CHECK(listener.events.is_empty());
+		submit(code);
+		CHECK_EQ(listener.events.size(), 1);
+		CHECK_EQ(listener.clicked_gid, 42);
+
+		button->hide();
+		input->emit_signal(SNAME("text_submitted"), String());
+		button->show();
+		button->set_disabled(true);
+		input->emit_signal(SNAME("text_submitted"), String());
+		CHECK_EQ(listener.events.size(), 1);
+		button->set_disabled(false);
+		binding->detach();
+		input->emit_signal(SNAME("text_submitted"), String());
+		CHECK_EQ(listener.events.size(), 1);
+		memdelete(button);
+		CHECK_FALSE(input->has_connections(SNAME("text_submitted")));
+	}
+	memdelete(other);
+	memdelete(input);
+}
+
+TEST_CASE("[SceneTree][SPX] Ask restores input focus when the panel is shown again") {
+	Window *window = SceneTree::get_singleton()->get_root();
+	LineEdit *input = memnew(LineEdit);
+	LineEdit *other = memnew(LineEdit);
+	window->add_child(other);
+	other->grab_focus();
+	input->hide();
+	window->add_child(input);
+	SpxAskButton *button = memnew(SpxAskButton);
+	input->add_child(button);
+	CHECK(other->has_focus());
+
+	input->show();
+	CHECK(input->has_focus());
+
+	other->grab_focus();
+	input->hide();
+	input->show();
+	CHECK(input->has_focus());
+
+	memdelete(other);
+	memdelete(input);
+}
 
 TEST_CASE("[SceneTree][SPX] UI binding preserves click order and observes destruction") {
 	BindingListener binding_listener;

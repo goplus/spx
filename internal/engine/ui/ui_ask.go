@@ -16,19 +16,15 @@
 
 package ui
 
-import (
-	"github.com/goplus/spx/v4/internal/engine"
-	gdx "github.com/goplus/spx/v4/pkg/spx/pkg/engine"
-)
+import "github.com/goplus/spx/v4/internal/engine"
 
 type UiAsk struct {
 	UiNode
-	input          *UiNode
-	checkBtn       *UiNode
-	OnCheck        func(string)
-	askBody        *UiNode
-	askLabel       *UiNode
-	lastEnterState bool
+	input    *UiNode
+	checkBtn *UiNode
+	OnCheck  func(string)
+	askBody  *UiNode
+	askLabel *UiNode
 }
 
 func NewUiAsk() *UiAsk {
@@ -44,17 +40,6 @@ func (p *UiAsk) OnStart() {
 	p.checkBtn = engine.BindUIForType[UiNode](p.GetId(), "M/Input/Check")
 
 	p.checkBtn.OnUiClickEvent.Subscribe(p.handleCheck)
-}
-
-// Update handles Enter key presses.
-func (p *UiAsk) Update() {
-	enterPressed := engine.Managers().InputMgr.GetKey(int64(gdx.KeyEnter)) || engine.Managers().InputMgr.GetKey(int64(gdx.KeyKPEnter))
-	// Trigger only on key press (not held down)
-	if enterPressed && !p.lastEnterState {
-		p.handleCheck()
-	}
-
-	p.lastEnterState = enterPressed
 }
 
 func (p *UiAsk) Show(showQuestionInPanel bool, question string, onCheck func(string)) {

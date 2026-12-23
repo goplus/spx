@@ -789,3 +789,25 @@ test('native result descriptors reject out-of-bounds headers, counts, and payloa
     const result = b.run('ToJsArray(info)');
     assert.deepEqual(Array.from(result.data), [8, 0, 0, 0, 0, 0, 0, 0, 0]);
 });
+
+test('list operations preserve the object ID, UTF-8 payload and release empty results', () => {
+    const b = bridge();
+    b.run(generatedSource);
+    const bytes = new TextEncoder().encode('[{"op":"set","index":0,"text":"测试🙂"}]');
+    b.module.HEAPU8.set(bytes, 128);
+    const released = [];
+    let length = 0;
+    b.module._gdspx_alloc_string = () => 64;
+    b.module._gdspx_free_string = p => released.push(p);
+    b.module._gdspx_ui_take_list_operations = (id, finish, wrapper) => {
+        assert.equal(id, 0x1122334455667788n);
+        assert.equal(wrapper, 64);
+        length = finish ? bytes.length : 0;
+    };
+    b.module._gdspx_get_string_len = () => length;
+    b.module._gdspx_get_string = () => length ? 128 : 0;
+    b.run('api = new GdspxFuncs()');
+    assert.equal(b.run('api.gdspx_ui_take_list_operations(0x55667788, 0x11223344, true)'), new TextDecoder().decode(bytes));
+    assert.equal(b.run('api.gdspx_ui_take_list_operations(0x55667788, 0x11223344, false)'), '');
+    assert.deepEqual(released, [64, 64]);
+});
