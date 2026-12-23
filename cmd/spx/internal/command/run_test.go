@@ -17,8 +17,11 @@
 package command
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,6 +36,7 @@ import (
 	"github.com/goplus/spx/v4/internal/interpsession"
 	"github.com/goplus/spx/v4/internal/launchpack"
 	"github.com/goplus/spx/v4/internal/scaffold"
+	"github.com/goplus/spx/v4/internal/webserver"
 )
 
 func TestWebCommandSetup(t *testing.T) {
@@ -398,7 +402,7 @@ func TestWebServerPIDPathUsesAbsoluteTargetDir(t *testing.T) {
 
 func TestPreviewRequiresProjectLock(t *testing.T) {
 	cmd := newWebExportFixture(t, webmode.Normal)
-	const state = "1234 8106"
+	const state = "1234 8106 true"
 	writeCommandTestFile(t, cmd.webServerPIDPath(), state)
 	if err := os.Remove(setInitTestTemp(t)); err != nil {
 		t.Fatal(err)
@@ -409,8 +413,20 @@ func TestPreviewRequiresProjectLock(t *testing.T) {
 	if err := cmd.StopWeb(); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("stop without project lock: %v", err)
 	}
+	cmd.Args.CmdName = "exportweb"
+	t.Setenv("SPX_WATCH_PID", "1234")
+	if err := cmd.ExportWeb(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("watch export without project lock: %v", err)
+	}
 	if got := readTestFile(t, cmd.webServerPIDPath()); got != state {
 		t.Fatalf("preview record changed without lock: %q", got)
+	}
+}
+
+func TestPreviewRequiresDedicatedStdout(t *testing.T) {
+	server := &exec.Cmd{Stdout: io.Discard}
+	if _, err := startPreview(server); err == nil || !strings.Contains(err.Error(), "Stdout") {
+		t.Fatalf("preview with redirected stdout: %v", err)
 	}
 }
 
@@ -431,7 +447,7 @@ func TestPreviewStartupTimeoutReapsServer(t *testing.T) {
 }
 
 func TestRunWebServerLifecycle(t *testing.T) {
-	for _, scenario := range []string{"running", "browser failure", "python3 preferred", "early failure", "invalid response", "missing python", "start failure", "no browser", "pid write failure"} {
+	for _, scenario := range []string{"running", "browser failure", "python3 preferred", "early failure", "invalid response", "missing python", "start failure", "no browser", "watch", "pid write failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			logPath := filepath.Join(t.TempDir(), "commands.log")
 			t.Setenv("SPX_SERVER_LOG", logPath)
@@ -469,6 +485,8 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 			case "pid write failure":
 				wantError = "failed to record web server pid"
 			}
+			cmd := newWebExportFixture(t, webmode.Normal)
+			cmd.ServerPort = 8060
 			binDir := installCommandTestTools(t, tools)
 			if scenario == "start failure" {
 				// LookPath succeeds, but the executable's interpreter is missing.
@@ -476,12 +494,15 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 					t.Fatal(err)
 				}
 			}
-			cmd := &CmdTool{TargetDir: t.TempDir(), ProjectDir: t.TempDir(), WebDir: t.TempDir(), ServerPort: 8060}
 			cmd.Args.NoBrowser = scenario == "no browser"
+			cmd.Args.Watch = scenario == "watch"
 			if scenario == "pid write failure" {
+				if err := os.Mkdir(cmd.ProjectDir, 0o755); err != nil {
+					t.Fatal(err)
+				}
 				restrictCommandTestPath(t, cmd.TargetDir, 0o555)
 			}
-			err := cmd.startWebServer()
+			err := cmd.RunWeb()
 			if wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), wantError) {
 					t.Fatalf("server error = %v, want %q", err, wantError)
@@ -500,7 +521,10 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 			calls := readTestFile(t, logPath)
 			script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
 			wantArgs := fmt.Sprintf("%s -r %s -p %d", script, cmd.WebDir, cmd.ServerPort)
-			if !strings.Contains(calls, wantArgs+" --spx-project=") {
+			if cmd.Args.Watch {
+				wantArgs += " --watch"
+			}
+			if !strings.Contains(calls, wantArgs+" ") || !strings.Contains(calls, " --spx-project=") {
 				t.Fatalf("server invocation = %q, want %q", calls, wantArgs)
 			}
 			if scenario == "running" && (!strings.Contains(calls, "browser ") || !strings.Contains(calls, "http://127.0.0.1:8060")) {
@@ -533,7 +557,7 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 			case "negative pid":
 				writeCommandTestFile(t, pidPath, "-1")
 			case "unrelated process":
-				writeCommandTestFile(t, pidPath, "37 8060")
+				writeCommandTestFile(t, pidPath, "37 8060 false")
 			case "invalid pid":
 				writeCommandTestFile(t, pidPath, "invalid")
 			}
@@ -542,7 +566,7 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "failed to read web server pid") {
 					t.Fatalf("PID read error = %v", err)
 				}
-				if err := cmd.startWebServer(); err == nil || !strings.Contains(err.Error(), "failed to read web server pid") {
+				if _, err := cmd.ensureWebServer(0); err == nil || !strings.Contains(err.Error(), "failed to read web server pid") {
 					t.Fatalf("server start after failed stop = %v", err)
 				}
 				return
@@ -554,6 +578,43 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 				t.Fatalf("stale PID file retained: %v", err)
 			}
 		})
+	}
+}
+
+func TestPreviewRetainsStateOnStopFailure(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("requires a known PID limit")
+	}
+	cmd := CmdTool{TargetDir: t.TempDir(), BinDir: t.TempDir()}
+	// Simulate the watcher exiting between ps and kill. Use a PID outside
+	// the kernel's PID range so no running process can receive a signal.
+	const pid = "2147483647"
+	const state = pid + " 8060 true"
+	writeCommandTestFile(t, cmd.webServerPIDPath(), state)
+	started := filepath.Join(cmd.TargetDir, "started")
+	t.Setenv("SPX_STARTED", started)
+	installCommandTestTools(t, map[string]string{
+		"ps":     "echo gdspx_web_server.py " + webserver.Project(cmd.TargetDir) + " " + webserver.Worktree(cmd.BinDir),
+		"python": `echo started > "$SPX_STARTED"; echo 8061`,
+	})
+	check := func(err error) {
+		t.Helper()
+		if err == nil || !strings.Contains(err.Error(), "stop web server "+pid) {
+			t.Fatalf("expected stop failure, got %v", err)
+		}
+		if got := readTestFile(t, cmd.webServerPIDPath()); got != state {
+			t.Fatalf("failed stop changed preview record to %q", got)
+		}
+	}
+	check(cmd.StopWeb())
+	for _, port := range []int{8060, 0} {
+		cmd.ServerPort = port
+		_, err := cmd.ensureWebServer(0)
+		check(err)
+		// Only an automatic port allows a replacement to start before stopping.
+		if fileExists(started) != (port == 0) {
+			t.Fatalf("unexpected preview startup order on port %d", port)
+		}
 	}
 }
 
@@ -853,7 +914,8 @@ func TestRunPackModeRejectsIncompleteSessionBeforeStartingEngine(t *testing.T) {
 	}
 }
 
-func TestPreviewPortsAndProjectIsolation(t *testing.T) {
+func newPreviewFixture(t *testing.T) *CmdTool {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("requires Unix process inspection")
 	}
@@ -866,20 +928,26 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	dir := filepath.Join(t.TempDir(), "space in path")
+	project := filepath.Join(dir, "project")
+	writeCommandTestFile(t, filepath.Join(project, ".godot", "gdspx_web_server.py"), string(script))
+	cmd := &CmdTool{TargetDir: dir, ProjectDir: project, WebDir: filepath.Join(project, ".builds", "web"), BinDir: t.TempDir()}
+	t.Cleanup(func() {
+		if err := cmd.StopWeb(); err != nil {
+			t.Error(err)
+		}
+	})
+	return cmd
+}
+
+func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	preview := func() (*CmdTool, int) {
 		t.Helper()
-		dir := filepath.Join(t.TempDir(), "space in path")
-		cmd := &CmdTool{TargetDir: dir, ProjectDir: dir, WebDir: dir}
-		writeCommandTestFile(t, filepath.Join(dir, ".godot", "gdspx_web_server.py"), string(script))
-		port, err := cmd.ensureWebServer()
+		cmd := newPreviewFixture(t)
+		port, err := cmd.ensureWebServer(0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := cmd.StopWeb(); err != nil {
-				t.Error(err)
-			}
-		})
 		return cmd, port
 	}
 	first, port := preview()
@@ -887,21 +955,36 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	if port == other {
 		t.Fatalf("two projects sharing port %d", port)
 	}
-	if again, err := first.ensureWebServer(); err != nil || again != port {
+	previous, err := first.previewState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A preview started before --watch was introduced must still be reusable.
+	writeCommandTestFile(t, first.webServerPIDPath(), fmt.Sprintf("%d %d\n", previous.pid, port))
+	if again, err := first.ensureWebServer(0); err != nil || again != port {
 		t.Fatalf("reuse preview = %d, %v, want %d", again, err, port)
 	}
+	// A failed mode change on an automatic port must keep the old server.
+	broken := *first
+	broken.ProjectDir = t.TempDir() // No server script.
+	if _, err := broken.ensureWebServer(time.Now().UnixNano()); err == nil {
+		t.Fatal("started a watcher without its script")
+	}
+	if !previous.belongsTo(webserver.Project(first.TargetDir), first.BinDir) {
+		t.Fatal("lost previous preview on failed mode change")
+	}
 	first.ServerPort = other
-	if _, err := first.ensureWebServer(); err == nil || !strings.Contains(err.Error(), "is in use") {
+	if _, err := first.ensureWebServer(0); err == nil || !strings.Contains(err.Error(), "is in use") {
 		t.Fatalf("expected explicit port conflict, got %v", err)
 	}
 	first.ServerPort = 0
-	if again, err := first.ensureWebServer(); err != nil || again != port {
+	if again, err := first.ensureWebServer(0); err != nil || again != port {
 		t.Fatalf("lost previous preview on conflict: %d, %v", again, err)
 	}
 	for _, requested := range []int{port, 0} {
 		previous := readTestFile(t, first.webServerPIDPath())
 		first.BinDir, first.ServerPort = t.TempDir(), requested
-		if got, err := first.ensureWebServer(); err != nil || requested != 0 && got != requested {
+		if got, err := first.ensureWebServer(0); err != nil || requested != 0 && got != requested {
 			t.Fatalf("switch installation on port %d: %d, %v", requested, got, err)
 		}
 		if readTestFile(t, first.webServerPIDPath()) == previous {
@@ -914,8 +997,187 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 	if err := foreign.StopWeb(); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := second.ensureWebServer(); err != nil || again != other {
+	if again, err := second.ensureWebServer(0); err != nil || again != other {
 		t.Fatalf("foreign stop affected preview: %d, %v", again, err)
+	}
+}
+
+func TestWatchExporterLifetime(t *testing.T) {
+	cli, err := cliPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := CmdTool{BinDir: filepath.Dir(cli), WebDir: filepath.Join(t.TempDir(), "web")}
+	if got, err := cmd.watchCLI(); err != nil || got != cli {
+		t.Fatalf("installed exporter = %q, %v, want %q", got, err, cli)
+	}
+
+	// Simulate go run with a separate runtime installation. The watcher
+	// must be able to execute its copy independently of the parent binary.
+	cmd.BinDir = t.TempDir()
+	exporter, err := cmd.watchCLI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(exporter) != filepath.Dir(cmd.WebDir) {
+		t.Fatalf("expected exporter alongside the served directory, got %q", exporter)
+	}
+	if err := exec.CommandContext(t.Context(), exporter, "-test.run=^$").Run(); err != nil {
+		t.Fatalf("run retained exporter: %v", err)
+	}
+	cmd.BinDir = t.TempDir()
+	if other, err := cmd.watchCLI(); err != nil || other == exporter {
+		t.Fatalf("another worktree reused exporter %q: %v", other, err)
+	}
+}
+
+func TestWatchRejectsBlockedProject(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	cmd.Args.Watch = true
+	writeCommandTestFile(t, cmd.ProjectDir, "keep")
+	if err := cmd.RunWeb(); err == nil || !strings.Contains(err.Error(), "expected a directory") {
+		t.Fatalf("watch with blocked output: %v", err)
+	}
+	installCommandTestTools(t, map[string]string{"python3": "exit 1"})
+	_, err := cmd.previewCommand(webserver.Project(cmd.TargetDir), 1)
+	if failure, ok := errors.AsType[*os.PathError](err); !ok || failure.Path != cmd.ProjectDir {
+		t.Fatalf("expected exporter copy to fail at %q, got %v", cmd.ProjectDir, err)
+	}
+	if got := readTestFile(t, cmd.ProjectDir); got != "keep" {
+		t.Fatal("overwrote the blocking file")
+	}
+}
+
+func TestStoppedWatcherCannotPublish(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	page := filepath.Join(cmd.WebDir, "index.html")
+	writeCommandTestFile(t, page, "newer preview")
+	writeCommandTestFile(t, cmd.webServerPIDPath(), "123 8106 true")
+	cmd.Args.CmdName = "exportweb"
+	t.Setenv("SPX_WATCH_PID", "456")
+	if err := cmd.ExportWeb(); err == nil || !strings.Contains(err.Error(), "no longer active") {
+		t.Fatalf("stale watcher: %v", err)
+	}
+	if err := os.Remove(cmd.webServerPIDPath()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cmd.webServerPIDPath(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.ExportWeb(); err == nil || !strings.Contains(err.Error(), "failed to read web server pid") {
+		t.Fatalf("unreadable preview state: %v", err)
+	}
+	if got := readTestFile(t, page); got != "newer preview" {
+		t.Fatalf("replaced newer preview: %s", got)
+	}
+}
+
+func TestWebLiveReload(t *testing.T) {
+	cmd := newPreviewFixture(t)
+	index := filepath.Join(cmd.WebDir, "index.html")
+	writeCommandTestFile(t, index, "<body>preview</body>")
+	main := filepath.Join(cmd.TargetDir, "main.spx")
+	// Simulate a save after the first pack but before the watcher starts.
+	watchSince := time.Now().Add(-time.Second).UnixNano()
+	writeCommandTestFile(t, main, "updated")
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "assets", "project", "generated.spx"), "")
+	server, err := cmd.previewCommand(webserver.Project(cmd.TargetDir), watchSince)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace only the exporter. Run the actual server and poll its HTTP API.
+	exporter := filepath.Join(cmd.BinDir, "spx")
+	if err := os.WriteFile(exporter, []byte(`#!/bin/sh
+set -eu
+test "$*" = exportweb && test "$0" = "$SPX_BIN/spx" && test "$SPX_WATCH_PID" = "$PPID" || exit 2
+if [ -e assets/sprites/project/broken ]; then echo "bad asset"; exit 1; fi
+/bin/cat main.spx > project/.builds/web/game.zip
+echo generated > project/generated.spx
+echo generated > assets/project/generated.spx
+echo generated > assets/sprite.import
+`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	i := slices.Index(server.Args, "--watch")
+	if i < 0 {
+		t.Fatal("missing --watch")
+	}
+	server.Args[i+1] = exporter
+	port, err := startPreview(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A repeated runweb --watch must keep this watcher and its revision.
+	writeCommandTestFile(t, cmd.webServerPIDPath(), fmt.Sprintf("%d %d true", server.Process.Pid, port))
+	if again, err := cmd.ensureWebServer(time.Now().UnixNano()); err != nil || again != port {
+		t.Fatalf("reuse watcher = %d, %v, want %d", again, err, port)
+	}
+	client := http.Client{Timeout: 3 * time.Second}
+	get := func(path string) string {
+		t.Helper()
+		response, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/%s", port, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil || response.StatusCode != 200 {
+			t.Fatalf("GET %s: %s, %v", path, response.Status, err)
+		}
+		return string(body)
+	}
+	waitFor := func(revision int, message string) {
+		t.Helper()
+		var status struct {
+			Revision int
+			Error    string
+		}
+		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if err := json.Unmarshal([]byte(get(".spx-reload")), &status); err != nil {
+				t.Fatal(err)
+			}
+			if status.Revision == revision && status.Error == message {
+				return
+			}
+		}
+		t.Fatalf("live status = %+v, want revision %d, error %q", status, revision, message)
+	}
+	page := get("index.html?test")
+	if !strings.Contains(page, "/.spx-reload") || strings.Contains(readTestFile(t, index), "/.spx-reload") {
+		t.Fatal("reload script should only appear in served pages")
+	}
+	if !strings.Contains(page, fmt.Sprintf("status.pid !== %d", server.Process.Pid)) {
+		t.Fatal("a restarted server must invalidate the previous page even with the same revision")
+	}
+	waitFor(1, "")
+	// Unlike assets/project, deeper folders named project are packed.
+	broken := filepath.Join(cmd.TargetDir, "assets", "sprites", "project", "broken")
+	writeCommandTestFile(t, broken, "bad")
+	waitFor(1, "bad asset")
+	if got := get("game.zip"); got != "updated" {
+		t.Fatalf("lost last valid game: %q", got)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(2, "")
+
+	// Simulate an editor replacing a file without changing its mtime or size.
+	info, err := os.Stat(main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replacement := main + ".tmp"
+	writeCommandTestFile(t, replacement, "changed")
+	if err := os.Chtimes(replacement, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(replacement, main); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(3, "")
+	if got := get("game.zip"); got != "changed" {
+		t.Fatalf("missed atomic save: %q", got)
 	}
 }
 

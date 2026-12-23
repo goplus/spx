@@ -52,6 +52,7 @@ Examples:
     #CMDNAME runnative --path ./myproject # Run project with the native PC runtime
     #CMDNAME build --servermode           # Build in server mode
     #CMDNAME runweb ./myproject           # Preview a project in a browser
+    #CMDNAME runweb --watch               # Reload after project edits
     #CMDNAME runweb --port 8107 --no-browser
     #CMDNAME use ./spx-dev                # Choose the default SPX worktree
     #CMDNAME which                        # Show the selected CLI
@@ -90,6 +91,9 @@ func (cmd *CmdTool) parseCommandLineArgs(help *bool) error {
 	if *help {
 		cmd.Args.CmdName = "help"
 		return nil
+	}
+	if cmd.Args.Watch && name != "runweb" {
+		return fmt.Errorf("--watch is only supported by runweb")
 	}
 	if cmd.Args.Port != 0 && cmd.Args.ServerAddr != "" {
 		return fmt.Errorf("choose either --port or --serveraddr")

@@ -45,6 +45,7 @@ type demoOptions struct {
 	demoIndex int
 	mode      string
 	port      int
+	watch     bool
 	movie     string
 }
 
@@ -178,9 +179,10 @@ func parseDemoArgs(args []string) (demoOptions, error) {
 	fs.IntVar(&cfg.demoIndex, "demo-index", 0, "1-based index under tutorial/")
 	fs.StringVar(&cfg.mode, "mode", "run", "demo mode: editor, run, runnative, rune, or web")
 	webserver.RegisterPort(fs, &cfg.port)
+	fs.BoolVar(&cfg.watch, "watch", false, "reload the Web preview after edits")
 	fs.StringVar(&cfg.movie, "movie", "false", "movie flag passed through to spx native/editor modes")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web] [--port 8106] [--movie false]")
+		fmt.Fprintln(fs.Output(), "Usage: buildctl workflow run-demo --demo-index N [--mode editor|run|runnative|rune|web] [--port 8106] [--watch] [--movie false]")
 	}
 
 	if err := shared.ParseFlags(fs, args); err != nil {
@@ -188,6 +190,9 @@ func parseDemoArgs(args []string) (demoOptions, error) {
 	}
 	if cfg.demoIndex <= 0 {
 		return demoOptions{}, errors.New("--demo-index must be greater than 0")
+	}
+	if cfg.watch && cfg.mode != "web" {
+		return demoOptions{}, errors.New("--watch requires --mode web")
 	}
 	switch cfg.mode {
 	case "editor", "run", "runnative", "rune", "web":
@@ -266,6 +271,9 @@ func (cfg demoOptions) run(runner shared.WorkflowRunner) error {
 	args := []string{cfg.mode, "-movie=" + cfg.movie}
 	if cfg.mode == "web" {
 		args = []string{"runweb"}
+		if cfg.watch {
+			args = append(args, "--watch")
+		}
 		if cfg.port != 0 {
 			args = append(args, "--port", strconv.Itoa(cfg.port))
 		}

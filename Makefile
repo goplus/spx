@@ -29,6 +29,7 @@ DEMO_INDEX ?= 3
 APK_PROJECT_DIR ?= tutorial/00-Hello
 
 PORT    ?=
+WATCH   ?= 0
 MOVIE   ?= false
 WEB     ?= 0
 GODOT_SHA ?=
@@ -233,8 +234,8 @@ runnative: ## Run demo on native runtime (spx runnative): make runnative DEMO_IN
 rune: ## Run demo in editor runtime mode (spx rune): make rune DEMO_INDEX=N
 	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode rune --movie "$(MOVIE)"
 
-runweb: ## Run demo on web: make runweb DEMO_INDEX=N
-	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web $(if $(strip $(PORT)),--port "$(PORT)")
+runweb: ## Run demo on web: make runweb DEMO_INDEX=N [WATCH=1]
+	$(BUILDCTL_CMD) workflow run-demo --demo-index "$(DEMO_INDEX)" --mode web $(if $(strip $(PORT)),--port "$(PORT)") --watch="$(WATCH)"
 
 stop: ## Stop Web previews for this worktree
 	$(BUILDCTL_CMD) workflow stop-web

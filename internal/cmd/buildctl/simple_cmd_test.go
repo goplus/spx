@@ -518,10 +518,14 @@ func mustWriteFile(t *testing.T, path string, data []byte) {
 func newBuildctlFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
+	// Go's telemetry subprocess can outlive the command and race TempDir cleanup.
+	telemetryDir := filepath.Join(root, "telemetry")
+	mustWriteFile(t, filepath.Join(telemetryDir, "mode"), []byte("off\n"))
 	for key, value := range map[string]string{
 		"HOME": root, "USERPROFILE": root, "APPDATA": filepath.Join(root, "AppData"),
 		"SPX_BIN": "", "GODOT_SRC": filepath.Join(root, "godot"),
 		"SPX_MODULE_SRC": filepath.Join(root, "module"), "PLATFORM": "", "SPX_PREPARE_FORCE_REFRESH": "false",
+		"TEST_TELEMETRY_DIR": telemetryDir,
 	} {
 		t.Setenv(key, value)
 	}

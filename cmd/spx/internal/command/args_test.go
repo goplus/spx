@@ -50,7 +50,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 		"h": false, "help": false, "port": "", "no-browser": false, "serveraddr": "", "path": "", "controller": "",
 		"servermode": false, "headless": false, "arch": "", "onlys": false,
 		"onlyc": false, "tags": "", "target": "esp32", "nomap": false,
-		"install": false, "debugweb": false, "fullscreen": false,
+		"watch": false, "install": false, "debugweb": false, "fullscreen": false,
 		"build": "normal", "mode": "none", "movie": false, "v": false, "o": "",
 	}
 	count := 0
@@ -116,6 +116,21 @@ func TestParseFlagsPreservesExplicitValues(t *testing.T) {
 		"--headless", "--nomap", "--debugweb", "--fullscreen",
 	}) {
 		t.Fatalf("runtime arguments = %q", got)
+	}
+}
+
+func TestWatchFlag(t *testing.T) {
+	setTestCommandLine(t, "spx", "runweb", "my game", "--watch")
+	cmd := &CmdTool{}
+	if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err != nil {
+		t.Fatal(err)
+	}
+	if !cmd.Args.Watch || !slices.Equal(cmd.Args.RuntimeArgs(), []string{"--path", "my game", "--watch"}) {
+		t.Fatalf("runweb flags = %+v", cmd.Args)
+	}
+	setTestCommandLine(t, "spx", "exportweb", "--watch")
+	if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err == nil {
+		t.Fatal("exportweb accepted --watch")
 	}
 }
 
