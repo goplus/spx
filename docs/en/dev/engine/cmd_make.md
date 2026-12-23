@@ -24,7 +24,7 @@ For changes to the engine or SPX module, build the development stack from source
 GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 ```
 
-Run `make help` for the primary commands and `make help-advanced` for lower-level targets. `make buildctl` is optional; normal Make targets build the cached binary automatically.
+Run `make help` for everyday commands or `make help-advanced` for the full list. Both work without Go. Make builds the local `buildctl` tool on demand.
 
 ## Primary commands
 
@@ -37,6 +37,7 @@ Run `make help` for the primary commands and `make help-advanced` for lower-leve
 | `make build-wasm` | Rebuild the Web interpreter and update browser files. |
 | `make dev MODE=...` | Test the host SPX module, then build the complete local development stack from source. |
 | `make doctor` | Check the build configuration and report the selected CLI. |
+| `make download` | Download the host runtime. Use `PLATFORM=web`, `PLATFORM=android` or `PLATFORM=ios` to fetch a platform template instead. |
 | `make build-editor` | Build the host editor from source. |
 | `make build-desktop` | Build the host desktop template and runtime pack from source. |
 | `make build-web MODE=...` | Build a Web template and matching runtime from source. |
@@ -56,6 +57,7 @@ Use `setup` and `setup-web` when prebuilt locked assets are sufficient. Use `dev
 | `FORCE` | Unset | Set to `1` to rerun the selected installation steps, reusing local engine assets. |
 | `SPX_PREPARE_FORCE_REFRESH` | Off locally, on in GitHub Actions | Set to `1` to refresh published assets during preparation. |
 | `WEB_LINK_OPTIMIZE` | Unset; inherit the module profile | Web link override for `build-web` and `dev`; `1` enables full link optimization and `0` uses fast linking. |
+| `BROTLI` | Off | `make build-wasm BROTLI=1` also compresses both `ispx.wasm` and the installed `normal` engine. Run `make setup-web` first if the engine is missing. |
 | `DEMO_INDEX` | `3` | Tutorial selected by demo commands. |
 | `SPX_BIN` | `.spx/bin` in this worktree | Absolute path to a custom installation. |
 | `PORT` | Automatic | Set a fixed port for `make runweb` (1–65535). |

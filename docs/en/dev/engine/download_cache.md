@@ -4,7 +4,7 @@
 
 When Web setup needs published assets, it fetches one fresh release manifest for the editor and template. Each worktree checks the manifest independently. Concurrent installs share a single download per asset. The cache verifies the size and SHA-256 on every read and downloads a replacement after corruption. A missing or invalid manifest stops the download.
 
-The launcher, `make setup`, `make download` and `make download-engine` use the same cache. Downloaded files live under `spx/runtimebundle/release-assets/runtime/<version>` in the OS user cache directory, which defaults to `~/Library/Caches` on macOS. Each worktree gets independent installed files. Remove unused version directories only when no installs or launches are running.
+The launcher, `make setup` and `make download` share the same cache. Run `make download` for the host runtime or `make download PLATFORM=web` for the Web template. Downloaded files live under `spx/runtimebundle/release-assets/runtime/<version>` in the OS user cache directory, which defaults to `~/Library/Caches` on macOS. Each worktree gets independent installed files. Remove unused version directories only when no installs or launches are running.
 
 ## Control reuse
 
