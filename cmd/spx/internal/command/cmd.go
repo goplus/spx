@@ -46,7 +46,6 @@ type CmdTool struct {
 	WebDir     string
 	LibPath    string // Host library produced by a successful shared build.
 	ServerPort int
-	watchSince int64 // Nanoseconds before the initial Web export.
 
 	ProjectFS     embed.FS
 	PlatformFS    embed.FS

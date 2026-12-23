@@ -41,14 +41,14 @@ RELOAD_SCRIPT = b"""
 """
 
 
-def project_snapshot(since=0):
+def project_snapshot(since_ns=0):
     def fail(error):
         raise error  # os.walk otherwise treats unreadable directories as empty.
 
     files = {}
     for root, dirs, names in os.walk(".", onerror=fail):
         # Directory timestamps also catch deletes during the initial export.
-        if since and os.stat(root).st_mtime_ns >= since:
+        if since_ns and os.stat(root).st_mtime_ns >= since_ns:
             return None
         # PackProject excludes project and .git only in the first two levels.
         parts = os.path.normpath(root).split(os.sep, 1)
@@ -67,22 +67,22 @@ def project_snapshot(since=0):
             except FileNotFoundError:
                 continue  # An editor replaced a file during the walk.
             # Atomic saves and file sync tools can preserve both mtime and size.
-            if since and max(stat.st_mtime_ns, stat.st_ctime_ns) >= since:
+            if since_ns and max(stat.st_mtime_ns, stat.st_ctime_ns) >= since_ns:
                 return None
             files[path] = (stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size)
     return files
 
 
 class LiveReload:
-    def __init__(self, cli):
+    def __init__(self, cli, since_ns):
         self.cli = cli
         self.status = {"pid": os.getpid(), "revision": 0, "error": ""}
-        self.files = self.snapshot(int(os.environ.pop("SPX_WATCH_SINCE", "0")))
+        self.baseline = self.snapshot(int(since_ns))
         threading.Thread(target=self.watch, daemon=True).start()
 
-    def snapshot(self, since=0):
+    def snapshot(self, since_ns=0):
         try:
-            return project_snapshot(since)
+            return project_snapshot(since_ns)
         except OSError as exc:
             self.status = dict(self.status, error=str(exc))
             return None
@@ -90,14 +90,14 @@ class LiveReload:
     def watch(self):
         # Two equal snapshots coalesce editor writes. Keep the pre-export
         # snapshot so edits made during a build trigger another export.
-        previous = self.files
+        previous = self.baseline
         while True:
             time.sleep(0.4)
             current = self.snapshot()
             if current is None:
-                self.files = None  # Retry after a complete, stable scan.
-            elif current == previous and current != self.files:
-                self.files = current
+                self.baseline = None  # Retry after a complete, stable scan.
+            elif current == previous and current != self.baseline:
+                self.baseline = current
                 self.export()
             previous = current
 
@@ -160,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("-r", "--root", required=True)
     parser.add_argument("-p", "--port", required=True, type=int)
-    parser.add_argument("--watch", metavar="SPX")
+    parser.add_argument("--watch", nargs=2, metavar=("SPX", "SINCE_NS"))
     # Ownership tags are inspected by spx stopweb and make stop.
     parser.add_argument("--spx-project", required=True)
     parser.add_argument("--spx-worktree", required=True)
@@ -178,7 +178,7 @@ def main():
             raise SystemExit(f"Port {args.port} is in use. Choose another --port or omit it.") from exc
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     with server:
-        server.live = LiveReload(args.watch) if args.watch else None
+        server.live = LiveReload(*args.watch) if args.watch else None
         print(server.server_port, flush=True)
         try:
             server.serve_forever()

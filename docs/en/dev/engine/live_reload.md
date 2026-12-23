@@ -1,6 +1,6 @@
 # Live reload for Web previews
 
-After installing in the checkout, run `make link` once. Start a preview with `spx runweb --watch`. The default worktree installation prepares missing Web assets on the first preview.
+Run `make install` in the checkout, then start a preview with `spx runweb --watch`. The default worktree installation prepares missing Web assets on the first preview.
 
 ```sh
 spx runweb tutorial/00-Hello --watch

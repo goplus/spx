@@ -195,37 +195,38 @@ func (cmd *CmdTool) publishPreview() (int, error) {
 		return 0, err
 	}
 	defer lease.Close()
+	var watchSince int64
 	if cmd.Args.Watch {
 		// Creating the generated directory changes the project's own timestamp.
 		if err := ensureWebDirectory(cmd.ProjectDir); err != nil {
 			return 0, err
 		}
-		cmd.watchSince = time.Now().UnixNano()
+		watchSince = time.Now().UnixNano()
 	}
 	if err := cmd.ExportWeb(); err != nil {
 		return 0, err
 	}
-	return cmd.ensureWebServer()
+	return cmd.ensureWebServer(watchSince)
 }
 
 // The caller holds the project lock through publication and PID replacement.
-func (cmd *CmdTool) ensureWebServer() (int, error) {
+// A zero start time requests a plain preview.
+func (cmd *CmdTool) ensureWebServer(watchSince int64) (int, error) {
 	project := webserver.Project(cmd.TargetDir)
 	prev, err := cmd.previewState()
 	if err != nil {
 		return 0, err
 	}
-	worktree := webserver.Worktree(cmd.BinDir)
-	stopper := webserver.New(runtime.GOOS)
+	watch := watchSince != 0
 	samePort := prev.port != 0 && (cmd.ServerPort == 0 || cmd.ServerPort == prev.port)
-	if samePort && prev.watch == cmd.Args.Watch && stopper.For(project, worktree).Matches(prev.pid) {
+	if samePort && prev.watch == watch && prev.belongsTo(project, cmd.BinDir) {
 		return prev.port, nil
 	}
-	server, err := cmd.previewCommand(project)
+	server, err := cmd.previewCommand(project, watchSince)
 	if err != nil {
 		return 0, err
 	}
-	owner := stopper.For(project)
+	owner := webserver.New(runtime.GOOS).For(project)
 	// Only an explicit port requires stopping the old server before binding.
 	if samePort && cmd.ServerPort != 0 {
 		if _, err := owner.Stop(prev.pid); err != nil {
@@ -246,7 +247,7 @@ func (cmd *CmdTool) ensureWebServer() (int, error) {
 		}
 	}
 	err = fileutil.WriteFileAtomic(cmd.webServerPIDPath(), func(f *os.File) error {
-		_, err := fmt.Fprintln(f, server.Process.Pid, port, cmd.Args.Watch)
+		_, err := fmt.Fprintln(f, server.Process.Pid, port, watch)
 		return err
 	}, nil)
 	if err != nil {
@@ -256,7 +257,7 @@ func (cmd *CmdTool) ensureWebServer() (int, error) {
 	return port, nil
 }
 
-func (cmd *CmdTool) previewCommand(project string) (*exec.Cmd, error) {
+func (cmd *CmdTool) previewCommand(project string, watchSince int64) (*exec.Cmd, error) {
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		python, err = exec.LookPath("python")
@@ -266,14 +267,14 @@ func (cmd *CmdTool) previewCommand(project string) (*exec.Cmd, error) {
 	}
 	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
 	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort))
-	if cmd.Args.Watch {
+	if watchSince != 0 {
 		cli, err := cliPath()
 		if err != nil {
 			return nil, err
 		}
 		server.Dir = cmd.TargetDir
-		server.Env = append(os.Environ(), "SPX_BIN="+cmd.BinDir, "SPX_WATCH_SINCE="+strconv.FormatInt(cmd.watchSince, 10))
-		server.Args = append(server.Args, "--watch", cli)
+		server.Env = append(server.Environ(), "SPX_BIN="+cmd.BinDir)
+		server.Args = append(server.Args, "--watch", cli, strconv.FormatInt(watchSince, 10))
 	}
 	server.Args = append(server.Args, project, webserver.Worktree(cmd.BinDir))
 	return server, nil
@@ -282,6 +283,12 @@ func (cmd *CmdTool) previewCommand(project string) (*exec.Cmd, error) {
 type webPreview struct {
 	pid, port int
 	watch     bool
+}
+
+// Reusing a preview or publishing a watch export requires both owners.
+// Stopping a preview only requires ownership of the project.
+func (p webPreview) belongsTo(project, binDir string) bool {
+	return webserver.New(runtime.GOOS).For(project, webserver.Worktree(binDir)).Matches(p.pid)
 }
 
 func (cmd *CmdTool) previewState() (webPreview, error) {

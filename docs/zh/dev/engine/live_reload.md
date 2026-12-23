@@ -1,6 +1,6 @@
 # Web 预览自动刷新
 
-在工作树中安装并执行一次 `make link` 后，直接用 `spx runweb --watch` 启动预览。默认安装会在首次预览时补齐缺失的 Web 资源。
+在工作树中执行 `make install` 后，用 `spx runweb --watch` 启动预览。默认安装会在首次预览时补齐缺失的 Web 资源。
 
 ```sh
 spx runweb tutorial/00-Hello --watch

@@ -24,7 +24,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -74,8 +73,7 @@ func (cmd CmdTool) exportWebMode(mode string) error {
 		if err != nil {
 			return err
 		}
-		server := webserver.New(runtime.GOOS).For(project, webserver.Worktree(cmd.BinDir))
-		if !current.watch || strconv.Itoa(current.pid) != owner || !server.Matches(current.pid) {
+		if !current.watch || strconv.Itoa(current.pid) != owner || !current.belongsTo(project, cmd.BinDir) {
 			return errors.New("web preview is no longer active")
 		}
 	}
