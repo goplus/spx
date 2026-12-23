@@ -37,7 +37,7 @@ func PrepareWebRuntime(mode string, runner shared.ScriptRunner) error {
 }
 
 // A source build and a local installation share one export per mode.
-func (s *buildState) webChanged(mode string, rebuild bool) bool {
+func (s *buildState) webChanged(mode, resources string, rebuild bool) bool {
 	version := release.DefaultRuntimeLock().RuntimeVersion
 	dir := spxpath.WebRuntimeDir(s.bin, version, mode)
 	name := filepath.Base(dir)
@@ -58,10 +58,6 @@ func (s *buildState) webChanged(mode string, rebuild bool) bool {
 				return "", err
 			}
 			s.signatures[key] = digest
-		}
-		resources, err := templateInputs(s.root)
-		if err != nil {
-			return "", err
 		}
 		// Brotli compression is an independent, optional post-processing step.
 		files := slices.DeleteFunc(sources(dir, "engine.*"), func(path string) bool {
