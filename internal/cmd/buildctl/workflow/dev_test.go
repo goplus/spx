@@ -33,13 +33,12 @@ import (
 
 func TestIncrementalDev(t *testing.T) {
 	r := newWorkflowBuildFixture(t)
-	root := r.repoRoot
-	bin := spxpath.WorktreeBin(root)
+	root, bin := r.repoRoot, r.state.bin
+	scons := filepath.Join(root, "scons-commands")
 	cfg := BuildConfig{Target: "dev"}
 	run := func(want ...string) {
 		t.Helper()
 		r.calls, r.commands = nil, nil
-		scons := filepath.Join(root, "scons-commands")
 		mustWriteFile(t, scons, nil)
 		if err := Build(cfg, r); err != nil {
 			t.Fatal(err)
@@ -55,13 +54,8 @@ func TestIncrementalDev(t *testing.T) {
 				got = append(got, "desktop")
 			}
 		}
-		for _, cmd := range r.commands {
-			got = append(got, cmd.args[2])
-		}
-		for _, call := range r.calls {
-			got = append(got, "install")
-			got = append(got, call.args...)
-		}
+		got = append(got, r.exportSteps()...)
+		got = append(got, r.installSteps()...)
 		if !slices.Equal(got, want) {
 			t.Fatalf("dev steps %v, want %v", got, want)
 		}

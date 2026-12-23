@@ -100,6 +100,15 @@ func readBuildFile(t *testing.T, path string) string {
 	return string(data)
 }
 
+func (r *installFixture) installSteps() []string {
+	var steps []string
+	for _, call := range r.calls {
+		steps = append(steps, "install")
+		steps = append(steps, call.args...)
+	}
+	return steps
+}
+
 func checkInstall(t *testing.T, r *installFixture, cfg InstallConfig, force bool, want ...string) {
 	t.Helper()
 	r.commands, r.calls = nil, nil
@@ -107,12 +116,7 @@ func checkInstall(t *testing.T, r *installFixture, cfg InstallConfig, force bool
 	if err := Install(cfg, r); err != nil {
 		t.Fatal(err)
 	}
-	var got []string
-	for _, call := range r.calls {
-		got = append(got, "install")
-		got = append(got, call.args...)
-	}
-	if !slices.Equal(got, want) || len(r.commands) != 0 {
+	if got := r.installSteps(); !slices.Equal(got, want) || len(r.commands) != 0 {
 		t.Fatalf("install steps %v, want %v, other commands %v", got, want, r.commands)
 	}
 }

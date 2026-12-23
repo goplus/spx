@@ -165,7 +165,6 @@ func TestWorkflowLifecycleAndRunnerErrors(t *testing.T) {
 }
 
 func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
-	optimized, unoptimized := true, false
 	for _, tt := range []struct {
 		cfg     BuildConfig
 		message string
@@ -175,8 +174,8 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 		{BuildConfig{Target: "web", Mode: "unknown"}, "unsupported web-mode: unknown"},
 		{BuildConfig{Target: "editor", Mode: "minigame"}, "--mode is only supported by build dev and build web"},
 		{BuildConfig{Target: "desktop", Mode: "normal"}, "--mode is only supported by build dev and build web"},
-		{BuildConfig{Target: "android", WebLinkOptimize: &unoptimized}, "--web-link-optimize is only supported by build dev and build web"},
-		{BuildConfig{Target: "ios", WebLinkOptimize: &optimized}, "--web-link-optimize is only supported by build dev and build web"},
+		{BuildConfig{Target: "android", WebLinkOptimize: new(false)}, "--web-link-optimize is only supported by build dev and build web"},
+		{BuildConfig{Target: "ios", WebLinkOptimize: new(true)}, "--web-link-optimize is only supported by build dev and build web"},
 	} {
 		t.Run(tt.cfg.Target, func(t *testing.T) {
 			runner := &recordingRunner{repoRoot: t.TempDir()}
@@ -404,11 +403,18 @@ func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 	}
 }
 
+func (r *installFixture) exportSteps() []string {
+	var steps []string
+	for _, cmd := range r.commands {
+		steps = append(steps, cmd.args[2])
+	}
+	return steps
+}
+
 func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
 		t.Skip("fixture executables require Linux or macOS")
 	}
-	optimized, unoptimized := true, false
 	install := []recordedCall{{script: "cmd/spx/install.sh"}}
 	installWeb := []recordedCall{{script: "cmd/spx/install.sh", args: []string{"--web"}}}
 	for _, tt := range []struct {
@@ -423,61 +429,53 @@ func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 		{"web", "web", nil, install, []string{"exporttemplateweb"}},
 		{"android", "android", nil, nil, nil},
 		{"ios", "ios", nil, nil, nil},
-		{"fast web", "web", &unoptimized, install, []string{"exporttemplateweb"}},
-		{"optimized dev", "dev", &optimized, installWeb, []string{"exportpack", "exporttemplateweb"}},
+		{"fast web", "web", new(false), install, []string{"exporttemplateweb"}},
+		{"optimized dev", "dev", new(true), installWeb, []string{"exportpack", "exporttemplateweb"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			target, webLinkOptimize := tt.target, tt.optimize
 			runner := newWorkflowBuildFixture(t)
 			database := filepath.Join(os.Getenv("GODOT_SRC"), "compile_commands.json")
-			previousDatabase := []byte("[{\"command\":\"previous editor\"}]\n")
-			mustWriteFile(t, database, previousDatabase)
-			if err := Build(BuildConfig{Target: target, WebLinkOptimize: webLinkOptimize}, runner); err != nil {
+			wantDatabase := "[{\"command\":\"previous editor\"}]\n"
+			mustWriteFile(t, database, []byte(wantDatabase))
+			if err := Build(BuildConfig{Target: tt.target, WebLinkOptimize: tt.optimize}, runner); err != nil {
 				t.Fatal(err)
 			}
-			commands, err := os.ReadFile(filepath.Join(runner.repoRoot, "scons-commands"))
-			if err != nil {
-				t.Fatal(err)
+			commands := readBuildFile(t, filepath.Join(runner.repoRoot, "scons-commands"))
+			var wantOverride string
+			if tt.optimize != nil {
+				wantOverride = fmt.Sprintf("web_link_optimize=%t", *tt.optimize)
 			}
-			overrideCommands := 0
-			for command := range strings.SplitSeq(string(commands), "\n") {
-				if strings.Contains(command, "web_link_optimize=") {
-					overrideCommands++
-					if !strings.Contains(command, "platform=web") {
-						t.Fatalf("Web link optimization override reached a non-Web build: %s", command)
-					}
-					if webLinkOptimize == nil || !strings.Contains(command, fmt.Sprintf("web_link_optimize=%t", *webLinkOptimize)) {
-						t.Fatalf("incorrect Web link optimization override: %s", command)
-					}
+			for command := range strings.Lines(commands) {
+				if !strings.Contains(command, "web_link_optimize=") {
+					continue
 				}
+				if !strings.Contains(command, "platform=web") || !slices.Contains(strings.Fields(command), wantOverride) {
+					t.Fatalf("unexpected Web link override in %q, want %q", command, wantOverride)
+				}
+				wantOverride = "" // The override must appear exactly once.
 			}
-			if (webLinkOptimize != nil && overrideCommands != 1) || (webLinkOptimize == nil && overrideCommands != 0) {
-				t.Fatalf("Web link optimization override = %v, got %d override commands", webLinkOptimize, overrideCommands)
+			if wantOverride != "" {
+				t.Fatalf("missing Web link override %q", wantOverride)
 			}
-			wantDatabase := previousDatabase
-			if target == "dev" || target == "editor" {
-				wantDatabase = []byte("[{\"command\":\"editor\"}]\n")
+			if tt.target == "dev" || tt.target == "editor" {
+				wantDatabase = "[{\"command\":\"editor\"}]\n"
 			}
-			if data, err := os.ReadFile(database); err != nil || string(data) != string(wantDatabase) {
-				t.Fatalf("%s compilation database = %q (%v), want %q", target, data, err, wantDatabase)
+			if got := readBuildFile(t, database); got != wantDatabase {
+				t.Fatalf("%s compilation database = %q, want %q", tt.target, got, wantDatabase)
 			}
 			if !reflect.DeepEqual(runner.calls, tt.wantScripts) {
 				t.Fatalf("tool installation=%v,want %v", runner.calls, tt.wantScripts)
 			}
-			var gotExports []string
-			for _, cmd := range runner.commands {
-				gotExports = append(gotExports, cmd.args[2])
-			}
-			if !reflect.DeepEqual(gotExports, tt.wantExports) {
-				t.Fatalf("exports=%v,want %v", gotExports, tt.wantExports)
+			if got := runner.exportSteps(); !slices.Equal(got, tt.wantExports) {
+				t.Fatalf("exports = %v, want %v", got, tt.wantExports)
 			}
 			testRecord, err := os.ReadFile(filepath.Join(runner.repoRoot, "module-tests"))
-			if target == "dev" {
+			if tt.target == "dev" {
 				if err != nil || string(testRecord) != "list\ntest\n" {
 					t.Fatalf("module tests = %q (%v), want list then test", testRecord, err)
 				}
 			} else if !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("%s unexpectedly ran module tests: %q (%v)", target, testRecord, err)
+				t.Fatalf("%s unexpectedly ran module tests: %q (%v)", tt.target, testRecord, err)
 			}
 			if entries, err := os.ReadDir(filepath.Join(runner.repoRoot, ".tmp")); err == nil && len(entries) != 0 {
 				t.Fatalf("temporary export workspaces leaked: %v", entries)

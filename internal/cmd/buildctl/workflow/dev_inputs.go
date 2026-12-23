@@ -28,8 +28,11 @@ import (
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 )
 
-func engineInputs(env shared.BuildEnvironment) (string, error) {
-	root := env.RepoRoot
+func engineInputs(root string) (string, error) {
+	env, err := shared.ResolveBuildEnvironment(root, "")
+	if err != nil {
+		return "", err
+	}
 	if _, err := shared.LoadSPXModule(env.SPXModuleSrc); err != nil {
 		return "", err
 	}

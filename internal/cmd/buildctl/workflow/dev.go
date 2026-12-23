@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 
 	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/base/webmode"
@@ -32,7 +33,8 @@ import (
 )
 
 func (s *buildState) buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
-	manifest, err := release.LocalRuntimeManifestPath(s.bin, release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)
+	lock := release.DefaultRuntimeLock()
+	manifest, err := release.LocalRuntimeManifestPath(s.bin, lock, runtime.GOOS, runtime.GOARCH)
 	if err != nil {
 		return err
 	}
@@ -40,11 +42,7 @@ func (s *buildState) buildDev(cfg BuildConfig, runner shared.ScriptRunner) error
 	if err != nil {
 		return err
 	}
-	env, err := shared.ResolveBuildEnvironment(s.root, "")
-	if err != nil {
-		return err
-	}
-	engineKey, err := engineInputs(env)
+	engineKey, err := engineInputs(s.root)
 	if err != nil {
 		return err
 	}
@@ -54,15 +52,15 @@ func (s *buildState) buildDev(cfg BuildConfig, runner shared.ScriptRunner) error
 	}
 	linkMode := "profile"
 	if cfg.WebLinkOptimize != nil {
-		linkMode = fmt.Sprint(*cfg.WebLinkOptimize)
+		linkMode = strconv.FormatBool(*cfg.WebLinkOptimize)
 	}
 
-	rebuildEditor := s.changed("editor", engineKey, false, spxpath.Executable(s.bin, "gdspx"+env.Version))
+	rebuildEditor := s.changed("editor", engineKey, false, spxpath.Executable(s.bin, "gdspx"+lock.RuntimeVersion))
 	rebuildDesktop := s.changed("desktop", engineKey, false, filepath.Join(s.bin, s.names.Engine))
 	exportPack := s.changed("pack", resources, rebuildEditor || rebuildDesktop || !validRuntimeSnapshot(manifest),
 		filepath.Join(s.bin, s.names.Pack), filepath.Join(s.bin, "runtime.gdextension"),
 		filepath.Join(s.bin, release.RuntimeAssetZipName), manifest)
-	rebuildWeb := s.changed("web engine "+cfg.Mode, engineKey+linkMode, false, spec.TemplatePath(s.bin, env.Version))
+	rebuildWeb := s.changed("web engine "+cfg.Mode, engineKey+linkMode, false, spec.TemplatePath(s.bin, lock.RuntimeVersion))
 	exportWeb := s.webChanged(cfg.Mode, resources, rebuildEditor || rebuildWeb)
 	tools, err := s.planTools(tool.InstallConfig{Web: true}, exportPack)
 	if err != nil {
@@ -74,19 +72,17 @@ func (s *buildState) buildDev(cfg BuildConfig, runner shared.ScriptRunner) error
 			return err
 		}
 	}
-	switch {
-	case rebuildDesktop:
+	if rebuildDesktop {
 		err = buildHostRuntime(runner)
-	case exportPack:
+	} else if exportPack {
 		err = runtimecmd.ExportPack(runner)
 	}
 	if err != nil {
 		return err
 	}
-	switch {
-	case rebuildWeb:
+	if rebuildWeb {
 		err = buildWeb(cfg, runner)
-	case exportWeb:
+	} else if exportWeb {
 		err = runtimecmd.ExportWebTemplate(cfg.Mode, runner)
 	}
 	if err != nil {

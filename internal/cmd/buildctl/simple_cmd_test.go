@@ -162,7 +162,6 @@ func TestParseSetupCommandArgs(t *testing.T) {
 }
 
 func TestParseBuildCommandArgs(t *testing.T) {
-	webLinkOptimize, unoptimizedLink := true, false
 	tests := []struct {
 		args []string
 		want workflow.BuildConfig
@@ -171,11 +170,11 @@ func TestParseBuildCommandArgs(t *testing.T) {
 		{args: []string{"dev", "--mode", "miniprogram"}, want: workflow.BuildConfig{Target: "dev", Mode: "miniprogram"}},
 		{args: []string{"web"}, want: workflow.BuildConfig{Target: "web", Mode: "normal"}},
 		{args: []string{"web", "--mode", "minigame"}, want: workflow.BuildConfig{Target: "web", Mode: "minigame"}},
-		{args: []string{"web", "--web-link-optimize"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &webLinkOptimize}},
-		{args: []string{"dev", "--mode", "minigame", "--web-link-optimize=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "minigame", WebLinkOptimize: &webLinkOptimize}},
-		{args: []string{"web", "--web-link-optimize=false"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
+		{args: []string{"web", "--web-link-optimize"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: new(true)}},
+		{args: []string{"dev", "--mode", "minigame", "--web-link-optimize=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "minigame", WebLinkOptimize: new(true)}},
+		{args: []string{"web", "--web-link-optimize=false"}, want: workflow.BuildConfig{Target: "web", Mode: "normal", WebLinkOptimize: new(false)}},
 		{args: []string{"dev", "--force=1"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", Force: true}},
-		{args: []string{"dev", "--web-link-optimize=0"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", WebLinkOptimize: &unoptimizedLink}},
+		{args: []string{"dev", "--web-link-optimize=0"}, want: workflow.BuildConfig{Target: "dev", Mode: "normal", WebLinkOptimize: new(false)}},
 		{args: []string{"editor"}, want: workflow.BuildConfig{Target: "editor"}},
 		{args: []string{"desktop"}, want: workflow.BuildConfig{Target: "desktop"}},
 		{args: []string{"android"}, want: workflow.BuildConfig{Target: "android"}},
