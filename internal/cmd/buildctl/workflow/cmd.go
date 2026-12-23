@@ -108,7 +108,11 @@ func Build(cfg BuildConfig, runner shared.ScriptRunner) error {
 	}
 	switch cfg.Target {
 	case "dev":
-		return buildDev(cfg, runner)
+		s, err := loadBuildState(runner.RepoRootDir(), cfg.Target, cfg.Force)
+		if err != nil {
+			return err
+		}
+		return s.buildDev(cfg, runner)
 	case "editor":
 		return engine.BuildEngine(engine.BuildConfig{Target: "editor"}, runner.RepoRootDir())
 	case "android", "ios":

@@ -208,9 +208,8 @@ func TestGodotChanges(t *testing.T) {
 
 func TestDevRejectsInvalidInputsBeforeCompiling(t *testing.T) {
 	r := newWorkflowBuildFixture(t)
-	reject := func(want string) {
+	reject := func(err error, want string) {
 		t.Helper()
-		err := Build(BuildConfig{Target: "dev"}, r)
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("dev error = %v, want %q", err, want)
 		}
@@ -218,17 +217,26 @@ func TestDevRejectsInvalidInputsBeforeCompiling(t *testing.T) {
 			t.Fatalf("invalid inputs reached SCons: %v", err)
 		}
 	}
+	cfg := BuildConfig{Target: "dev", Mode: webmode.Normal}
+	state := *r.state
+	reject(state.buildDev(BuildConfig{Mode: "unknown"}, r), "unsupported web-mode")
+	state.bin = "relative"
+	reject(state.buildDev(cfg, r), "absolute and clean")
+
+	t.Setenv("PLATFORM", "unknown")
+	reject(Build(cfg, r), "unsupported platform")
+	t.Setenv("PLATFORM", "")
 	t.Setenv("SPX_BIN", "relative")
-	reject("absolute path")
+	reject(Build(cfg, r), "absolute path")
 	t.Setenv("SPX_BIN", "")
 	t.Setenv("FAIL_GO", "./cmd/ispx")
-	reject("list ./cmd/ispx")
+	reject(Build(cfg, r), "list ./cmd/ispx")
 	t.Setenv("FAIL_GO", "")
 	project := filepath.Join(r.repoRoot, defaultTemplateProjectDir)
 	if err := os.Rename(project, project+".old"); err != nil {
 		t.Fatal(err)
 	}
-	reject(project)
+	reject(Build(cfg, r), project)
 	// Desktop-only installation remains independent of the export template.
 	r.supplyRuntime = true
 	checkInstall(t, r, InstallConfig{}, false, "install")
@@ -236,9 +244,9 @@ func TestDevRejectsInvalidInputsBeforeCompiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustMkdirAll(t, filepath.Join(r.repoRoot, "godot", "custom.py"))
-	reject("not a regular build input")
+	reject(Build(cfg, r), "not a regular build input")
 	t.Setenv("WORKFLOW_FAIL", "status")
-	reject("inspect Godot changes")
+	reject(Build(cfg, r), "inspect Godot changes")
 	t.Setenv("GODOT_SRC", filepath.Join(r.repoRoot, "missing-checkout"))
-	reject("exit status 23")
+	reject(Build(cfg, r), "exit status 23")
 }

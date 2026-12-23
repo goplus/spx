@@ -31,9 +31,16 @@ import (
 	"github.com/goplus/spx/v4/internal/release"
 )
 
-func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
-	root := runner.RepoRootDir()
-	env, err := shared.ResolveBuildEnvironment(root, "")
+func (s *buildState) buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
+	manifest, err := release.LocalRuntimeManifestPath(s.bin, release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		return err
+	}
+	spec, err := webmode.Lookup(cfg.Mode)
+	if err != nil {
+		return err
+	}
+	env, err := shared.ResolveBuildEnvironment(s.root, "")
 	if err != nil {
 		return err
 	}
@@ -41,20 +48,7 @@ func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
 	if err != nil {
 		return err
 	}
-	resources, err := templateInputs(root)
-	if err != nil {
-		return err
-	}
-	state, err := loadBuildState(root, "dev", cfg.Force)
-	if err != nil {
-		return err
-	}
-	bin, names := state.bin, state.names
-	manifest, err := release.LocalRuntimeManifestPath(bin, release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)
-	if err != nil {
-		return err
-	}
-	spec, err := webmode.Lookup(cfg.Mode)
+	resources, err := templateInputs(s.root)
 	if err != nil {
 		return err
 	}
@@ -63,20 +57,20 @@ func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
 		linkMode = fmt.Sprint(*cfg.WebLinkOptimize)
 	}
 
-	rebuildEditor := state.changed("editor", engineKey, false, spxpath.Executable(bin, "gdspx"+env.Version))
-	rebuildDesktop := state.changed("desktop", engineKey, false, filepath.Join(bin, names.Engine))
-	exportPack := state.changed("pack", resources, rebuildEditor || rebuildDesktop || !validRuntimeSnapshot(manifest),
-		filepath.Join(bin, names.Pack), filepath.Join(bin, "runtime.gdextension"),
-		filepath.Join(bin, release.RuntimeAssetZipName), manifest)
-	rebuildWeb := state.changed("web engine "+cfg.Mode, engineKey+linkMode, false, spec.TemplatePath(bin, env.Version))
-	exportWeb := state.webChanged(cfg.Mode, resources, rebuildEditor || rebuildWeb)
-	tools, err := state.planTools(tool.InstallConfig{Web: true}, exportPack)
+	rebuildEditor := s.changed("editor", engineKey, false, spxpath.Executable(s.bin, "gdspx"+env.Version))
+	rebuildDesktop := s.changed("desktop", engineKey, false, filepath.Join(s.bin, s.names.Engine))
+	exportPack := s.changed("pack", resources, rebuildEditor || rebuildDesktop || !validRuntimeSnapshot(manifest),
+		filepath.Join(s.bin, s.names.Pack), filepath.Join(s.bin, "runtime.gdextension"),
+		filepath.Join(s.bin, release.RuntimeAssetZipName), manifest)
+	rebuildWeb := s.changed("web engine "+cfg.Mode, engineKey+linkMode, false, spec.TemplatePath(s.bin, env.Version))
+	exportWeb := s.webChanged(cfg.Mode, resources, rebuildEditor || rebuildWeb)
+	tools, err := s.planTools(tool.InstallConfig{Web: true}, exportPack)
 	if err != nil {
 		return err
 	}
 
 	if rebuildEditor {
-		if err := engine.BuildEngine(engine.BuildConfig{Target: "editor", TestModule: true}, root); err != nil {
+		if err := engine.BuildEngine(engine.BuildConfig{Target: "editor", TestModule: true}, s.root); err != nil {
 			return err
 		}
 	}
@@ -98,10 +92,10 @@ func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
 	if err != nil {
 		return err
 	}
-	if err := state.install(tools, runner); err != nil {
+	if err := s.install(tools, runner); err != nil {
 		return err
 	}
-	if len(state.pending) != 0 {
+	if len(s.pending) != 0 {
 		fmt.Println("Build complete. Run a demo with: make run DEMO_INDEX=N")
 	}
 	return nil
