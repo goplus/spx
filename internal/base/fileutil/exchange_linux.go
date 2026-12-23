@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
+ * Copyright (c) 2026 The XGo Authors (xgo.dev). All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,21 +14,10 @@
  * limitations under the License.
  */
 
-package runtimecmd
+package fileutil
 
-import (
-	"os"
+import "golang.org/x/sys/unix"
 
-	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
-)
-
-var osStderr = os.Stderr
-
-var errUsage = shared.ErrUsage
-
-func Run(args []string) error {
-	if len(args) != 0 && args[0] == "export-pack" {
-		return runRuntimeExportPack(args[1:])
-	}
-	return runOtherRuntimeCommand(args)
+func exchangeDirs(staged, final string) error {
+	return unix.Renameat2(unix.AT_FDCWD, staged, unix.AT_FDCWD, final, unix.RENAME_EXCHANGE)
 }

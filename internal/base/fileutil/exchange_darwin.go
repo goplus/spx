@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-package command
+package fileutil
 
 import "golang.org/x/sys/unix"
 
-func exchangeWebDirectories(staged, final string) error {
+func exchangeDirs(staged, final string) error {
 	return unix.RenamexNp(staged, final, unix.RENAME_SWAP)
 }

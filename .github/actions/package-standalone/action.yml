@@ -37,9 +37,9 @@ runs:
       shell: bash
       env:
         GOWORK: 'off'
-        SPX_BIN: ${{ steps.prepare.outputs.spx-bin }}
+        SPX_EXECUTABLE: ${{ steps.prepare.outputs.spx-bin }}
         PACKAGE_FILE: ${{ inputs.artifact-name }}.zip
-      run: go run ./.github/cmd/package-standalone --binary "$SPX_BIN" --output "$PACKAGE_FILE"
+      run: go run ./.github/cmd/package-standalone --binary "$SPX_EXECUTABLE" --output "$PACKAGE_FILE"
 
     - name: Verify standalone release package
       # On Windows, unzip and file are installed in MSYS2, outside Git Bash's PATH.

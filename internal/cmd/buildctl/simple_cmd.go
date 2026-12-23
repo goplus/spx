@@ -17,6 +17,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,10 +26,40 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxlink"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/workflow"
 	"github.com/goplus/spx/v4/internal/release"
 )
+
+func runInstall(args []string) error {
+	var cfg workflow.InstallConfig
+	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	global := fs.Bool("global", false, "install a standalone CLI in Go's bin directory without registering this worktree")
+	fs.StringVar(&cfg.Mode, "web", "", "include a Web runtime (normal, minigame or miniprogram)")
+	fs.BoolVar(&cfg.Force, "force", false, "rebuild selected tools and re-export Web assets")
+	if err := shared.ParseFlags(fs, args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if cfg.Mode != "" {
+		if err := webmode.Validate(cfg.Mode); err != nil {
+			return err
+		}
+	}
+	root, err := shared.FindRepoRoot()
+	if err != nil {
+		return err
+	}
+	runner := shared.CommandRunner{RepoRoot: root}
+	if *global {
+		return installGlobal(cfg, runner)
+	}
+	return installWorktree(cfg, runner)
+}
 
 func runSetup(args []string) error {
 	cfg, err := parseSetupCommandArgs(args)
@@ -38,7 +69,6 @@ func runSetup(args []string) error {
 		}
 		return err
 	}
-
 	repoRoot, err := shared.FindRepoRoot()
 	if err != nil {
 		return err
@@ -57,20 +87,21 @@ func parseSetupCommandArgs(args []string) (setupConfig, error) {
 		return setupConfig{}, flag.ErrHelp
 	}
 
+	if args[0] == "preview" {
+		if err := shared.ParseNoArgs("setup preview", args[1:], os.Stderr); err != nil {
+			return setupConfig{}, err
+		}
+		return setupConfig{target: "preview", mode: webmode.Normal}, nil
+	}
 	cfg := setupConfig{target: args[0]}
 	fs := flag.NewFlagSet("setup "+cfg.target, flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfg.mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
 	fs.StringVar(&cfg.assetDir, "asset-dir", "", "Read engine assets from a local workflow artifact directory")
 	fs.BoolVar(&cfg.publishedRuntime, "published-runtime", false, "Install the locked runtime pack from its published release")
 	fs.BoolVar(&cfg.exportBundle, "export-bundle", false, "Export the Web bundle after preparing Web assets")
 	fs.Usage = printSetupCommandUsage
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := shared.ParseFlags(fs, args[1:]); err != nil {
 		return setupConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return setupConfig{}, shared.ErrUsage
 	}
 
 	switch cfg.target {
@@ -79,10 +110,8 @@ func parseSetupCommandArgs(args []string) (setupConfig, error) {
 			return setupConfig{}, errors.New("--mode is only supported by setup web and setup full")
 		}
 	case "web", "full":
-		if cfg.mode == "" {
-			cfg.mode = "normal"
-		}
-		if err := shared.ValidateWebMode(cfg.mode); err != nil {
+		cfg.mode = cmp.Or(cfg.mode, webmode.Normal)
+		if err := webmode.Validate(cfg.mode); err != nil {
 			return setupConfig{}, err
 		}
 	default:
@@ -103,6 +132,7 @@ func parseSetupCommandArgs(args []string) (setupConfig, error) {
 
 func printSetupCommandUsage() {
 	fmt.Fprintln(os.Stderr, "Usage: buildctl setup <host|web|full> [--mode normal|minigame|miniprogram] [--asset-dir path] [--published-runtime]")
+	fmt.Fprintln(os.Stderr, "       buildctl setup preview")
 	fmt.Fprintln(os.Stderr, "       buildctl setup web [--mode normal|minigame|miniprogram] [--asset-dir path] --export-bundle")
 }
 
@@ -135,16 +165,11 @@ func parseBuildCommandArgs(args []string) (workflow.BuildConfig, error) {
 
 	cfg := workflow.BuildConfig{Target: args[0]}
 	fs := flag.NewFlagSet("build "+cfg.Target, flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
 	fs.StringVar(&cfg.Mode, "mode", "", "Web mode: normal, minigame, or miniprogram")
 	webLinkOptimize := fs.Bool("web-link-optimize", true, "override the module profile's Web link optimization (true for release optimization)")
 	fs.Usage = printBuildCommandUsage
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := shared.ParseFlags(fs, args[1:]); err != nil {
 		return workflow.BuildConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return workflow.BuildConfig{}, shared.ErrUsage
 	}
 
 	fs.Visit(func(f *flag.Flag) {
@@ -160,7 +185,7 @@ func printBuildCommandUsage() {
 }
 
 func runDoctor(args []string) error {
-	if err := shared.ParseNoArgs("doctor", "Usage: buildctl doctor", args, os.Stderr); err != nil {
+	if err := shared.ParseNoArgs("doctor", args, os.Stderr); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
@@ -217,6 +242,7 @@ func inspectBuildConfiguration(repoRoot string, output io.Writer) error {
 	}
 
 	fmt.Fprintf(output, "Repository: %s\n", env.RepoRoot)
+	fmt.Fprintf(output, "SPX bin: %s\n", env.BinDir)
 	fmt.Fprintf(output, "Host: %s/%s\n", env.Platform, env.Arch)
 	fmt.Fprintf(output, "Runtime: %s (Godot %s)\n", env.Version, env.EngineVersion)
 	fmt.Fprintf(output, "Runtime lock: %s (%s)\n", lockPath, embeddedDigest)
@@ -231,6 +257,11 @@ func inspectBuildConfiguration(repoRoot string, output io.Writer) error {
 		lock.Toolchain.AndroidNDK,
 		lock.Toolchain.JDK,
 	)
-	fmt.Fprintln(output, "Status: OK")
+	fmt.Fprintln(output, "Configuration: OK")
+	if cli, err := spxlink.Executable(env.BinDir); err != nil {
+		fmt.Fprintf(output, "CLI: %v\n", err)
+	} else {
+		fmt.Fprintf(output, "CLI: %s (run spx doctor to check runtime files)\n", cli)
+	}
 	return nil
 }

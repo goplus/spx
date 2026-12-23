@@ -26,17 +26,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/synctest"
+	"time"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/interpsession"
 	"github.com/goplus/spx/v4/internal/launchpack"
 	"github.com/goplus/spx/v4/internal/scaffold"
 )
-
-type webServerProcessStub struct {
-	stop      func(int) (bool, error)
-	listeners func(int) ([]int, error)
-}
 
 func TestWebCommandSetup(t *testing.T) {
 	for _, tt := range []struct {
@@ -123,7 +120,7 @@ func TestRunPackModeUsesSessionEnvironment(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "runtime.log")
 	runtimePath := filepath.Join(t.TempDir(), "runtime"+executableSuffix(runtime.GOOS))
 	writeTestRuntimeExecutable(t, runtimePath, logPath)
-	libPath := filepath.Join(generatedDir, libraryFileName(envName, runtime.GOOS, runtime.GOARCH))
+	libPath := filepath.Join(generatedDir, libraryFileName(engineName, runtime.GOOS, runtime.GOARCH))
 	if err := os.WriteFile(libPath, []byte("bridge"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +130,7 @@ func TestRunPackModeUsesSessionEnvironment(t *testing.T) {
 
 	cmd := CmdTool{
 		TargetDir: projectDir, ProjectDir: generatedDir,
-		RuntimeCmdPath: runtimePath, LibPath: libPath,
+		RuntimePath: runtimePath, LibPath: libPath,
 	}
 	before := workingDirectory(t)
 	if err := cmd.RunPackMode("--path", "ignored"); err != nil {
@@ -174,7 +171,7 @@ func TestRunPackModeUsesSessionEnvironment(t *testing.T) {
 }
 
 func TestRunInterpretedCreatesIsolatedSessionAndCopiesSharedLibrary(t *testing.T) {
-	goBinPath := t.TempDir()
+	binDir := t.TempDir()
 	projectDir := t.TempDir()
 	mustWriteAssetIndex(t, projectDir)
 	runtimeTempDir := filepath.Join(projectDir, ".temp")
@@ -182,18 +179,18 @@ func TestRunInterpretedCreatesIsolatedSessionAndCopiesSharedLibrary(t *testing.T
 	version := "9.9.9-test"
 
 	runtimeName := "gdspxrt" + version + executableSuffix(runtime.GOOS)
-	writeTestRuntimeExecutable(t, filepath.Join(goBinPath, runtimeName), logPath)
-	if err := os.WriteFile(filepath.Join(goBinPath, "gdspxrt"+version+".pck"), []byte("runtime pack"), 0o644); err != nil {
+	writeTestRuntimeExecutable(t, filepath.Join(binDir, runtimeName), logPath)
+	if err := os.WriteFile(filepath.Join(binDir, "gdspxrt"+version+".pck"), []byte("runtime pack"), 0o644); err != nil {
 		t.Fatalf("write runtime pack: %v", err)
 	}
 
-	libName := libraryFileName(envName, runtime.GOOS, runtime.GOARCH)
-	if err := os.WriteFile(filepath.Join(goBinPath, libName), []byte("shared library"), 0o755); err != nil {
+	libName := libraryFileName(engineName, runtime.GOOS, runtime.GOARCH)
+	if err := os.WriteFile(filepath.Join(binDir, libName), []byte("shared library"), 0o755); err != nil {
 		t.Fatalf("write shared library: %v", err)
 	}
 
 	cmd := CmdTool{
-		GoBinPath: goBinPath,
+		BinDir:    binDir,
 		TargetDir: projectDir,
 		Version:   version,
 	}
@@ -203,9 +200,9 @@ func TestRunInterpretedCreatesIsolatedSessionAndCopiesSharedLibrary(t *testing.T
 		t.Fatalf("RunInterpreted returned error: %v", err)
 	}
 	assertWorkingDirectory(t, before)
-	wantRuntimePath := filepath.Join(goBinPath, runtimeName)
-	if cmd.RuntimeCmdPath != wantRuntimePath {
-		t.Fatalf("runtime path = %q, want %q", cmd.RuntimeCmdPath, wantRuntimePath)
+	wantRuntimePath := filepath.Join(binDir, runtimeName)
+	if cmd.RuntimePath != wantRuntimePath {
+		t.Fatalf("runtime path = %q, want %q", cmd.RuntimePath, wantRuntimePath)
 	}
 
 	extensionPath := filepath.Join(runtimeTempDir, "runtime.gdextension")
@@ -267,13 +264,13 @@ func TestRunInterpretedCreatesIsolatedSessionAndCopiesSharedLibrary(t *testing.T
 func TestRunModesKeepDistinctEngineFailureContext(t *testing.T) {
 	projectDir := t.TempDir()
 	mustWriteAssetIndex(t, projectDir)
-	goBinPath := t.TempDir()
+	binDir := t.TempDir()
 	version := "9.9.9-failure-test"
 	runtimeName := "gdspxrt" + version + executableSuffix(runtime.GOOS)
-	runtimePath := filepath.Join(goBinPath, runtimeName)
+	runtimePath := filepath.Join(binDir, runtimeName)
 	writeCommandTestFile(t, runtimePath, "not an executable")
-	writeCommandTestFile(t, filepath.Join(goBinPath, "gdspxrt"+version+".pck"), "runtime pack")
-	libPath := filepath.Join(goBinPath, libraryFileName(envName, runtime.GOOS, runtime.GOARCH))
+	writeCommandTestFile(t, filepath.Join(binDir, "gdspxrt"+version+".pck"), "runtime pack")
+	libPath := filepath.Join(binDir, libraryFileName(engineName, runtime.GOOS, runtime.GOARCH))
 	if err := os.WriteFile(libPath, []byte("bridge"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -288,8 +285,8 @@ func TestRunModesKeepDistinctEngineFailureContext(t *testing.T) {
 			wantErr: "native Engine failed",
 			run: func() error {
 				cmd := CmdTool{
-					TargetDir:      projectDir,
-					RuntimeCmdPath: runtimePath, LibPath: libPath,
+					TargetDir:   projectDir,
+					RuntimePath: runtimePath, LibPath: libPath,
 				}
 				return cmd.RunPackMode()
 			},
@@ -300,7 +297,7 @@ func TestRunModesKeepDistinctEngineFailureContext(t *testing.T) {
 			run: func() error {
 				cmd := CmdTool{
 					TargetDir: projectDir,
-					GoBinPath: goBinPath, Version: version,
+					BinDir:    binDir, Version: version,
 				}
 				return cmd.RunInterpreted()
 			},
@@ -330,29 +327,29 @@ func TestResolveInterpretedRuntimeAssetsFallsBackToExternalWhenEmbeddedUnavailab
 	}
 	t.Setenv("GOOS", targetOS)
 	t.Setenv("GOARCH", targetArch)
-	goBinPath := t.TempDir()
+	binDir := t.TempDir()
 	version := "9.9.9-test"
 	runtimeName := "gdspxrt" + version
 	if runtime.GOOS == "windows" {
 		runtimeName += ".exe"
 	}
-	runtimePathWant := filepath.Join(goBinPath, runtimeName)
+	runtimePathWant := filepath.Join(binDir, runtimeName)
 	if err := os.WriteFile(runtimePathWant, []byte("external runtime"), 0o755); err != nil {
 		t.Fatalf("write external runtime: %v", err)
 	}
-	packPathWant := filepath.Join(goBinPath, "gdspxrt"+version+".pck")
+	packPathWant := filepath.Join(binDir, "gdspxrt"+version+".pck")
 	if err := os.WriteFile(packPathWant, []byte("external pack"), 0o644); err != nil {
 		t.Fatalf("write external runtime pack: %v", err)
 	}
-	libName := libraryFileName(envName, runtime.GOOS, runtime.GOARCH)
-	libPathWant := filepath.Join(goBinPath, libName)
+	libName := libraryFileName(engineName, runtime.GOOS, runtime.GOARCH)
+	libPathWant := filepath.Join(binDir, libName)
 	if err := os.WriteFile(libPathWant, []byte("external library"), 0o755); err != nil {
 		t.Fatalf("write external shared library: %v", err)
 	}
 
 	cmd := CmdTool{
-		GoBinPath: goBinPath,
-		Version:   version,
+		BinDir:  binDir,
+		Version: version,
 	}
 
 	assets, err := cmd.resolveInterpretedRuntimeAssets()
@@ -367,35 +364,6 @@ func TestResolveInterpretedRuntimeAssetsFallsBackToExternalWhenEmbeddedUnavailab
 	}
 	if assets.BridgePath != libPathWant {
 		t.Fatalf("shared library path = %s, want %s", assets.BridgePath, libPathWant)
-	}
-}
-
-func TestRuntimeSearchDirectoriesPreserveOrderAndDeduplicate(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	executable, err = filepath.EvalSymlinks(executable)
-	if err != nil {
-		t.Fatal(err)
-	}
-	executableDir := filepath.Dir(executable)
-	t.Chdir(t.TempDir())
-	root := workingDirectory(t)
-	for _, test := range []struct {
-		name, bin string
-		want      []string
-	}{
-		{"unconfigured bin", "", []string{executableDir}},
-		{"duplicate executable directory", executableDir + string(filepath.Separator) + ".", []string{executableDir}},
-		{"relative bin first", "runtime", []string{filepath.Join(root, "runtime"), executableDir}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			cmd := CmdTool{GoBinPath: test.bin}
-			if got := cmd.runtimeSearchDirs(); !slices.Equal(got, test.want) {
-				t.Fatalf("runtime search directories = %v, want %v", got, test.want)
-			}
-		})
 	}
 }
 
@@ -428,14 +396,49 @@ func TestWebServerPIDPathUsesAbsoluteTargetDir(t *testing.T) {
 	}
 }
 
+func TestPreviewRequiresProjectLock(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	const state = "1234 8106"
+	writeCommandTestFile(t, cmd.webServerPIDPath(), state)
+	if err := os.Remove(setInitTestTemp(t)); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.RunWeb(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("start without project lock: %v", err)
+	}
+	if err := cmd.StopWeb(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stop without project lock: %v", err)
+	}
+	if got := readTestFile(t, cmd.webServerPIDPath()); got != state {
+		t.Fatalf("preview record changed without lock: %q", got)
+	}
+}
+
+func TestPreviewStartupTimeoutReapsServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires sleep")
+	}
+	server := exec.CommandContext(t.Context(), "sleep", "60")
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := waitForPreview(server, nil, time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not report a listening port") {
+		t.Fatalf("preview timeout: %v", err)
+	}
+	if server.ProcessState == nil || server.ProcessState.Success() {
+		t.Fatalf("unresponsive preview was not terminated: %v", server.ProcessState)
+	}
+}
+
 func TestRunWebServerLifecycle(t *testing.T) {
-	for _, scenario := range []string{"running", "browser failure", "python3 preferred", "early failure", "missing python", "start failure", "pid write failure"} {
+	for _, scenario := range []string{"running", "browser failure", "python3 preferred", "early failure", "invalid response", "missing python", "start failure", "no browser", "pid write failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			logPath := filepath.Join(t.TempDir(), "commands.log")
 			t.Setenv("SPX_SERVER_LOG", logPath)
 			// Removing this directory lets the owned fixture exit without a signal.
 			t.Setenv("SPX_SERVER_LIFETIME", t.TempDir())
 			const python = `printf '%s\n' "$*" >> "$SPX_SERVER_LOG"
+echo 8060
 while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 `
 			tools := map[string]string{
@@ -451,6 +454,9 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 				tools["python"] = "exit 9"
 				tools["python3"] = "exit 0"
 				wantError = "exited unexpectedly without an error"
+			case "invalid response":
+				tools["python"] = "echo; " + python
+				wantError = "exited early"
 			case "early failure":
 				tools["python"] = "exit 9"
 				wantError = "exited early"
@@ -471,22 +477,11 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 				}
 			}
 			cmd := &CmdTool{TargetDir: t.TempDir(), ProjectDir: t.TempDir(), WebDir: t.TempDir(), ServerPort: 8060}
+			cmd.Args.NoBrowser = scenario == "no browser"
 			if scenario == "pid write failure" {
-				cmd.TargetDir = filepath.Join(cmd.TargetDir, "missing-parent")
+				restrictCommandTestPath(t, cmd.TargetDir, 0o555)
 			}
-			t.Cleanup(func() {
-				if err := cmd.stopWeb(webServerProcessStub{stop: func(int) (bool, error) { return true, nil }}); err != nil {
-					t.Errorf("stop test server: %v", err)
-				}
-			})
-			var err error
-			if scenario == "python3 preferred" || scenario == "early failure" {
-				// Keep the startup grace period frozen while Wait observes the
-				// immediately exiting child, regardless of host process startup time.
-				synctest.Test(t, func(t *testing.T) { err = cmd.startWebServer() })
-			} else {
-				err = cmd.startWebServer()
-			}
+			err := cmd.startWebServer()
 			if wantError != "" {
 				if err == nil || !strings.Contains(err.Error(), wantError) {
 					t.Fatalf("server error = %v, want %q", err, wantError)
@@ -505,13 +500,16 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 			calls := readTestFile(t, logPath)
 			script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
 			wantArgs := fmt.Sprintf("%s -r %s -p %d", script, cmd.WebDir, cmd.ServerPort)
-			if !strings.Contains(calls, wantArgs+"\n") {
+			if !strings.Contains(calls, wantArgs+" --spx-project=") {
 				t.Fatalf("server invocation = %q, want %q", calls, wantArgs)
 			}
 			if scenario == "running" && (!strings.Contains(calls, "browser ") || !strings.Contains(calls, "http://127.0.0.1:8060")) {
 				t.Fatalf("browser did not receive local URL: %s", calls)
 			}
-			if err := cmd.stopWeb(webServerProcessStub{stop: func(int) (bool, error) { return true, nil }}); err != nil {
+			if cmd.Args.NoBrowser && strings.Contains(calls, "browser ") {
+				t.Fatalf("unexpected browser: %s", calls)
+			}
+			if err := cmd.StopWeb(); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(cmd.webServerPIDPath()); !os.IsNotExist(err) {
@@ -524,7 +522,7 @@ while [ -d "$SPX_SERVER_LIFETIME" ]; do /bin/sleep 0.01; done
 func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 	for _, scenario := range []string{"directory", "negative pid", "unrelated process", "missing pid", "invalid pid"} {
 		t.Run(scenario, func(t *testing.T) {
-			installCommandTestTools(t, map[string]string{"ps": "exit 1", "lsof": "exit 1"})
+			installCommandTestTools(t, map[string]string{"ps": "exit 1"})
 			cmd := &CmdTool{TargetDir: t.TempDir(), ServerPort: 8060}
 			pidPath := cmd.webServerPIDPath()
 			switch scenario {
@@ -535,7 +533,7 @@ func TestStopWebHandlesUnreadableAndStalePID(t *testing.T) {
 			case "negative pid":
 				writeCommandTestFile(t, pidPath, "-1")
 			case "unrelated process":
-				writeCommandTestFile(t, pidPath, "37")
+				writeCommandTestFile(t, pidPath, "37 8060")
 			case "invalid pid":
 				writeCommandTestFile(t, pidPath, "invalid")
 			}
@@ -570,9 +568,10 @@ func TestRunWebStopsAtFirstFailure(t *testing.T) {
 		{"serve", 13, "install serve"},
 	} {
 		t.Run(tt.step, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
+			cmd := newWebExportFixture(t, webmode.Normal)
 			writeSPXRepoMarker(t, cmd.TargetDir)
-			wasm := filepath.Join(cmd.GoBinPath, "ispx.wasm")
+			t.Setenv("SPX_BIN", "")
+			wasm := filepath.Join(cmd.BinDir, "ispx.wasm")
 			if err := os.Remove(wasm); err != nil {
 				t.Fatal(err)
 			}
@@ -588,9 +587,9 @@ func TestRunWebStopsAtFirstFailure(t *testing.T) {
 			t.Setenv("SPX_WASM", wasm)
 			t.Setenv("SPX_ARCHIVE", filepath.Join(cmd.WebDir, "game.zip"))
 			installCommandTestTools(t, map[string]string{
-				"bash": `test "$#" = 2
-test "$1" = "$SPX_WEB_PROJECT_DIR/cmd/spx/install.sh"
-test "$2" = --web
+				"go": `test "$PWD" = "$SPX_WEB_PROJECT_DIR"
+test "$*" = "run ./internal/cmd/buildctl setup preview"
+test "$SPX_BIN/ispx.wasm" = "$SPX_WASM"
 echo install >> "$SPX_STEPS"
 if [ "$SPX_FAIL_AT" = install ]; then exit 11; fi
 echo wasm > "$SPX_WASM"`,
@@ -598,19 +597,14 @@ echo wasm > "$SPX_WASM"`,
 echo serve >> "$SPX_STEPS"
 exit 13`,
 			})
-			// Freeze the startup grace period while the child exits.
-			synctest.Test(t, func(t *testing.T) {
-				err := cmd.RunWeb()
-				if tt.step == "export" {
-					if err == nil || !strings.Contains(err.Error(), "contains neither") {
-						t.Fatalf("expected missing assets before serving, got %v", err)
-					}
-					return
+			err := cmd.RunWeb()
+			if tt.step == "export" {
+				if err == nil || !strings.Contains(err.Error(), "contains neither") {
+					t.Fatalf("expected missing assets before serving, got %v", err)
 				}
-				if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != tt.code {
-					t.Fatalf("RunWeb = %v, want exit code %d", err, tt.code)
-				}
-			})
+			} else if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != tt.code {
+				t.Fatalf("RunWeb = %v, want exit code %d", err, tt.code)
+			}
 			if got := strings.Join(strings.Fields(readTestFile(t, log)), " "); got != tt.calls {
 				t.Fatalf("steps = %q, want %q", got, tt.calls)
 			}
@@ -618,37 +612,100 @@ exit 13`,
 	}
 }
 
-func TestWebInterpreterSkipsUnnecessaryInstall(t *testing.T) {
-	for _, scenario := range []string{"installed", "external project", "missing installer"} {
+func TestWebSetupRespectsInstallationOwnership(t *testing.T) {
+	for _, scenario := range []string{"standalone", "custom bin", "other checkout", "redirected bin"} {
 		t.Run(scenario, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
-			installCommandTestTools(t, map[string]string{"bash": "exit 19"})
-			if scenario != "external project" {
+			t.Setenv("SPX_BIN", "")
+			cmd := newWebExportFixture(t, webmode.Normal)
+			if scenario != "standalone" {
 				writeSPXRepoMarker(t, cmd.TargetDir)
 			}
-			if scenario == "missing installer" {
-				if err := os.Remove(filepath.Join(cmd.TargetDir, "cmd", "spx", "install.sh")); err != nil {
+			switch scenario {
+			case "custom bin":
+				cmd.BinDir = filepath.Join(cmd.TargetDir, "tools")
+			case "other checkout":
+				other := t.TempDir()
+				writeSPXRepoMarker(t, other)
+				cmd.BinDir = spxpath.WorktreeBin(other)
+			case "redirected bin":
+				t.Setenv("SPX_BIN", cmd.BinDir)
+				cmd.TargetDir = t.TempDir()
+			}
+			installCommandTestTools(t, map[string]string{"go": "exit 19"})
+			assets := cmd.webRuntime(webmode.Normal)
+			writeWebEngine(t, assets.templateDir, "web entry")
+			if err := os.Remove(assets.wasmPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				t.Fatal(err)
+			}
+			err := cmd.RunWeb()
+			if _, ran := errors.AsType[*exec.ExitError](err); ran || !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "make build-wasm") {
+				t.Fatalf("expected manual repair hint without setup, got %v", err)
+			}
+		})
+	}
+}
+
+func TestWebSetupRepairsExternalGameRuntimeOnce(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	writeSPXRepoMarker(t, cmd.TargetDir)
+	t.Setenv("SPX_OWNER", cmd.TargetDir)
+	t.Setenv("SPX_BIN", "")
+	cmd.TargetDir = t.TempDir()
+	t.Chdir(cmd.TargetDir)
+	t.Setenv("GOWORK", filepath.Join(cmd.TargetDir, "go.work"))
+	assets := cmd.webRuntime(webmode.Normal)
+	engine := filepath.Join(assets.templateDir, "engine.wasm")
+	runner := filepath.Join(assets.interpreterDir, "runner.html")
+	t.Setenv("SPX_ENGINE", engine)
+	t.Setenv("SPX_RUNNER", runner)
+	installCommandTestTools(t, map[string]string{"go": `test "$PWD" = "$SPX_OWNER"
+test "$SPX_BIN" = "$PWD/.spx/bin"
+test "$GOWORK" = off
+echo "$*" >> "$SPX_STEPS"
+echo engine > "$SPX_ENGINE"
+echo runner > "$SPX_RUNNER"
+echo wasm > "$SPX_BIN/ispx.wasm"`})
+
+	for _, tt := range []struct {
+		name  string
+		empty bool
+		files []string
+	}{
+		{"missing engine", false, []string{engine}},
+		{"empty engine", true, []string{engine}},
+		{"missing script", false, []string{runner}},
+		{"empty wasm", true, []string{assets.wasmPath}},
+		{"both missing", false, []string{engine, assets.wasmPath}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, file := range tt.files {
+				if tt.empty {
+					writeCommandTestFile(t, file, "")
+				} else if err := os.Remove(file); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if scenario != "installed" {
-				if err := os.Remove(filepath.Join(cmd.GoBinPath, "ispx.wasm")); err != nil {
+			log := filepath.Join(t.TempDir(), "calls")
+			t.Setenv("SPX_STEPS", log)
+			for range 2 {
+				if err := cmd.ensureWebRuntime(); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := cmd.installMissingWebInterpreter(); err != nil {
-				t.Fatalf("unexpected installation: %v", err)
+			if got := readTestFile(t, log); got != "run ./internal/cmd/buildctl setup preview\n" {
+				t.Fatalf("setup calls = %q", got)
 			}
 		})
 	}
 }
 
 func TestRunWebPreservesExportWhenEngineIsIncomplete(t *testing.T) {
+	t.Setenv("SPX_BIN", "")
 	for _, name := range []string{"engine.html", "engine.js", "engine.wasm", "engine.zip"} {
 		t.Run(name, func(t *testing.T) {
-			cmd := newWebExportFixture(t, webNormalMode)
+			cmd := newWebExportFixture(t, webmode.Normal)
 			writeSPXRepoMarker(t, cmd.TargetDir)
-			assets := cmd.webRuntime(webNormalMode)
+			assets := cmd.webRuntime(webmode.Normal)
 			previous := filepath.Join(cmd.WebDir, "index.html")
 			writeCommandTestFile(t, previous, "previous export")
 			for _, file := range []string{filepath.Join(assets.templateDir, name), assets.wasmPath} {
@@ -656,9 +713,11 @@ func TestRunWebPreservesExportWhenEngineIsIncomplete(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// An interpreter install cannot fix a missing engine file.
-			installCommandTestTools(t, map[string]string{"bash": "exit 19"})
+			installCommandTestTools(t, map[string]string{"go": "exit 19"})
 			err := cmd.RunWeb()
+			if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 19 {
+				t.Fatalf("missing setup failure: %v", err)
+			}
 			if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "make setup-web MODE=normal") {
 				t.Fatalf("incomplete engine: %v", err)
 			}
@@ -670,8 +729,8 @@ func TestRunWebPreservesExportWhenEngineIsIncomplete(t *testing.T) {
 }
 
 func TestWebRuntimeRejectsIncompleteInterpreter(t *testing.T) {
-	cmd := newWebExportFixture(t, webNormalMode)
-	assets := cmd.webRuntime(webNormalMode)
+	cmd := newWebExportFixture(t, webmode.Normal)
+	assets := cmd.webRuntime(webmode.Normal)
 	runner := filepath.Join(assets.interpreterDir, "runner.html")
 	if err := os.Remove(runner); err != nil {
 		t.Fatal(err)
@@ -691,12 +750,12 @@ func TestInterpretedRuntimeReportsMissingAssetsAndUsesSessionDirectory(t *testin
 	for _, version := range []string{"", "../runtime", `runtime\escape`} {
 		t.Run("invalid version "+version, func(t *testing.T) {
 			root := t.TempDir()
-			cmd := CmdTool{TargetDir: root, GoBinPath: root, Version: version, RuntimeCmdPath: "previous runtime"}
+			cmd := CmdTool{TargetDir: root, BinDir: root, Version: version, RuntimePath: "previous runtime"}
 			if err := cmd.RunInterpreted(); err == nil || !strings.Contains(err.Error(), "invalid runtime version") {
 				t.Fatalf("invalid version error = %v", err)
 			}
-			if cmd.RuntimeCmdPath != "previous runtime" {
-				t.Fatalf("failed selection replaced runtime path: %q", cmd.RuntimeCmdPath)
+			if cmd.RuntimePath != "previous runtime" {
+				t.Fatalf("failed selection replaced runtime path: %q", cmd.RuntimePath)
 			}
 			if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
 				t.Fatalf("invalid runtime selection created session files: %v, %v", entries, err)
@@ -706,7 +765,7 @@ func TestInterpretedRuntimeReportsMissingAssetsAndUsesSessionDirectory(t *testin
 	for _, kind := range []string{"runtime and library", "runtime pack", "library"} {
 		t.Run(kind, func(t *testing.T) {
 			root := t.TempDir()
-			cmd := &CmdTool{GoBinPath: root, Version: "9.9.9-missing-test"}
+			cmd := &CmdTool{BinDir: root, Version: "9.9.9-missing-test"}
 			names, err := launchpack.RuntimeNamesFor(cmd.Version, runtime.GOOS, runtime.GOARCH)
 			if err != nil {
 				t.Fatal(err)
@@ -740,14 +799,14 @@ func TestInterpretedRuntimeReportsMissingAssetsAndUsesSessionDirectory(t *testin
 			t.Setenv("GOOS", goos)
 			root := t.TempDir()
 			setTestCommandLine(t, "spx", "run", "-movie")
-			cmd := &CmdTool{TargetDir: root, GoBinPath: filepath.Join(root, "bin"), Version: "9.9.9-missing-test"}
+			cmd := &CmdTool{TargetDir: root, BinDir: filepath.Join(root, "bin"), Version: "9.9.9-missing-test"}
 			if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err != nil {
 				t.Fatal(err)
 			}
 			if err := cmd.handleInterpretedRunCommand(); err == nil || !strings.Contains(err.Error(), "runtime assets not available") {
 				t.Fatalf("run error = %v", err)
 			}
-			if cmd.RuntimeCmdPath != "" {
+			if cmd.RuntimePath != "" {
 				t.Fatalf("initialized command = %+v", cmd)
 			}
 			if info, err := os.Stat(filepath.Join(root, ".temp", "output")); err != nil || !info.IsDir() {
@@ -765,7 +824,7 @@ func TestRunPackModeRejectsIncompleteSessionBeforeStartingEngine(t *testing.T) {
 			log := filepath.Join(root, "engine.log")
 			bin := installCommandTestTools(t, map[string]string{"engine": `printf started > "$SPX_TEST_ENGINE_LOG"`})
 			t.Setenv("SPX_TEST_ENGINE_LOG", log)
-			cmd := &CmdTool{TargetDir: root, RuntimeCmdPath: filepath.Join(bin, "engine"), LibPath: filepath.Join(root, "bridge.so")}
+			cmd := &CmdTool{TargetDir: root, RuntimePath: filepath.Join(bin, "engine"), LibPath: filepath.Join(root, "bridge.so")}
 			writeCommandTestFile(t, cmd.LibPath, "bridge")
 			want := ""
 			switch scenario {
@@ -777,7 +836,7 @@ func TestRunPackModeRejectsIncompleteSessionBeforeStartingEngine(t *testing.T) {
 				}
 				want = "BridgePath"
 			case "missing engine":
-				if err := os.Remove(cmd.RuntimeCmdPath); err != nil {
+				if err := os.Remove(cmd.RuntimePath); err != nil {
 					t.Fatal(err)
 				}
 				want = "Executable"
@@ -794,69 +853,70 @@ func TestRunPackModeRejectsIncompleteSessionBeforeStartingEngine(t *testing.T) {
 	}
 }
 
-func TestStopWebUsesScopedVerifiedCandidates(t *testing.T) {
-	denied := errors.New("permission denied")
-	for _, tt := range []struct {
-		name, pid         string
-		queryErr, killErr error
-		wantStopped       []int
-		keepPID           bool
-	}{
-		{name: "recorded server", pid: "37", wantStopped: []int{37}},
-		{name: "unrelated recorded PID", pid: "99", wantStopped: []int{99, 99, 42}},
-		{name: "missing PID", wantStopped: []int{99, 42}},
-		{name: "invalid PID", pid: "invalid", wantStopped: []int{99, 42}},
-		{name: "zero PID", pid: "0", wantStopped: []int{0, 99, 42}},
-		{name: "negative PID", pid: "-1", wantStopped: []int{-1, 99, 42}},
-		{name: "failed port query", queryErr: denied},
-		{name: "recorded kill denied", pid: "37", killErr: denied, wantStopped: []int{37}, keepPID: true},
-		{name: "orphan kill denied", killErr: denied, wantStopped: []int{99, 42}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			var stopped []int
-			processes := webServerProcessStub{
-				stop: func(pid int) (bool, error) {
-					stopped = append(stopped, pid)
-					if pid <= 0 || pid == 99 {
-						return false, nil
-					}
-					return tt.killErr == nil, tt.killErr
-				},
-				listeners: func(port int) ([]int, error) {
-					if port != 8060 {
-						t.Fatalf("looked up port %d, want 8060", port)
-					}
-					return []int{99, 42, 43}, tt.queryErr
-				},
-			}
-			cmd := &CmdTool{TargetDir: t.TempDir(), ServerPort: 8060}
-			if tt.pid != "" {
-				writeCommandTestFile(t, cmd.webServerPIDPath(), tt.pid)
-			}
-			err := cmd.stopWeb(processes)
-			if !errors.Is(err, tt.killErr) {
-				t.Fatalf("StopWeb = %v, want %v", err, tt.killErr)
-			}
-			if !slices.Equal(stopped, tt.wantStopped) {
-				t.Fatalf("stop calls = %v, want %v", stopped, tt.wantStopped)
-			}
-			_, statErr := os.Stat(cmd.webServerPIDPath())
-			if tt.keepPID && statErr != nil || !tt.keepPID && !os.IsNotExist(statErr) {
-				t.Fatalf("PID file error = %v, keep %v", statErr, tt.keepPID)
+func TestPreviewPortsAndProjectIsolation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires Unix process inspection")
+	}
+	for _, tool := range []string{"python3", "ps"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not available", tool)
+		}
+	}
+	script, err := os.ReadFile("../../template/project/.godot/gdspx_web_server.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := func() (*CmdTool, int) {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "space in path")
+		cmd := &CmdTool{TargetDir: dir, ProjectDir: dir, WebDir: dir}
+		writeCommandTestFile(t, filepath.Join(dir, ".godot", "gdspx_web_server.py"), string(script))
+		port, err := cmd.ensureWebServer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := cmd.StopWeb(); err != nil {
+				t.Error(err)
 			}
 		})
+		return cmd, port
 	}
-}
-
-func (s webServerProcessStub) Stop(pid int) (bool, error) {
-	return s.stop(pid)
-}
-
-func (s webServerProcessStub) ListeningPIDs(port int) ([]int, error) {
-	if s.listeners == nil {
-		return nil, nil
+	first, port := preview()
+	second, other := preview()
+	if port == other {
+		t.Fatalf("two projects sharing port %d", port)
 	}
-	return s.listeners(port)
+	if again, err := first.ensureWebServer(); err != nil || again != port {
+		t.Fatalf("reuse preview = %d, %v, want %d", again, err, port)
+	}
+	first.ServerPort = other
+	if _, err := first.ensureWebServer(); err == nil || !strings.Contains(err.Error(), "is in use") {
+		t.Fatalf("expected explicit port conflict, got %v", err)
+	}
+	first.ServerPort = 0
+	if again, err := first.ensureWebServer(); err != nil || again != port {
+		t.Fatalf("lost previous preview on conflict: %d, %v", again, err)
+	}
+	for _, requested := range []int{port, 0} {
+		previous := readTestFile(t, first.webServerPIDPath())
+		first.BinDir, first.ServerPort = t.TempDir(), requested
+		if got, err := first.ensureWebServer(); err != nil || requested != 0 && got != requested {
+			t.Fatalf("switch installation on port %d: %d, %v", requested, got, err)
+		}
+		if readTestFile(t, first.webServerPIDPath()) == previous {
+			t.Fatal("reused preview from another installation")
+		}
+	}
+	// Copying a PID file from another project must never grant ownership.
+	foreign := &CmdTool{TargetDir: t.TempDir()}
+	writeCommandTestFile(t, foreign.webServerPIDPath(), readTestFile(t, second.webServerPIDPath()))
+	if err := foreign.StopWeb(); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := second.ensureWebServer(); err != nil || again != other {
+		t.Fatalf("foreign stop affected preview: %d, %v", again, err)
+	}
 }
 
 func mustWriteAssetIndex(t *testing.T, projectDir string) {

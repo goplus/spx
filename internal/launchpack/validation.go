@@ -61,7 +61,7 @@ func (c Config) validate() error {
 	if err := validatePackPath("pack index", c.PackIndex, false); err != nil {
 		return err
 	}
-	if !filepath.IsAbs(c.Output) || filepath.Clean(c.Output) != c.Output {
+	if !isCleanAbsolutePath(c.Output) {
 		return fmt.Errorf("launchpack: output must be an absolute clean path")
 	}
 	packRoot := filepath.Join(c.ProjectDir, filepath.FromSlash(c.PackDir))
@@ -160,6 +160,10 @@ func validateBuildFlags(flags []string) error {
 	return nil
 }
 
+func isCleanAbsolutePath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path
+}
+
 func pathWithin(root, target string) bool {
 	rel, err := filepath.Rel(root, target)
 	return err == nil && (rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
@@ -170,7 +174,7 @@ func regularPath(name, value string, directory bool) error {
 	if err != nil {
 		return fmt.Errorf("launchpack: %s cannot be inspected: %w", name, err)
 	}
-	if filepath.Clean(value) != value || !filepath.IsAbs(value) {
+	if !isCleanAbsolutePath(value) {
 		return fmt.Errorf("launchpack: %s must be an absolute clean path: %q", name, value)
 	}
 	if info.Mode()&os.ModeSymlink != 0 || (directory && !info.IsDir()) || (!directory && !info.Mode().IsRegular()) {

@@ -27,7 +27,7 @@ const text = decodeUTF8(bytes);
 
 `decodeUTF8` should use a verified host `TextDecoder` when available and a standards-compatible fallback otherwise. The fallback must handle multibyte UTF-8 and replacement behavior correctly.
 
-The Web installer copies `$(go env GOROOT)/lib/wasm/wasm_exec.js` from the toolchain that built `ispx.wasm` to `$(go env GOPATH)/bin/ispx/go.wasm.exec.js`. Mini-game exports merge this installed script into `js/engine.js`. Save both files and the Go and SPX versions before testing a fix.
+The Web installer copies `$(go env GOROOT)/lib/wasm/wasm_exec.js` from the toolchain that built `ispx.wasm` to `.spx/bin/ispx/go.wasm.exec.js`. Mini-game exports merge this installed script into `js/engine.js`. Save both files and the Go and SPX versions before testing a fix.
 
 Go strings carry an explicit byte length. Validate the complete `[address, address + length)` range, preserve embedded NUL bytes, and report invalid memory ranges instead of returning an empty string.
 

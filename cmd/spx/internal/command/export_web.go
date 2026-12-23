@@ -27,12 +27,12 @@ import (
 	"github.com/goplus/spx/v4/cmd/spx/internal/pack"
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 )
 
 const (
-	webNormalMode       = "normal"
-	webMinigameMode     = "minigame"
-	webMiniprogramMode  = "miniprogram"
+	webExportPresetName = "Web"
 	webPlatformTemplate = "template/platform/web"
 )
 
@@ -47,42 +47,19 @@ type webRuntime struct {
 func (cmd *CmdTool) webRuntime(mode string) webRuntime {
 	return webRuntime{
 		mode:           mode,
-		templateDir:    filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+"_web"+mode),
-		interpreterDir: filepath.Join(cmd.GoBinPath, "ispx"),
-		wasmPath:       filepath.Join(cmd.GoBinPath, "ispx.wasm"),
+		templateDir:    spxpath.WebRuntimeDir(cmd.BinDir, cmd.Version, mode),
+		interpreterDir: filepath.Join(cmd.BinDir, "ispx"),
+		wasmPath:       filepath.Join(cmd.BinDir, "ispx.wasm"),
 	}
 }
 
 func (r webRuntime) checkEngine() error {
-	return checkWebFiles(
-		filepath.Join(r.templateDir, "engine.html"),
-		filepath.Join(r.templateDir, "engine.js"),
-		filepath.Join(r.templateDir, "engine.wasm"),
-		filepath.Join(r.templateDir, "engine.zip"),
-	)
+	return spxpath.CheckWebRuntime(r.templateDir)
 }
 
 func (r webRuntime) checkInterpreter() error {
-	files := []string{r.wasmPath, filepath.Join(r.interpreterDir, "go.wasm.exec.js"), filepath.Join(r.interpreterDir, "game.js")}
-	if r.mode == webNormalMode {
-		for _, name := range []string{"runner.html", "input-session.js", "capture.js"} {
-			files = append(files, filepath.Join(r.interpreterDir, name))
-		}
-	}
-	return checkWebFiles(files...)
-}
-
-func checkWebFiles(files ...string) error {
-	for _, path := range files {
-		info, err := os.Stat(path)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%s is not a regular file", path)
-		}
-	}
-	return nil
+	files := spxpath.BrowserFiles(r.interpreterDir, r.mode)
+	return spxpath.CheckRuntimeFiles(append([]string{r.wasmPath}, files...)...)
 }
 
 type minigamePaths struct {
@@ -93,23 +70,48 @@ type minigamePaths struct {
 
 // ExportTemplateWeb exports the web template project.
 func (cmd *CmdTool) ExportTemplateWeb() error {
+	if err := cmd.configureWebTemplate(); err != nil {
+		return err
+	}
 	targetDir := filepath.Join(cmd.ProjectDir, ".builds", "webi")
+	if err := os.MkdirAll(targetDir, 0o755); err != nil {
+		return err
+	}
 	targetPath := filepath.Join(targetDir, "engine.html")
-	platformName := "Web"
-	os.Mkdir(targetDir, 0o755)
 	os.Remove(filepath.Join(cmd.ProjectDir, "gdspx.gdextension"))
 	os.Remove(filepath.Join(cmd.ProjectDir, ".godot", "extension_list.cfg"))
-	return util.RunCommandInDir(cmd.ProjectDir, cmd.CmdPath, "--headless", "--quit", "--recovery-mode", "--path", cmd.ProjectDir, "--export-debug", platformName, targetPath)
+	return util.RunCommandInDir(cmd.ProjectDir, cmd.EditorPath, "--headless", "--quit", "--recovery-mode", "--path", cmd.ProjectDir, "--export-debug", webExportPresetName, targetPath)
+}
+
+// Pin the generated preset to this installation before Godot can select a
+// different worktree's template from the user-wide export directory.
+func (cmd *CmdTool) configureWebTemplate() error {
+	mode := cmd.Args.Mode
+	if mode == "" || mode == "none" {
+		mode = webmode.Normal
+	}
+	spec, err := webmode.Lookup(mode)
+	if err != nil {
+		return err
+	}
+	template := spec.TemplatePath(cmd.BinDir, cmd.Version)
+	if err := spxpath.CheckRuntimeFiles(template); err != nil {
+		return fmt.Errorf("check Web template (run 'make setup-web MODE=%s'): %w", mode, err)
+	}
+
+	return cmd.setExportPresetOptions(webExportPresetName, map[string]string{
+		"custom_template/debug": filepath.ToSlash(template),
+	})
 }
 
 // ExportWeb exports the project for the standard web runtime.
 func (cmd *CmdTool) ExportWeb() error {
-	return cmd.exportWebMode(webNormalMode)
+	return cmd.exportWebMode(webmode.Normal)
 }
 
 // ExportMinigame exports the project for the minigame runtime.
 func (cmd *CmdTool) ExportMinigame() error {
-	if err := cmd.exportWebMode(webMinigameMode); err != nil {
+	if err := cmd.exportWebMode(webmode.Minigame); err != nil {
 		return err
 	}
 	cmd.openWeChatDevTools(cmd.WebDir)
@@ -130,7 +132,7 @@ func (cmd *CmdTool) prepareMinigame() error {
 
 // ExportMiniprogram exports the project for the mini program runtime.
 func (cmd *CmdTool) ExportMiniprogram() error {
-	return cmd.exportWebMode(webMiniprogramMode)
+	return cmd.exportWebMode(webmode.Miniprogram)
 }
 
 func (cmd *CmdTool) copyWebOverlay(mode, destination string) error {
@@ -141,13 +143,20 @@ func (cmd *CmdTool) copyWebOverlay(mode, destination string) error {
 	return nil
 }
 
+func (r webRuntime) validate() error {
+	if err := r.checkEngine(); err != nil {
+		return fmt.Errorf("check Web engine (run 'make setup-web MODE=%s'): %w", r.mode, err)
+	}
+	if err := r.checkInterpreter(); err != nil {
+		return fmt.Errorf("check Web interpreter (run 'make build-wasm'): %w", err)
+	}
+	return nil
+}
+
 func (cmd *CmdTool) buildWebBundle(mode string) error {
 	assets := cmd.webRuntime(mode)
-	if err := assets.checkEngine(); err != nil {
-		return fmt.Errorf("check Web engine (run 'make setup-web MODE=%s'): %w", mode, err)
-	}
-	if err := assets.checkInterpreter(); err != nil {
-		return fmt.Errorf("check Web interpreter (run 'make build-wasm'): %w", err)
+	if err := assets.validate(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(cmd.WebDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create web export directory: %w", err)
@@ -172,13 +181,13 @@ func (cmd *CmdTool) buildWebBundle(mode string) error {
 	if err := assets.copyWasm(cmd.WebDir); err != nil {
 		return err
 	}
-	if mode == webMinigameMode {
+	if mode == webmode.Minigame {
 		return cmd.prepareMinigame()
 	}
 	if err := cmd.copyWebOverlay(mode, cmd.WebDir); err != nil {
 		return err
 	}
-	if mode == webMiniprogramMode {
+	if mode == webmode.Miniprogram {
 		return os.RemoveAll(filepath.Join(cmd.WebDir, "lab"))
 	}
 	return nil
@@ -190,7 +199,7 @@ func (r webRuntime) copyWasm(dir string) error {
 		return fmt.Errorf("failed to copy interpreter wasm from %s: %w", r.wasmPath, err)
 	}
 	// Minigames either use raw WASM or recompress it during preparation.
-	if src := r.wasmPath + ".br"; r.mode != webMinigameMode && util.IsFileExist(src) {
+	if src := r.wasmPath + ".br"; r.mode != webmode.Minigame && util.IsFileExist(src) {
 		if err := fileutil.CopyFile(src, dst+".br"); err != nil {
 			return fmt.Errorf("failed to copy compressed ispx wasm from %s: %w", src, err)
 		}
@@ -210,7 +219,7 @@ func (cmd *CmdTool) prepareMinigameWorkspace() (minigamePaths, error) {
 		return minigamePaths{}, fmt.Errorf("failed to backup web directory: %w", err)
 	}
 
-	if err := cmd.copyWebOverlay(webMinigameMode, cmd.WebDir); err != nil {
+	if err := cmd.copyWebOverlay(webmode.Minigame, cmd.WebDir); err != nil {
 		return minigamePaths{}, err
 	}
 	for _, dir := range []string{paths.engineDir, paths.jsDir} {

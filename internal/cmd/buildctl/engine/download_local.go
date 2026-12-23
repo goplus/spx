@@ -218,25 +218,32 @@ func writeEngineAsset(output, input *os.File) error {
 }
 
 func linkOrCopyFile(src, dst string) error {
-	if filepath.Clean(src) == filepath.Clean(dst) {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	source, err := os.Lstat(src)
+	if err != nil {
 		return err
 	}
-	if err := removeIfExists(dst); err != nil {
+	if target, err := os.Lstat(dst); err == nil {
+		if target.IsDir() {
+			return &os.PathError{Op: "replace", Path: dst, Err: fs.ErrExist}
+		}
+		if os.SameFile(source, target) {
+			return nil
+		}
+	}
+	parent := filepath.Dir(dst)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return err
 	}
-	if err := os.Link(src, dst); err == nil {
-		return nil
-	}
-	return fileutil.CopyFile(src, dst)
-}
 
-func removeIfExists(path string) error {
-	if err := os.Remove(path); err == nil || errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else {
+	// Keep the current template available while preparing its replacement.
+	dir, err := os.MkdirTemp(parent, ".template-*")
+	if err != nil {
 		return err
 	}
+	defer os.RemoveAll(dir)
+	link := filepath.Join(dir, "link")
+	if err := os.Link(src, link); err != nil {
+		return copyEngineAssetAtomically(src, dst, nil)
+	}
+	return fileutil.ReplaceFile(link, dst)
 }

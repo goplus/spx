@@ -338,8 +338,7 @@ func TestCommandRunnerRepairsMacOSGoToolchainForChild(t *testing.T) {
 	}
 
 	root := t.TempDir()
-	gopath := filepath.Join(root, "gopath")
-	goBin := filepath.Join(gopath, "bin")
+	goBin := filepath.Join(root, ".spx", "bin")
 	toolBin := filepath.Join(root, "tools")
 	currentSDK := filepath.Join(root, "MacOSX.sdk")
 	staleSDK := filepath.Join(root, "Missing.sdk")
@@ -368,7 +367,7 @@ printf 'CXX=%s\n' "$CXX" >> "$OUTPUT_PATH"
 printf 'CGO_CFLAGS=%s\n' "$CGO_CFLAGS" >> "$OUTPUT_PATH"
 `)
 
-	t.Setenv("GOPATH", gopath)
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("PATH", toolBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_SDK", currentSDK)
 	t.Setenv("FAKE_CLANG", clang)
@@ -673,7 +672,7 @@ func writeExecutable(t *testing.T, path, content string) {
 func parseKeyValueLines(t *testing.T, output string) map[string]string {
 	t.Helper()
 	values := make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(output), "\n") {
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			t.Fatalf("invalid key/value output line %q", line)

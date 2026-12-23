@@ -20,10 +20,13 @@ module 和 local replacement，不依赖本地 XGo driver。
 命令固定本次调用的 `GOWORK` 和 `GOFLAGS`，并在 bridge 与 launcher 构建前后
 校验 module 选择和 graph 元数据；bridge 与 payload 通过内容摘要绑定。
 
-显式设置的 `SPX_RUNTIME_LOCAL_MANIFEST` 或 `SPX_RUNTIME_ASSET_DIR` 优先，且
-校验失败不会静默回退。其他情况先使用经过校验的 release cache/下载；仅当
-当前 Go graph 选中 SPX 源码 checkout 时，runtime 尚未发布或下载失败才回退到
-首个 `GOPATH/bin` 中版本名完全一致的 Engine 与 PCK。两者必须是普通非符号
+显式设置的 `SPX_RUNTIME_LOCAL_MANIFEST` 或 `SPX_RUNTIME_ASSET_DIR` 优先，校验失败时立即报错。
+其他情况优先使用已校验的发布缓存或下载。只有 Go 模块图选中了 SPX 源码工作树，且运行时尚未发布
+或无法获取时，才会查找本地安装。显式指定的 `SPX_BIN` 绝对路径优先。未指定时，如果当前 CLI
+所在的自定义目录已通过 `make install` 注册给该工作树，就使用该目录。其余情况使用所选工作树的 `.spx/bin`。
+
+启动器先检查所选目录内
+`.spx-runtime/` 中的本地清单，缺少清单时才直接查找对应版本的 Engine 与 PCK。两者必须是普通非符号
 链接文件，打包前会重新计算摘要。文件不存在时应在 SPX checkout 执行
 `make dev`；`buildlauncher` 不会隐式启动 Godot 编译。设置
 `SPX_RUNTIME_OFFLINE=1` 后不访问网络，只尝试 cache 和本地回退。

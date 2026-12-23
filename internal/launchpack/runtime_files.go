@@ -9,7 +9,6 @@
 package launchpack
 
 import (
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -47,28 +46,16 @@ func RuntimeNamesFor(version, goos, goarch string) (RuntimeNames, error) {
 	return names, names.validate()
 }
 
-// ResolveInstalledRuntime selects the first complete installation, never
-// combining files from different directories. An incomplete earlier directory
-// may fall through to a complete later one. This is the explicit legacy
-// compatibility path: historical installations have no bridge-version
-// manifest, so only their co-location and selected file names can be asserted.
-func ResolveInstalledRuntime(directories []string, names RuntimeNames) (Assets, error) {
-	if err := names.validate(); err != nil {
-		return Assets{}, err
+// ResolveInstalledRuntime verifies the Engine, PCK and bridge in one installation.
+func ResolveInstalledRuntime(dir string, names RuntimeNames) (Assets, error) {
+	if !isCleanAbsolutePath(dir) {
+		return Assets{}, fmt.Errorf("launchpack: runtime installation directory must be absolute and clean: %q", dir)
 	}
-	var failures []error
-	for _, directory := range directories {
-		assets := names.inDirectory(directory)
-		if err := assets.validateFiles(names); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", directory, err))
-			continue
-		}
-		return assets, nil
+	assets := names.inDirectory(dir)
+	if err := assets.ValidateFiles(names); err != nil {
+		return Assets{}, fmt.Errorf("runtime installation %q: %w", dir, err)
 	}
-	if len(failures) == 0 {
-		return Assets{}, fmt.Errorf("launchpack: no runtime installation directories configured")
-	}
-	return Assets{}, fmt.Errorf("launchpack: no complete runtime installation: %w", errors.Join(failures...))
+	return assets, nil
 }
 
 // ValidateFiles checks a complete runtime before it is run or packaged.
@@ -78,10 +65,6 @@ func (a Assets) ValidateFiles(names RuntimeNames) error {
 	if err := names.validate(); err != nil {
 		return err
 	}
-	return a.validateFiles(names)
-}
-
-func (a Assets) validateFiles(names RuntimeNames) error {
 	if err := validateNamedRuntimeFile("Engine", a.EnginePath, names.Engine); err != nil {
 		return err
 	}
@@ -119,7 +102,7 @@ func (n RuntimeNames) inDirectory(directory string) Assets {
 }
 
 func validateNamedRuntimeFile(label, path, name string) error {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+	if !isCleanAbsolutePath(path) {
 		return fmt.Errorf("launchpack: %s path must be absolute and clean: %q", label, path)
 	}
 	if filepath.Base(path) != name {

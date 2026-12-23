@@ -23,7 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 
 	"github.com/goplus/spx/v4/internal/release"
@@ -41,7 +40,6 @@ const (
 type runtimeAssetDependencies struct {
 	fetch     runtimebundle.FetchFunc
 	cacheRoot func() string
-	goBin     func(context.Context, Config, []string) (string, error)
 }
 
 type runtimeAssetSource struct {
@@ -62,7 +60,6 @@ func defaultRuntimeAssetDependencies() runtimeAssetDependencies {
 	return runtimeAssetDependencies{
 		fetch:     fetchRuntimeURL,
 		cacheRoot: runtimebundle.DefaultCacheRoot,
-		goBin:     resolveGoBin,
 	}
 }
 
@@ -81,7 +78,7 @@ func acquireRuntimeAssetsWith(ctx context.Context, cfg Config, lock release.Runt
 	if err != nil {
 		return Assets{}, err
 	}
-	cacheRoot, err := resolveRuntimeCacheRoot(env, dependencies.cacheRoot)
+	cacheRoot, err := resolveRuntimePath(env, runtimeCacheEnv, cfg.RuntimeCacheRoot, dependencies.cacheRoot)
 	if err != nil {
 		return Assets{}, err
 	}
@@ -91,17 +88,25 @@ func acquireRuntimeAssetsWith(ctx context.Context, cfg Config, lock release.Runt
 	}
 	offline = offline || cfg.RuntimeOffline
 
-	if local, found, err := findExplicitLocalRuntimeManifest(env, lock, spec); err != nil {
+	// Read source settings in priority order so an unused fallback cannot
+	// invalidate an explicitly selected runtime.
+	manifestPath, err := resolveRuntimePath(env, runtimeLocalManifestEnv, cfg.RuntimeManifestPath, nil)
+	if err != nil {
 		return Assets{}, err
-	} else if found {
+	}
+	if manifestPath != "" {
+		local, _, err := readLocalRuntimeManifest(manifestPath, lock, spec, true)
+		if err != nil {
+			return Assets{}, err
+		}
 		return materializeLocalRuntime(ctx, cacheRoot, lock, spec, local)
 	}
 
-	_, assetDirSet, duplicate := environmentValue(env, runtimeAssetDirEnv)
-	if duplicate {
-		return Assets{}, fmt.Errorf("launchpack: duplicate %s", runtimeAssetDirEnv)
+	assetDir, err := resolveRuntimePath(env, runtimeAssetDirEnv, cfg.RuntimeAssetDir, nil)
+	if err != nil {
+		return Assets{}, err
 	}
-	source, err := resolvePublishedRuntime(ctx, cacheRoot, lock, env, offline, dependencies)
+	source, err := resolvePublishedRuntime(ctx, cacheRoot, lock, assetDir, offline, dependencies.fetch)
 	if err == nil {
 		var assets Assets
 		assets, err = materializePublishedRuntime(ctx, cacheRoot, lock, spec, source, offline)
@@ -109,7 +114,7 @@ func acquireRuntimeAssetsWith(ctx context.Context, cfg Config, lock release.Runt
 			return assets, nil
 		}
 	}
-	if assetDirSet || !cfg.Source.SourceMode {
+	if assetDir != "" || !cfg.Source.SourceMode {
 		return Assets{}, err
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
@@ -118,111 +123,82 @@ func acquireRuntimeAssetsWith(ctx context.Context, cfg Config, lock release.Runt
 	if !runtimeReleaseUnavailable(err) {
 		return Assets{}, err
 	}
-	return acquireSourceRuntime(ctx, cfg, env, cacheRoot, lock, spec, dependencies, err)
+	return acquireSourceRuntime(ctx, cfg.RuntimeSourceRoot, env, cacheRoot, lock, spec, err)
 }
 
 func runtimeReleaseUnavailable(err error) bool {
 	return errors.Is(err, errReleaseUnavailable) || errors.Is(err, runtimebundle.ErrOfflineCacheMiss)
 }
 
-func resolveRuntimeCacheRoot(env []string, defaultRoot func() string) (string, error) {
-	value, found, duplicate := environmentValue(env, runtimeCacheEnv)
-	if duplicate {
-		return "", fmt.Errorf("launchpack: duplicate %s", runtimeCacheEnv)
-	}
-	if !found || value == "" {
-		value = filepath.Clean(defaultRoot())
-	}
-	if !filepath.IsAbs(value) || filepath.Clean(value) != value {
-		return "", fmt.Errorf("launchpack: %s must be an absolute clean path", runtimeCacheEnv)
-	}
-	return value, nil
-}
-
 func runtimeOffline(env []string) (bool, error) {
-	value, found, duplicate := environmentValue(env, runtimeOfflineEnv)
-	if duplicate {
-		return false, fmt.Errorf("launchpack: duplicate %s", runtimeOfflineEnv)
-	}
-	if !found || strings.TrimSpace(value) == "" {
-		return false, nil
+	value, _, err := lookupRuntimeEnv(env, runtimeOfflineEnv)
+	if err != nil {
+		return false, err
 	}
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "1", "true", "yes", "on":
 		return true, nil
-	case "0", "false", "no", "off":
+	case "", "0", "false", "no", "off":
 		return false, nil
 	default:
 		return false, fmt.Errorf("launchpack: invalid %s value %q", runtimeOfflineEnv, value)
 	}
 }
 
-func environmentValue(env []string, key string) (value string, found, duplicate bool) {
+func lookupRuntimeEnv(env []string, key string) (value string, found bool, err error) {
 	for _, entry := range env {
 		name, current, ok := strings.Cut(entry, "=")
-		if !ok || name != key {
+		matches := name == key || runtime.GOOS == "windows" && strings.EqualFold(name, key)
+		if !ok || !matches {
 			continue
 		}
 		if found {
-			return "", true, true
+			return "", false, fmt.Errorf("launchpack: duplicate %s", key)
 		}
 		value, found = current, true
 	}
-	return value, found, false
+	return value, found, nil
+}
+
+// An explicit setting overrides even a duplicated environment entry. Only the
+// cache has a default. An explicitly empty source must never select another.
+func resolveRuntimePath(env []string, key, path string, defaultPath func() string) (string, error) {
+	if path == "" {
+		value, found, err := lookupRuntimeEnv(env, key)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case value != "":
+			path = value
+		case defaultPath != nil:
+			path = filepath.Clean(defaultPath())
+		case found:
+			return "", fmt.Errorf("launchpack: %s must not be empty", key)
+		default:
+			return "", nil
+		}
+	}
+	if !isCleanAbsolutePath(path) {
+		return "", fmt.Errorf("launchpack: %s must be an absolute clean path", key)
+	}
+	return path, nil
 }
 
 func (cfg Config) runtimeEnvironment() []string {
-	env := slices.Clone(cfg.IO.Env)
-	if env == nil {
-		env = os.Environ()
+	if cfg.IO.Env == nil {
+		return os.Environ()
 	}
-	for _, item := range []struct{ key, value string }{
-		{runtimeLocalManifestEnv, cfg.RuntimeManifestPath},
-		{runtimeAssetDirEnv, cfg.RuntimeAssetDir},
-		{runtimeCacheEnv, cfg.RuntimeCacheRoot},
-	} {
-		if item.value == "" {
-			continue
-		}
-		prefix := item.key + "="
-		env = slices.DeleteFunc(env, func(entry string) bool { return strings.HasPrefix(entry, prefix) })
-		env = append(env, prefix+item.value)
-	}
-	return env
+	return cfg.IO.Env
 }
 
-func findExplicitLocalRuntimeManifest(env []string, lock release.RuntimeLock, spec release.HostRuntimeSpec) (localRuntimeSource, bool, error) {
-	path, found, duplicate := environmentValue(env, runtimeLocalManifestEnv)
-	if duplicate {
-		return localRuntimeSource{}, false, fmt.Errorf("launchpack: duplicate %s", runtimeLocalManifestEnv)
-	}
-	if !found {
+// Only an absent worktree snapshot allows loading the installed Engine/PCK.
+// Once a manifest is found, every read or verification failure is final.
+func readLocalRuntimeManifest(path string, lock release.RuntimeLock, spec release.HostRuntimeSpec, explicit bool) (localRuntimeSource, bool, error) {
+	info, err := os.Lstat(path)
+	if !explicit && errors.Is(err, os.ErrNotExist) {
 		return localRuntimeSource{}, false, nil
 	}
-	return readLocalRuntimeManifest(path, lock, spec, true)
-}
-
-func findSourceLocalRuntimeManifest(root string, lock release.RuntimeLock, spec release.HostRuntimeSpec) (localRuntimeSource, bool, error) {
-	path, err := release.LocalRuntimeManifestPath(root, lock, spec.GOOS, spec.GOARCH)
-	if err != nil {
-		return localRuntimeSource{}, false, err
-	}
-	if info, err := os.Lstat(path); err != nil {
-		if os.IsNotExist(err) {
-			return localRuntimeSource{}, false, nil
-		}
-		return localRuntimeSource{}, false, fmt.Errorf("launchpack: inspect local runtime manifest: %w", err)
-	} else if !isRegularNonSymlink(info) {
-		return localRuntimeSource{}, false, fmt.Errorf("launchpack: discovered local runtime manifest is not a regular non-symlink file: %s", path)
-	}
-	return readLocalRuntimeManifest(path, lock, spec, false)
-}
-
-func readLocalRuntimeManifest(path string, lock release.RuntimeLock, spec release.HostRuntimeSpec, strict bool) (localRuntimeSource, bool, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return localRuntimeSource{}, false, fmt.Errorf("launchpack: %s must be an absolute clean path", runtimeLocalManifestEnv)
-	}
-	info, err := os.Lstat(path)
 	if err != nil {
 		return localRuntimeSource{}, false, fmt.Errorf("launchpack: inspect local runtime manifest %q: %w", path, err)
 	}
@@ -238,7 +214,7 @@ func readLocalRuntimeManifest(path string, lock release.RuntimeLock, spec releas
 		return localRuntimeSource{}, false, err
 	}
 	validate := manifest.ValidateForVersion
-	if strict {
+	if explicit {
 		validate = manifest.ValidateForLock
 	}
 	if err := validate(lock, spec.GOOS, spec.GOARCH); err != nil {

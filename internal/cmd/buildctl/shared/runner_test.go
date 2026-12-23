@@ -29,14 +29,13 @@ import (
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/release"
+	"github.com/goplus/spx/v4/internal/webserver"
 )
 
-func TestCommandRunnerRunCommandUsesGoPathBin(t *testing.T) {
+func TestCommandRunnerUsesWorktreeBin(t *testing.T) {
 	root := t.TempDir()
-	gopath := filepath.Join(root, "gopath")
-	t.Setenv("GOPATH", gopath)
-
-	binDir := filepath.Join(gopath, "bin")
+	t.Setenv("SPX_BIN", "")
+	binDir := filepath.Join(root, ".spx", "bin")
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll returned error: %v", err)
 	}
@@ -61,7 +60,7 @@ func TestCommandRunnerRunCommandUsesGoPathBin(t *testing.T) {
 
 func TestCommandRunnerRunScriptUsesLockedGoToolchain(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(root, "gopath"))
+	t.Setenv("SPX_BIN", "")
 
 	outputPath := filepath.Join(root, "toolchain.txt")
 	scriptPath := filepath.Join(root, "capture-toolchain.sh")
@@ -85,18 +84,21 @@ func TestCommandRunnerRunScriptUsesLockedGoToolchain(t *testing.T) {
 	}
 }
 
-func TestBuildctlCommandEnvPrependsGoBinDirs(t *testing.T) {
+func TestBuildctlCommandEnvUsesExplicitBinDir(t *testing.T) {
 	root := t.TempDir()
-	gopath := filepath.Join(root, "gopath")
-	t.Setenv("GOPATH", gopath)
+	dir := filepath.Join(root, "custom bin")
+	t.Setenv("SPX_BIN", dir)
 
-	env, err := buildctlCommandEnv()
+	env, err := buildctlCommandEnv(root)
 	if err != nil {
 		t.Fatalf("buildctlCommandEnv returned error: %v", err)
 	}
 
 	pathDirs := filepath.SplitList(pathEnvValue(env))
-	wantDirs := []string{filepath.Join(gopath, "bin")}
+	if env["SPX_BIN"] != dir {
+		t.Fatalf("SPX_BIN = %q, want %q", env["SPX_BIN"], dir)
+	}
+	wantDirs := []string{dir}
 	//lint:ignore SA1019 Verify that buildctl preserves the build toolchain's priority over the inherited PATH.
 	if goRoot := runtime.GOROOT(); goRoot != "" {
 		wantDirs = append(wantDirs, filepath.Join(goRoot, "bin"))
@@ -184,26 +186,11 @@ func TestIsCommandFileForOSAllowsWindowsFilesWithoutUnixExecBit(t *testing.T) {
 }
 
 func TestCommandRunnerRunCommandReturnsEnvironmentError(t *testing.T) {
-	t.Run("missing Go executable", func(t *testing.T) {
-		root := t.TempDir()
-		t.Setenv("GOPATH", "")
-		t.Setenv("PATH", "")
-		if runtime.GOOS == "darwin" {
-			// Keep SDK resolution valid so the error comes from GOPATH discovery.
-			executable, err := os.Executable()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Setenv("SDKROOT", root)
-			t.Setenv("CC", executable)
-			t.Setenv("CXX", executable)
-			for _, name := range macOSCGOFlagVariables {
-				t.Setenv(name, "")
-			}
-		}
-		err := (CommandRunner{RepoRoot: root}).RunCommand(".", "fakecmd")
-		if !errors.Is(err, exec.ErrNotFound) || !strings.Contains(err.Error(), "resolve command environment") {
-			t.Fatalf("runCommand error = %v, want wrapped missing Go executable", err)
+	t.Run("relative SPX_BIN", func(t *testing.T) {
+		t.Setenv("SPX_BIN", "relative")
+		err := (CommandRunner{RepoRoot: t.TempDir()}).RunCommand(".", "fakecmd")
+		if err == nil || !strings.Contains(err.Error(), "resolve command environment: SPX_BIN") {
+			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 	t.Run("missing macOS SDK resolver", func(t *testing.T) {
@@ -211,7 +198,7 @@ func TestCommandRunnerRunCommandReturnsEnvironmentError(t *testing.T) {
 			t.Skip("macOS SDK resolution")
 		}
 		root := t.TempDir()
-		t.Setenv("GOPATH", filepath.Join(root, "gopath"))
+		t.Setenv("SPX_BIN", "")
 		t.Setenv("PATH", "")
 		t.Setenv("SDKROOT", filepath.Join(root, "missing.sdk"))
 		err := (CommandRunner{RepoRoot: root}).RunCommand(".", "fakecmd")
@@ -223,7 +210,7 @@ func TestCommandRunnerRunCommandReturnsEnvironmentError(t *testing.T) {
 
 func TestCommandRunnerRunCommandReturnsResolvePathError(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(root, "gopath"))
+	t.Setenv("SPX_BIN", "")
 
 	runner := CommandRunner{RepoRoot: root}
 	err := runner.RunCommand(".", "missingcmd")
@@ -307,45 +294,6 @@ exit "$EXIT_CODE"
 	}
 }
 
-func TestEnsureGoPathFromCommand(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix shell fixture")
-	}
-	binDir := t.TempDir()
-	writeExecutable(t, filepath.Join(binDir, "go"), `#!/bin/sh
-if [ "$*" != "env GOPATH" ]; then
-  exit 99
-fi
-printf '%s' "$FAKE_GOPATH"
-exit "$FAKE_EXIT"
-`)
-	t.Setenv("GOPATH", "")
-	t.Setenv("PATH", binDir)
-	for _, test := range []struct {
-		name, output, exitCode, want, wantErr string
-	}{
-		{"trim whitespace", " \t/custom/go path\n", "0", "/custom/go path", ""},
-		{"empty value", " \n", "0", "", "missing GOPATH"},
-		{"failed command", "", "7", "", "exit status 7"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Setenv("FAKE_GOPATH", test.output)
-			t.Setenv("FAKE_EXIT", test.exitCode)
-			got, err := EnsureGoPath()
-			if got != test.want {
-				t.Fatalf("EnsureGoPath() = %q, want %q", got, test.want)
-			}
-			if test.wantErr == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), test.wantErr) {
-				t.Fatalf("EnsureGoPath() error = %v, want %q", err, test.wantErr)
-			}
-		})
-	}
-}
-
 func TestCommandRunnerListDemoDirs(t *testing.T) {
 	root := t.TempDir()
 	runner := CommandRunner{RepoRoot: root}
@@ -421,7 +369,7 @@ exit "$FAKE_EXIT"
 		t.Run(test.name, func(t *testing.T) {
 			t.Setenv("FAKE_PIDS", test.output)
 			t.Setenv("FAKE_EXIT", test.exitCode)
-			err := (CommandRunner{}).StopWebServers()
+			err := (CommandRunner{}).StopWebServers(true)
 			if test.wantErr {
 				var exitErr *exec.ExitError
 				if !errors.As(err, &exitErr) || exitErr.ExitCode() != 2 {
@@ -438,7 +386,7 @@ exit "$FAKE_EXIT"
 	writeExecutable(t, filepath.Join(binDir, "powershell"), `#!/bin/sh
 case "$*" in
  *Select-Object*) printf '37\n42\n';;
- *'ProcessId = 37'*) printf 'python.exe C:\\spx\\gdspx_web_server.py';;
+ *'ProcessId = 37'*) printf 'python.exe C:\\spx\\gdspx_web_server.py %s' "$TAGS";;
  *'ProcessId = 42'*) printf 'python.exe unrelated.py';;
  *) exit 99;;
 esac
@@ -446,7 +394,20 @@ esac
 	writeExecutable(t, filepath.Join(binDir, "taskkill"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$OUTPUT\"\n")
 	t.Setenv("OUTPUT", marker)
 	t.Setenv("OS", "Windows_NT")
-	if err := (CommandRunner{}).StopWebServers(); err != nil {
+	t.Setenv("SPX_BIN", "relative")
+	if err := (CommandRunner{}).StopWebServers(false); err == nil || !strings.Contains(err.Error(), "absolute") {
+		t.Fatalf("invalid SPX_BIN: %v", err)
+	}
+	t.Setenv("SPX_BIN", "")
+	t.Setenv("TAGS", webserver.Project("demo")+" "+webserver.Worktree(binDir))
+	if err := (CommandRunner{RepoRoot: t.TempDir()}).StopWebServers(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("foreign stop signalled a process: %v", err)
+	}
+	t.Setenv("SPX_BIN", binDir)
+	if err := (CommandRunner{RepoRoot: t.TempDir()}).StopWebServers(false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(marker)
@@ -470,11 +431,11 @@ printf 'python unrelated.py'
 	t.Setenv("PATH", bin)
 	t.Setenv("OS", "")
 	t.Setenv("OUTPUT", log)
-	if err := (CommandRunner{}).StopWebServers(); err != nil {
+	if err := (CommandRunner{}).StopWebServers(true); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(log)
-	if err != nil || string(got) != "-o args= -p 37\n-o args= -p 42\n-o args= -p 99\n" {
+	if err != nil || string(got) != "-ww -o args= -p 37\n-ww -o args= -p 42\n-ww -o args= -p 99\n" {
 		t.Fatalf("verified PIDs = %q, %v", got, err)
 	}
 }
@@ -495,9 +456,8 @@ func TestVersionishComparisonAndMissingRepository(t *testing.T) {
 }
 
 func TestRunScriptRejectsUnresolvedEnvironment(t *testing.T) {
-	t.Setenv("GOPATH", "")
-	t.Setenv("PATH", t.TempDir())
-	if err := (CommandRunner{RepoRoot: t.TempDir()}).RunScript("missing.sh"); err == nil || !strings.Contains(err.Error(), "resolve script environment") {
+	t.Setenv("SPX_BIN", "relative")
+	if err := (CommandRunner{RepoRoot: t.TempDir()}).RunScript("missing.sh"); err == nil || !strings.Contains(err.Error(), "resolve command environment") {
 		t.Fatalf("script environment error = %v", err)
 	}
 }
@@ -510,7 +470,7 @@ func TestRepositoryResolutionReportsRemovedWorkingDirectory(t *testing.T) {
 	if err := os.Mkdir(working, 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GOPATH", t.TempDir())
+	t.Setenv("SPX_BIN", "")
 	t.Chdir(working)
 	if err := os.Remove(working); err != nil {
 		t.Fatal(err)
@@ -535,16 +495,16 @@ func TestRepositoryResolutionReportsRemovedWorkingDirectory(t *testing.T) {
 
 func TestParseNoArgs(t *testing.T) {
 	var output bytes.Buffer
-	if err := ParseNoArgs("doctor", "Usage: buildctl doctor", nil, &output); err != nil {
+	if err := ParseNoArgs("doctor", nil, &output); err != nil {
 		t.Fatalf("ParseNoArgs returned error: %v", err)
 	}
-	if err := ParseNoArgs("doctor", "Usage: buildctl doctor", []string{"extra"}, &output); !errors.Is(err, ErrUsage) {
+	if err := ParseNoArgs("doctor", []string{"extra"}, &output); !errors.Is(err, ErrUsage) {
 		t.Fatalf("ParseNoArgs extra argument error = %v, want ErrUsage", err)
 	}
 	if !strings.Contains(output.String(), "Usage: buildctl doctor") {
 		t.Fatalf("ParseNoArgs did not print usage: %q", output.String())
 	}
-	if err := ParseNoArgs("doctor", "Usage: buildctl doctor", []string{"--help"}, &output); !errors.Is(err, flag.ErrHelp) {
+	if err := ParseNoArgs("doctor", []string{"--help"}, &output); !errors.Is(err, flag.ErrHelp) {
 		t.Fatalf("ParseNoArgs --help error = %v, want flag.ErrHelp", err)
 	}
 }
@@ -559,40 +519,5 @@ func TestValidateOptionalPlatform(t *testing.T) {
 	}
 	if err := ValidateOptionalPlatform("plan9"); err == nil || !strings.Contains(err.Error(), "unsupported platform: plan9") {
 		t.Fatalf("ValidateOptionalPlatform(plan9) error = %v, want unsupported-platform error", err)
-	}
-}
-
-func TestResolveWebModeContract(t *testing.T) {
-	want := map[string]WebModeSpec{
-		"normal":      {ReleaseTemplate: "web.zip", CacheSuffix: "webpack.zip", ExportCommand: "exportweb", ExportZip: "spx_web.zip"},
-		"minigame":    {ReleaseTemplate: "web-minigame.zip", CacheSuffix: "webminigame.zip", ExportCommand: "exportminigame", ExportZip: "spx_web_minigame.zip"},
-		"miniprogram": {ReleaseTemplate: "web-miniprogram.zip", CacheSuffix: "webminiprogram.zip", ExportCommand: "exportminiprogram", ExportZip: "spx_web_miniprogram.zip"},
-	}
-	if len(webModes) != len(want) {
-		t.Fatalf("web modes = %v, want %v", webModes, want)
-	}
-	for mode, expected := range want {
-		t.Run(mode, func(t *testing.T) {
-			got, err := ResolveWebMode(mode)
-			if err != nil {
-				t.Fatalf("ResolveWebMode(%q) returned error: %v", mode, err)
-			}
-			if got != expected {
-				t.Fatalf("ResolveWebMode(%q) = %#v, want %#v", mode, got, expected)
-			}
-			if err := ValidateWebMode(mode); err != nil {
-				t.Fatalf("ValidateWebMode(%q) returned error: %v", mode, err)
-			}
-		})
-	}
-	for _, mode := range []string{"", "unknown"} {
-		t.Run("reject/"+mode, func(t *testing.T) {
-			if _, err := ResolveWebMode(mode); err == nil || !strings.Contains(err.Error(), "unsupported web-mode") {
-				t.Fatalf("ResolveWebMode(%q) error = %v, want unsupported-web-mode error", mode, err)
-			}
-			if err := ValidateWebMode(mode); err == nil {
-				t.Fatalf("ValidateWebMode(%q) succeeded", mode)
-			}
-		})
 	}
 }

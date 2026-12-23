@@ -22,12 +22,17 @@ import (
 	"io"
 )
 
-func ParseNoArgs(name, usage string, args []string, output io.Writer) error {
+func ParseNoArgs(name string, args []string, output io.Writer) error {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(output)
 	fs.Usage = func() {
-		fmt.Fprintln(output, usage)
+		fmt.Fprintln(output, "Usage: buildctl "+name)
 	}
+	return ParseFlags(fs, args)
+}
+
+// ParseFlags parses options for commands that accept no positional arguments.
+func ParseFlags(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

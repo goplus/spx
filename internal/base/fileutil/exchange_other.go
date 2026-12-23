@@ -1,5 +1,7 @@
+//go:build !darwin && !linux
+
 /*
- * Copyright (c) 2021 The XGo Authors (xgo.dev). All rights reserved.
+ * Copyright (c) 2026 The XGo Authors (xgo.dev). All rights reserved.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,27 +16,10 @@
  * limitations under the License.
  */
 
-package shared
+package fileutil
 
-import (
-	"fmt"
-	"os"
-	"os/exec"
-	"strings"
-)
+import "errors"
 
-func EnsureGoPath() (string, error) {
-	if goPath := os.Getenv("GOPATH"); goPath != "" {
-		return goPath, nil
-	}
-
-	output, err := exec.Command("go", "env", "GOPATH").Output()
-	if err != nil {
-		return "", err
-	}
-	goPath := strings.TrimSpace(string(output))
-	if goPath == "" {
-		return "", fmt.Errorf("missing GOPATH")
-	}
-	return goPath, nil
+func exchangeDirs(staged, final string) error {
+	return errors.ErrUnsupported
 }

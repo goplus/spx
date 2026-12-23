@@ -340,7 +340,7 @@ func TestRunCmdRejectsInvalidTargetBeforeClearing(t *testing.T) {
 func TestProjectImportTimeoutStopsTool(t *testing.T) {
 	binDir := installCommandTestTools(t, map[string]string{"godot": "exec /bin/sleep 30"})
 	t.Setenv(projectImportTimeoutEnvVar, "10ms")
-	cmd := &CmdTool{ProjectDir: t.TempDir(), CmdPath: filepath.Join(binDir, "godot")}
+	cmd := &CmdTool{ProjectDir: t.TempDir(), EditorPath: filepath.Join(binDir, "godot")}
 	start := time.Now()
 	err := cmd.importAssets()
 	if err == nil || !strings.Contains(err.Error(), "godot import timed out after 10ms") || !strings.Contains(err.Error(), projectImportTimeoutEnvVar) {
@@ -399,48 +399,37 @@ func TestSetupPaths(t *testing.T) {
 	}
 }
 
-func TestResolveAppPathSearchAndFallback(t *testing.T) {
-	for _, scenario := range []string{"working PATH binary", "failed PATH binary", "missing PATH binary", "invalid fallback"} {
-		t.Run(scenario, func(t *testing.T) {
-			name := "gdspxtest" + executableSuffix(runtime.GOOS)
-			tools := map[string]string{}
-			if scenario == "working PATH binary" {
-				tools[name] = `test "$*" = --version`
-			}
-			if scenario == "failed PATH binary" {
-				tools[name] = "exit 3"
-			}
-			binDir := installCommandTestTools(t, tools)
-			fallback := t.TempDir()
-			fallbackBinary := filepath.Join(fallback, name)
-			writeCommandTestFile(t, fallbackBinary, "fallback binary")
-			if scenario == "invalid fallback" {
-				fallback = "\x00"
-			}
-			got, err := resolveAppPath(fallback, "gdspx", "test")
-			if scenario == "invalid fallback" {
-				if err == nil {
-					t.Fatal("invalid fallback path accepted")
-				}
-				return
-			}
-			want := fallbackBinary
-			if scenario == "working PATH binary" {
-				want = filepath.Join(binDir, name)
-			}
-			if err != nil || got != want {
-				t.Fatalf("app path = %q, %v; want %q", got, err, want)
-			}
-			if scenario != "working PATH binary" {
-				if info, err := os.Stat(got); err != nil || info.Mode()&0o111 == 0 {
-					t.Fatalf("fallback binary was not made executable: %v", err)
-				}
-			}
-		})
+func TestPrepareEditorIgnoresOtherInstallations(t *testing.T) {
+	name := "gdspxtest" + executableSuffix(runtime.GOOS)
+	installCommandTestTools(t, map[string]string{name: "exit 0"})
+	bin := t.TempDir()
+	want := filepath.Join(bin, name)
+	cmd := CmdTool{BinDir: bin, Version: "test"}
+	if err := cmd.prepareEditor(); err != nil || cmd.EditorPath != want {
+		t.Fatalf("missing local engine resolved to %q, %v, want %q", cmd.EditorPath, err, want)
+	}
+
+	writeCommandTestFile(t, want, "local engine")
+	if err := cmd.prepareEditor(); err != nil || cmd.EditorPath != want {
+		t.Fatalf("engine = %q, %v, want %q", cmd.EditorPath, err, want)
+	}
+	if info, err := os.Stat(want); err != nil || info.Mode()&0o111 == 0 {
+		t.Fatalf("local engine was not made executable: %v", err)
 	}
 }
 
-func TestResolveAppPathReportsPermissionRepairFailure(t *testing.T) {
+func TestPrepareEditorRejectsDirectory(t *testing.T) {
+	cmd := CmdTool{BinDir: t.TempDir(), Version: "test"}
+	path := filepath.Join(cmd.BinDir, "gdspxtest"+executableSuffix(runtime.GOOS))
+	if err := os.Mkdir(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.prepareEditor(); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatalf("expected editor path error for %q, got %v", path, err)
+	}
+}
+
+func TestPrepareEditorReportsPermissionRepairFailure(t *testing.T) {
 	bin := t.TempDir()
 	binary := filepath.Join(bin, "gdspxtest")
 	writeCommandTestFile(t, binary, "engine")
@@ -471,7 +460,9 @@ func TestResolveAppPathReportsPermissionRepairFailure(t *testing.T) {
 		t.Fatalf("fixture must be a nonexecutable regular file: %v, %v", info, err)
 	}
 	t.Setenv("PATH", t.TempDir())
-	got, err := resolveAppPath(bin, "gdspx", "test")
+	cmd := CmdTool{BinDir: bin, Version: "test"}
+	err = cmd.prepareEditor()
+	got := cmd.EditorPath
 	pathErr, ok := errors.AsType[*os.PathError](err)
 	if got != binary || !ok || pathErr.Op != "chmod" || pathErr.Path != binary {
 		t.Fatalf("app path = %q, %v; want %q and its chmod error", got, err, binary)
@@ -524,7 +515,7 @@ func TestPrepareCommandRejectsInvalidPlatformEngineAndSession(t *testing.T) {
 			t.Setenv("PATH", t.TempDir())
 			root := t.TempDir()
 			cmd := &CmdTool{
-				Version: "test", FileSuffix: "spx", GoBinPath: filepath.Join(root, "bin"),
+				Version: "test", FileSuffix: "spx", BinDir: filepath.Join(root, "bin"),
 				Args: ExtraArgs{Path: root},
 			}
 			writeCommandTestFile(t, filepath.Join(root, "main.spx"), "")
@@ -535,8 +526,8 @@ func TestPrepareCommandRejectsInvalidPlatformEngineAndSession(t *testing.T) {
 				t.Setenv("GOARCH", "386")
 				want = "SPX requires amd64 or arm64"
 			case "invalid engine path":
-				cmd.GoBinPath = "invalid\x00path"
-				want = "requires engine to be installed"
+				cmd.BinDir = "invalid\x00path"
+				want = "inspect SPX editor"
 			case "missing target directory":
 				cmd.Args.Path = filepath.Join(root, "missing")
 				want = "failed to resolve target directory"
@@ -595,7 +586,7 @@ func TestPrepareCommandAcceptsRelativeTargetDirectory(t *testing.T) {
 				}
 			}
 			cmd := CmdTool{
-				Version: "test", FileSuffix: "spx", ProjectFS: webExportTestFS, GoBinPath: binDir,
+				Version: "test", FileSuffix: "spx", ProjectFS: webExportTestFS, BinDir: binDir,
 				Args: ExtraArgs{Path: source},
 			}
 			writeCommandTestFile(t, filepath.Join(target, "main.spx"), "")
@@ -605,8 +596,8 @@ func TestPrepareCommandAcceptsRelativeTargetDirectory(t *testing.T) {
 			}
 			project := filepath.Join(target, "project")
 			for name, paths := range map[string][2]string{
-				"engine":   {cmd.CmdPath, filepath.Join(binDir, "gdspxtest"+executableSuffix(runtime.GOOS))},
-				"runtime":  {cmd.RuntimeCmdPath, filepath.Join(binDir, "gdspxrttest"+executableSuffix(runtime.GOOS))},
+				"engine":   {cmd.EditorPath, filepath.Join(binDir, "gdspxtest"+executableSuffix(runtime.GOOS))},
+				"runtime":  {cmd.RuntimePath, filepath.Join(binDir, "gdspxrttest"+executableSuffix(runtime.GOOS))},
 				"source":   {cmd.TargetDir, target},
 				"argument": {cmd.Args.Path, target},
 				"project":  {cmd.ProjectDir, project},
@@ -664,10 +655,6 @@ func TestCommandsReportDeletedWorkingDirectory(t *testing.T) {
 	}
 	if err := cmd.setupPaths("project"); err == nil || !strings.Contains(err.Error(), "failed to resolve target directory") {
 		t.Fatalf("deleted working directory error = %v", err)
-	}
-	cmd = CmdTool{GoBinPath: "relative-runtime"}
-	if dirs := cmd.runtimeSearchDirs(); len(dirs) == 0 || dirs[0] != cmd.GoBinPath {
-		t.Fatalf("runtime search lost configured directory when cwd disappeared: %v", dirs)
 	}
 }
 
@@ -736,7 +723,7 @@ func TestImportAssetsUsesRecoveryModeWithoutBuilding(t *testing.T) {
 				bin := installCommandTestTools(t, map[string]string{
 					"godot": `printf '%s\n' "$PWD" "$@" > "$SPX_IMPORT_LOG"; exit "$SPX_IMPORT_EXIT"`,
 				})
-				cmd := &CmdTool{TargetDir: root, ProjectDir: filepath.Join(root, "project"), CmdPath: filepath.Join(bin, "godot"), Args: ExtraArgs{CmdName: "build"}}
+				cmd := &CmdTool{TargetDir: root, ProjectDir: filepath.Join(root, "project"), EditorPath: filepath.Join(bin, "godot"), Args: ExtraArgs{CmdName: "build"}}
 				source := filepath.Join(cmd.ProjectDir, "go", "ios_fixture.go")
 				writeCommandTestFile(t, source, "unchanged")
 				if cached {

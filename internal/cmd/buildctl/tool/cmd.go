@@ -25,47 +25,56 @@ import (
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 )
 
-var osStderr = os.Stderr
-
-var errUsage = shared.ErrUsage
-
 type InstallConfig struct {
 	Web            bool
+	ReuseBridge    bool
 	NoEmbedRuntime bool
 }
 
 func Run(args []string) error {
 	if len(args) == 0 {
 		printToolUsage()
-		return errUsage
+		return shared.ErrUsage
 	}
 
-	switch args[0] {
-	case "clean-assets":
-		return runToolCleanAssets(args[1:])
+	name, args := args[0], args[1:]
+	var run func() error
+	switch name {
 	case "install":
-		return runToolInstall(args[1:])
-	case "setup-emsdk":
-		return runToolSetupEMSDK(args[1:])
-	case "setup-jdk":
-		return runToolSetupJDK(args[1:])
+		return runToolInstall(args)
 	case "setup-ndk":
-		return runToolSetupNDK(args[1:])
-	case "setup-scons":
-		return runToolSetupSCons(args[1:])
+		return runToolSetupNDK(args)
 	case "help", "-h", "--help":
 		printToolUsage()
 		return nil
+	case "clean-assets":
+		run = cleanAssets
+	case "setup-emsdk":
+		run = SetupEMSDK
+	case "setup-jdk":
+		run = SetupJDK
+	case "setup-scons":
+		run = setupSCons
 	default:
 		printToolUsage()
-		return fmt.Errorf("unknown tool command %q", args[0])
+		return fmt.Errorf("unknown tool command %q", name)
 	}
+	if err := shared.ParseNoArgs("tool "+name, args, os.Stderr); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	return run()
 }
 
 func InstallTools(cfg InstallConfig, runner shared.ScriptRunner) error {
 	var args []string
 	if cfg.Web {
 		args = append(args, "--web")
+	}
+	if cfg.ReuseBridge {
+		args = append(args, "--reuse-bridge")
 	}
 	if cfg.NoEmbedRuntime {
 		args = append(args, "--no-embed-runtime")
@@ -74,25 +83,23 @@ func InstallTools(cfg InstallConfig, runner shared.ScriptRunner) error {
 }
 
 func printToolUsage() {
-	fmt.Fprintln(osStderr, "Usage: buildctl tool <clean-assets|install|setup-emsdk|setup-jdk|setup-ndk|setup-scons> [options]")
-	fmt.Fprintln(osStderr)
-	fmt.Fprintln(osStderr, "Commands:")
-	fmt.Fprintln(osStderr, "  clean-assets Remove installed SPX/Godot runtime assets from GOPATH/bin")
-	fmt.Fprintln(osStderr, "  install     Build and install spx tooling with embedded runtime by default")
-	fmt.Fprintln(osStderr, "  setup-emsdk Install or activate the pinned Emscripten SDK")
-	fmt.Fprintln(osStderr, "  setup-jdk   Install or verify the runtime-lock JDK")
-	fmt.Fprintln(osStderr, "  setup-ndk   Download and install Android NDK")
-	fmt.Fprintln(osStderr, "  setup-scons Install the pinned SCons version")
+	fmt.Fprintln(os.Stderr, `Usage: buildctl tool <clean-assets|install|setup-emsdk|setup-jdk|setup-ndk|setup-scons> [options]
+
+Commands:
+  clean-assets Remove installed SPX/Godot runtime assets from this worktree
+  install     Build and install spx tooling with embedded runtime by default
+  setup-emsdk Install or activate the pinned Emscripten SDK
+  setup-jdk   Install or verify the runtime-lock JDK
+  setup-ndk   Download and install Android NDK
+  setup-scons Install the pinned SCons version`)
 }
 
-func runToolCleanAssets(args []string) error {
-	if err := shared.ParseNoArgs("tool clean-assets", "Usage: buildctl tool clean-assets", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
+func cleanAssets() error {
+	dir, err := shared.CurrentBinDir()
+	if err != nil {
 		return err
 	}
-	return cleanInstalledAssets()
+	return cleanInstalledAssets(dir)
 }
 
 func runToolInstall(args []string) error {
@@ -117,19 +124,14 @@ func parseToolInstallArgs(args []string) (InstallConfig, error) {
 	cfg := InstallConfig{}
 
 	fs := flag.NewFlagSet("tool install", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
 	fs.BoolVar(&cfg.Web, "web", false, "build web tooling and install ispx web runtime")
 	fs.BoolVar(&cfg.NoEmbedRuntime, "no-embed-runtime", false, "build spx without embedded desktop runtime assets")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl tool install [--web] [--no-embed-runtime]")
+		fmt.Fprintln(os.Stderr, "Usage: buildctl tool install [--web] [--no-embed-runtime]")
 	}
 
-	if err := fs.Parse(args); err != nil {
+	if err := shared.ParseFlags(fs, args); err != nil {
 		return InstallConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return InstallConfig{}, errUsage
 	}
 	return cfg, nil
 }
@@ -143,34 +145,4 @@ func runToolSetupNDK(args []string) error {
 		return err
 	}
 	return setupAndroidNDK(cfg)
-}
-
-func runToolSetupSCons(args []string) error {
-	if err := shared.ParseNoArgs("tool setup-scons", "Usage: buildctl tool setup-scons", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	return setupSCons()
-}
-
-func runToolSetupJDK(args []string) error {
-	if err := shared.ParseNoArgs("tool setup-jdk", "Usage: buildctl tool setup-jdk", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	return SetupJDK()
-}
-
-func runToolSetupEMSDK(args []string) error {
-	if err := shared.ParseNoArgs("tool setup-emsdk", "Usage: buildctl tool setup-emsdk", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	return SetupEMSDK()
 }

@@ -17,49 +17,22 @@
 package launchpack
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"path/filepath"
-	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/release"
 )
 
-func acquireSourceRuntime(ctx context.Context, cfg Config, env []string, cacheRoot string, lock release.RuntimeLock, spec release.HostRuntimeSpec, dependencies runtimeAssetDependencies, publishedErr error) (Assets, error) {
+func acquireSourceRuntime(ctx context.Context, root string, env []string, cacheRoot string, lock release.RuntimeLock, spec release.HostRuntimeSpec, publishedErr error) (Assets, error) {
 	if err := ctx.Err(); err != nil {
 		return Assets{}, err
 	}
-	root := cfg.RuntimeSourceRoot
-	if root == "" {
-		return Assets{}, sourceRuntimeError(root, publishedErr, errors.New("SPX source root is unavailable"))
-	}
-	local, found, err := findSourceLocalRuntimeManifest(root, lock, spec)
+	local, err := resolveSourceRuntime(root, env, lock, spec)
 	if err != nil {
 		return Assets{}, sourceRuntimeError(root, publishedErr, err)
-	}
-	if !found {
-		if dependencies.goBin == nil {
-			return Assets{}, sourceRuntimeError(root, publishedErr, errors.New("cannot resolve Go bin: resolver is unavailable"))
-		}
-		bin, err := dependencies.goBin(ctx, cfg, env)
-		if err != nil {
-			return Assets{}, sourceRuntimeError(root, publishedErr, err)
-		}
-		// The bridge is built from the selected source graph, so the source-mode
-		// fallback consumes only the co-located Engine/PCK from this installation.
-		enginePath, packPath := filepath.Join(bin, spec.RuntimeName), filepath.Join(bin, spec.PackName)
-		manifest, err := release.NewLocalRuntimeManifest(lock, spec.GOOS, spec.GOARCH, enginePath, packPath)
-		if err != nil {
-			return Assets{}, sourceRuntimeError(root, publishedErr, fmt.Errorf("inspect %s: %w", bin, err))
-		}
-		data, err := manifest.JSON()
-		if err != nil {
-			return Assets{}, sourceRuntimeError(root, publishedErr, err)
-		}
-		local = localRuntimeSource{manifest: manifest, bytes: data, enginePath: enginePath, packPath: packPath}
 	}
 	assets, err := materializeLocalRuntime(ctx, cacheRoot, lock, spec, local)
 	if err != nil {
@@ -68,31 +41,41 @@ func acquireSourceRuntime(ctx context.Context, cfg Config, env []string, cacheRo
 	return assets, nil
 }
 
-func resolveGoBin(ctx context.Context, cfg Config, env []string) (string, error) {
-	if cfg.GoCommand == "" {
-		return "", errors.New("cannot resolve Go bin: Go command is unavailable")
+func resolveSourceRuntime(root string, env []string, lock release.RuntimeLock, spec release.HostRuntimeSpec) (localRuntimeSource, error) {
+	if root == "" {
+		return localRuntimeSource{}, errors.New("SPX source root is unavailable")
 	}
-	command := exec.CommandContext(ctx, cfg.GoCommand, "env", "GOPATH")
-	command.Dir = cfg.WorkDir
-	command.Env = hostGoEnv(env, cfg.GoWork, false)
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	output, err := command.Output()
+	if !isCleanAbsolutePath(root) {
+		return localRuntimeSource{}, fmt.Errorf("SPX source root must be absolute and clean: %q", root)
+	}
+	override, _, err := lookupRuntimeEnv(env, "SPX_BIN")
 	if err != nil {
-		if message := strings.TrimSpace(stderr.String()); message != "" {
-			return "", fmt.Errorf("resolve Go bin: %w: %s", err, message)
-		}
-		return "", fmt.Errorf("resolve Go bin: %w", err)
+		return localRuntimeSource{}, err
 	}
-	paths := filepath.SplitList(strings.TrimSpace(string(output)))
-	if len(paths) == 0 || paths[0] == "" {
-		return "", errors.New("cannot resolve Go bin: Go environment has no GOPATH")
+	binDir, err := spxpath.BinDir(root, override)
+	if err != nil {
+		return localRuntimeSource{}, err
 	}
-	bin := filepath.Join(paths[0], "bin")
-	if !filepath.IsAbs(bin) || filepath.Clean(bin) != bin {
-		return "", fmt.Errorf("cannot resolve Go bin: expected an absolute clean path, got %q", bin)
+	path, err := release.LocalRuntimeManifestPath(binDir, lock, spec.GOOS, spec.GOARCH)
+	if err != nil {
+		return localRuntimeSource{}, err
 	}
-	return bin, nil
+	if local, found, err := readLocalRuntimeManifest(path, lock, spec, false); err != nil || found {
+		return local, err
+	}
+
+	// The selected source graph supplies the bridge. Take the Engine and PCK
+	// together from this installation when no verified snapshot is available.
+	enginePath, packPath := filepath.Join(binDir, spec.RuntimeName), filepath.Join(binDir, spec.PackName)
+	manifest, err := release.NewLocalRuntimeManifest(lock, spec.GOOS, spec.GOARCH, enginePath, packPath)
+	if err != nil {
+		return localRuntimeSource{}, fmt.Errorf("inspect %s: %w", binDir, err)
+	}
+	data, err := manifest.JSON()
+	if err != nil {
+		return localRuntimeSource{}, err
+	}
+	return localRuntimeSource{manifest: manifest, bytes: data, enginePath: enginePath, packPath: packPath}, nil
 }
 
 func sourceRuntimeError(root string, publishedErr, localErr error) error {

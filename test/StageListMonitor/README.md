@@ -20,7 +20,7 @@ widget `show` / `hide` methods to control visibility.
 After building the matching engine and Go bindings, run from the repository root:
 
 ```sh
-go run ./cmd/spx rune --path ./test/StageListMonitor
+./.spx/bin/spx rune --path ./test/StageListMonitor
 ```
 
 The example includes 10,007 items and an empty list. Scroll to the middle, then

@@ -18,10 +18,23 @@ package command
 
 import (
 	"flag"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 )
+
+func TestPreviewArgumentsRoundTrip(t *testing.T) {
+	setTestCommandLine(t, "spx", "runweb", "my game", "--port=8060", "--no-browser")
+	cmd := &CmdTool{}
+	if err := cmd.parseCommandLineArgs(cmd.initializeFlags()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--path", "my game", "--port=8060", "--no-browser"}
+	if got := cmd.Args.RuntimeArgs(); !slices.Equal(got, want) {
+		t.Fatalf("preview arguments = %q, want %q", got, want)
+	}
+}
 
 func TestInitializeFlagsDefaults(t *testing.T) {
 	setTestCommandLine(t, "spx", "run")
@@ -34,7 +47,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 		t.Fatal("help defaults to true")
 	}
 	defaults := map[string]any{
-		"h": false, "serveraddr": "", "path": ".", "controller": "",
+		"h": false, "help": false, "port": "", "no-browser": false, "serveraddr": "", "path": "", "controller": "",
 		"servermode": false, "headless": false, "arch": "", "onlys": false,
 		"onlyc": false, "tags": "", "target": "esp32", "nomap": false,
 		"install": false, "debugweb": false, "fullscreen": false,
@@ -48,7 +61,7 @@ func TestInitializeFlagsDefaults(t *testing.T) {
 			t.Errorf("unexpected flag %q", f.Name)
 			return
 		}
-		if got := f.Value.(flag.Getter).Get(); got != want {
+		if got := f.Value.String(); got != fmt.Sprint(want) {
 			t.Errorf("%s default = %#v, want %#v", f.Name, got, want)
 		}
 		if got := f.Value.String(); got != f.DefValue {
@@ -98,7 +111,7 @@ func TestParseFlagsPreservesExplicitValues(t *testing.T) {
 	if got := flag.Args(); !slices.Equal(got, []string{"positional", "-path=not-a-flag"}) {
 		t.Fatalf("remaining arguments = %q", got)
 	}
-	if got := cmd.Args.String(); !slices.Equal(got, []string{
+	if got := cmd.Args.RuntimeArgs(); !slices.Equal(got, []string{
 		"-serveraddr", "host:42", "-servermode", "-controller", "Player",
 		"--headless", "--nomap", "--debugweb", "--fullscreen",
 	}) {
@@ -127,10 +140,10 @@ func TestLauncherExplicitEmptyDefaults(t *testing.T) {
 
 func TestExtraArgsZeroValue(t *testing.T) {
 	cmd := &CmdTool{}
-	if got := cmd.Args.String(); got != nil {
+	if got := cmd.Args.RuntimeArgs(); got != nil {
 		t.Fatalf("zero runtime arguments = %q, want nil", got)
 	}
-	if got := cmd.Args.withBuildTags(); got != nil {
+	if got := cmd.Args.WithBuildTags(); got != nil {
 		t.Fatalf("zero tags = %q", got)
 	}
 	if err := validateBuildLauncherArgs(cmd.Args); err != nil {

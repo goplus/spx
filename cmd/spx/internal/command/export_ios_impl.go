@@ -150,10 +150,10 @@ func (cmd *CmdTool) prepareIosOutput(exportProjectOnly bool) (iosExportOutput, e
 }
 
 func (cmd *CmdTool) validateIosExportInputs() error {
-	if _, err := os.Stat(cmd.CmdPath); os.IsNotExist(err) {
-		return fmt.Errorf("godot binary not found at %s", cmd.CmdPath)
+	if _, err := os.Stat(cmd.EditorPath); os.IsNotExist(err) {
+		return fmt.Errorf("godot binary not found at %s", cmd.EditorPath)
 	}
-	logInfof("Found Godot binary at: %s", cmd.CmdPath)
+	logInfof("Found Godot binary at: %s", cmd.EditorPath)
 
 	projectFilePath := filepath.Join(cmd.ProjectDir, "project.godot")
 	if _, err := os.Stat(projectFilePath); os.IsNotExist(err) {
@@ -229,11 +229,11 @@ func (cmd *CmdTool) isIosExportProjectOnly() (bool, error) {
 func (cmd *CmdTool) exportIos(output iosExportOutput, exportProjectOnly bool) error {
 	logInfof("Exporting Godot project for iOS")
 	logInfof("Export command: %s --headless --path %s --export-debug %s %s",
-		cmd.CmdPath, cmd.ProjectDir, iosExportPresetName, output.ipaPath)
+		cmd.EditorPath, cmd.ProjectDir, iosExportPresetName, output.ipaPath)
 
 	if err := util.ExecCommand(
 		util.CommandOptions{},
-		cmd.CmdPath, "--headless", "--path", cmd.ProjectDir, "--export-debug", iosExportPresetName, output.ipaPath,
+		cmd.EditorPath, "--headless", "--path", cmd.ProjectDir, "--export-debug", iosExportPresetName, output.ipaPath,
 	); err != nil {
 		return fmt.Errorf("failed to export iOS build: %w", err)
 	}
@@ -382,88 +382,8 @@ func (cmd *CmdTool) buildIosArchives(paths iosLibraryPaths, sdkPaths iosSDKPaths
 }
 
 func parseIosExportProjectOnly(content []byte) bool {
-	presetNames := make(map[string]string)
-	projectOnlyValues := make(map[string]string)
-	seenPresets := make(map[string]bool)
-	var presetOrder []string
-	var currentPreset string
-	var currentOptions bool
-
-	for _, line := range strings.Split(string(content), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			preset, options, ok := parseExportPresetSection(line)
-			if !ok {
-				currentPreset = ""
-				currentOptions = false
-				continue
-			}
-			currentPreset = preset
-			currentOptions = options
-			if !options && !seenPresets[preset] {
-				seenPresets[preset] = true
-				presetOrder = append(presetOrder, preset)
-			}
-			continue
-		}
-
-		key, value, ok := parseExportPresetAssignment(line)
-		if !ok || currentPreset == "" {
-			continue
-		}
-		value = strings.Trim(value, "\"")
-
-		if currentOptions {
-			if key == iosExportProjectOnlyKey {
-				projectOnlyValues[currentPreset] = value
-			}
-			continue
-		}
-		if key == "name" {
-			presetNames[currentPreset] = value
-		}
-	}
-
-	for _, preset := range presetOrder {
-		if presetNames[preset] != iosExportPresetName {
-			continue
-		}
-		return strings.EqualFold(projectOnlyValues[preset], "true")
-	}
-	return false
-}
-
-func parseExportPresetSection(line string) (preset string, options bool, ok bool) {
-	if !strings.HasPrefix(line, "[") || !strings.HasSuffix(line, "]") {
-		return "", false, false
-	}
-
-	section := strings.TrimSpace(line[1 : len(line)-1])
-	if !strings.HasPrefix(section, "preset.") {
-		return "", false, false
-	}
-
-	preset = strings.TrimPrefix(section, "preset.")
-	if strings.HasSuffix(preset, ".options") {
-		preset = strings.TrimSuffix(preset, ".options")
-		options = true
-	}
-	if preset == "" || strings.Contains(preset, ".") {
-		return "", false, false
-	}
-	return preset, options, true
-}
-
-func parseExportPresetAssignment(line string) (key string, value string, ok bool) {
-	parts := strings.SplitN(line, "=", 2)
-	if len(parts) != 2 {
-		return "", "", false
-	}
-	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), true
+	option, ok := findExportPresetOption(string(content), iosExportPresetName, iosExportProjectOnlyKey)
+	return ok && strings.EqualFold(strings.Trim(option.value, `"`), "true")
 }
 
 func validateIosExportOutput(output iosExportOutput, exportProjectOnly bool) error {

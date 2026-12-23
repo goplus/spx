@@ -58,7 +58,7 @@ func TestExportPackUsesPackOnlyExport(t *testing.T) {
 	for _, tt := range []struct{ goos, platform string }{{goosDarwin, "Mac"}, {goosLinux, "Linux"}, {goosWindows, "Win"}} {
 		t.Run(tt.goos, func(t *testing.T) {
 			projectDir := t.TempDir()
-			cmd := &CmdTool{ProjectDir: projectDir, CmdPath: "godot"}
+			cmd := &CmdTool{ProjectDir: projectDir, EditorPath: "godot"}
 			calls := 0
 			targetPath := filepath.Join(projectDir, ".builds", "pc", "gdexport.pck")
 			err := cmd.exportPack(tt.goos, func(dir, name string, args ...string) error {
@@ -89,10 +89,9 @@ func TestResourceExportsDoNotPrepareOrBuildGoProject(t *testing.T) {
 			}
 			logPath := filepath.Join(root, "commands.log")
 			t.Setenv("SPX_RESOURCE_TEST_LOG", logPath)
-			t.Setenv("GOPATH", filepath.Join(root, "gopath"))
 			t.Setenv(projectImportTimeoutEnvVar, "0")
 			// The isolated PATH contains only Godot, so Go build tools are unavailable.
-			installCommandTestTools(t, map[string]string{
+			bin := installCommandTestTools(t, map[string]string{
 				"gdspxtest": `if [ "$1" = --version ]; then exit 0; fi
 case " $* " in
     *" --recovery-mode "*) ;;
@@ -105,7 +104,11 @@ case " $* " in
 esac
 `,
 			})
-			setTestCommandLine(t, "spx", command, "--path", project)
+			t.Setenv("SPX_BIN", bin)
+			if command == "exporttemplateweb" {
+				writeCommandTestFile(t, filepath.Join(bin, "gdspxtest_webminigame.zip"), "template")
+			}
+			setTestCommandLine(t, "spx", command, "--path", project, "--mode=minigame")
 			cmd := &CmdTool{}
 			if err := cmd.RunCmd("spx", ".spx", "test", webExportTestFS, "template/project", "project"); err != nil {
 				t.Fatal(err)
@@ -128,14 +131,14 @@ esac
 
 func TestResourceExportStopsOnPreparationFailure(t *testing.T) {
 	for _, tc := range []struct{ name, blocked, want string }{
-		{"engine path", "bin", "requires engine to be installed"},
+		{"engine path", "bin", "inspect SPX editor"},
 		{"resource destination", "project", "prepare resource template files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeCommandTestFile(t, filepath.Join(root, tc.blocked), "occupied")
 			cmd := &CmdTool{
-				Version: "pack-fixture", GoBinPath: filepath.Join(root, "bin"),
+				Version: "pack-fixture", BinDir: filepath.Join(root, "bin"),
 				TargetDir: root, ProjectDir: filepath.Join(root, "project"), ProjectFS: webExportTestFS,
 			}
 			if err := cmd.setupResourceEnv("template/project"); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -147,7 +150,7 @@ func TestResourceExportStopsOnPreparationFailure(t *testing.T) {
 
 func TestExportPackRejectsUnsupportedPlatformBeforeRunning(t *testing.T) {
 	called := false
-	cmd := &CmdTool{ProjectDir: t.TempDir(), CmdPath: "godot"}
+	cmd := &CmdTool{ProjectDir: t.TempDir(), EditorPath: "godot"}
 	err := cmd.exportPack("plan9", func(string, string, ...string) error { called = true; return nil })
 	if err == nil || called {
 		t.Fatalf("unsupported export = %v, command called = %v", err, called)
@@ -476,13 +479,7 @@ func TestRunCmdMobileExportsBuildOnce(t *testing.T) {
 				}
 				t.Run(fmt.Sprintf("%s/cached=%t/%s", platform.command, cached, tt.name), func(t *testing.T) {
 					cmd, logPath := newMobileExportFixture(t)
-					binDir := filepath.Dir(cmd.CmdPath)
-					// RunCmd resolves the engine from GOPATH/bin, not PATH.
-					gopath := t.TempDir()
-					if err := os.Symlink(binDir, filepath.Join(gopath, "bin")); err != nil {
-						t.Fatal(err)
-					}
-					t.Setenv("GOPATH", gopath)
+					t.Setenv("SPX_BIN", filepath.Dir(cmd.EditorPath))
 					t.Setenv("GODEBUG", "")
 					t.Setenv(projectImportTimeoutEnvVar, "0")
 					t.Setenv("SPX_MOBILE_FAIL", tt.failure)
@@ -535,7 +532,7 @@ func TestMobileExportStopsBeforeGodotOnSetupFailure(t *testing.T) {
 					writeCommandTestFile(t, filepath.Join(cmd.ProjectDir, ".builds"), "keep")
 					want = "create"
 				case "godot":
-					cmd.CmdPath = filepath.Join(cmd.ProjectDir, "missing-godot")
+					cmd.EditorPath = filepath.Join(cmd.ProjectDir, "missing-godot")
 					want = "godot binary not found"
 				case "project":
 					if err := os.Remove(filepath.Join(cmd.ProjectDir, "project.godot")); err != nil {
@@ -600,7 +597,7 @@ func TestAndroidDeviceChecksBeforeInstallation(t *testing.T) {
 			var want string
 			switch scenario {
 			case "missing adb":
-				if err := os.Remove(filepath.Join(filepath.Dir(cmd.CmdPath), "adb")); err != nil {
+				if err := os.Remove(filepath.Join(filepath.Dir(cmd.EditorPath), "adb")); err != nil {
 					t.Fatal(err)
 				}
 				want = "adb command not found"
@@ -631,7 +628,7 @@ func TestExportBuildInvokesRequestedPlatform(t *testing.T) {
 				script += "\nexit 23"
 			}
 			binDir := installCommandTestTools(t, map[string]string{"godot": script})
-			cmd := &CmdTool{ProjectDir: t.TempDir(), CmdPath: filepath.Join(binDir, "godot")}
+			cmd := &CmdTool{ProjectDir: t.TempDir(), EditorPath: filepath.Join(binDir, "godot")}
 			err := cmd.ExportBuild("Custom Platform")
 			if (err != nil) != fail {
 				t.Fatalf("platform export error = %v, want failure %v", err, fail)
@@ -752,8 +749,8 @@ esac
 	arch := runtime.GOARCH
 	cmd := &CmdTool{
 		TargetDir: root, ProjectDir: filepath.Join(root, "project"),
-		GoDir:   filepath.Join(root, "project", "go"),
-		CmdPath: filepath.Join(binDir, "godot"), Args: ExtraArgs{Arch: arch},
+		GoDir:      filepath.Join(root, "project", "go"),
+		EditorPath: filepath.Join(binDir, "godot"), Args: ExtraArgs{Arch: arch},
 	}
 	writeCommandTestFile(t, filepath.Join(root, "assets", "index.json"), "{}")
 	writeCommandTestFile(t, filepath.Join(cmd.ProjectDir, "project.godot"), "[application]\n")

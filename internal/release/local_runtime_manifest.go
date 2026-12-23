@@ -28,6 +28,9 @@ import (
 
 const localRuntimeManifestSchema = "spx-local-engine/v1"
 
+// LocalRuntimeDirName holds verified source-mode snapshots under the installation.
+const LocalRuntimeDirName = ".spx-runtime"
+
 // LocalRuntimeFile declares one local Engine/PCK output.
 type LocalRuntimeFile struct {
 	Name   string `json:"name"`
@@ -60,17 +63,16 @@ func ParseLocalRuntimeManifest(data []byte) (LocalRuntimeManifest, error) {
 	return manifest, nil
 }
 
-// LocalRuntimeManifestPath returns the deterministic source-mode manifest
-// location for one locked host runtime.
-func LocalRuntimeManifestPath(repoRoot string, lock RuntimeLock, goos, goarch string) (string, error) {
-	if repoRoot == "" || !filepath.IsAbs(repoRoot) || filepath.Clean(repoRoot) != repoRoot {
-		return "", fmt.Errorf("release: local runtime repository root must be absolute and clean: %q", repoRoot)
+// LocalRuntimeManifestPath locates the verified snapshot for one installation.
+func LocalRuntimeManifestPath(binDir string, lock RuntimeLock, goos, goarch string) (string, error) {
+	if !filepath.IsAbs(binDir) || filepath.Clean(binDir) != binDir {
+		return "", fmt.Errorf("release: local runtime bin directory must be absolute and clean: %q", binDir)
 	}
 	spec, err := HostRuntimeSpecFor(lock, goos, goarch)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(repoRoot, ".spx", "runtime", lock.RuntimeVersion, spec.GOOS+"-"+spec.GOARCH, "engine-manifest.json"), nil
+	return filepath.Join(binDir, LocalRuntimeDirName, lock.RuntimeVersion, spec.GOOS+"-"+spec.GOARCH, "engine-manifest.json"), nil
 }
 
 // Validate checks the manifest's local structure and file declarations.
@@ -96,36 +98,31 @@ func (m LocalRuntimeManifest) Validate() error {
 	if err := validateLocalRuntimeFile("engine", m.Engine); err != nil {
 		return err
 	}
-	if err := validateLocalRuntimeFile("pack", m.Pack); err != nil {
-		return err
-	}
-	return nil
+	return validateLocalRuntimeFile("pack", m.Pack)
 }
 
 // ValidateForLock verifies the local manifest against the complete lock.
 func (m LocalRuntimeManifest) ValidateForLock(lock RuntimeLock, goos, goarch string) error {
-	if err := lock.Validate(); err != nil {
+	if err := m.ValidateForVersion(lock, goos, goarch); err != nil {
 		return err
 	}
-	if err := m.Validate(); err != nil {
-		return err
+	if m.RuntimeABI != lock.RuntimeABI {
+		return fmt.Errorf("release: local runtime identity does not match lock")
 	}
 	lockSHA, err := lock.SHA256()
 	if err != nil {
 		return err
 	}
-	if m.RuntimeVersion != lock.RuntimeVersion || m.RuntimeABI != lock.RuntimeABI {
-		return fmt.Errorf("release: local runtime identity does not match lock")
-	}
 	if m.LockSHA256 != lockSHA {
 		return fmt.Errorf("release: local runtime lock SHA-256 %q does not match %q", m.LockSHA256, lockSHA)
 	}
-	return m.validateVersionAndTarget(lock, goos, goarch)
+	return nil
 }
 
 // ValidateForVersion verifies a source-mode runtime by version and target.
 func (m LocalRuntimeManifest) ValidateForVersion(lock RuntimeLock, goos, goarch string) error {
-	if err := lock.Validate(); err != nil {
+	spec, err := HostRuntimeSpecFor(lock, goos, goarch)
+	if err != nil {
 		return err
 	}
 	if err := m.Validate(); err != nil {
@@ -134,7 +131,13 @@ func (m LocalRuntimeManifest) ValidateForVersion(lock RuntimeLock, goos, goarch 
 	if m.RuntimeVersion != lock.RuntimeVersion {
 		return fmt.Errorf("release: local runtime version %q does not match %q", m.RuntimeVersion, lock.RuntimeVersion)
 	}
-	return m.validateVersionAndTarget(lock, goos, goarch)
+	if m.GOOS != goos || m.GOARCH != goarch {
+		return fmt.Errorf("release: local runtime target %s/%s does not match host %s/%s", m.GOOS, m.GOARCH, goos, goarch)
+	}
+	if m.Engine.Name != localRuntimeObjectName(spec.RuntimeName, m.Engine.SHA256) || m.Pack.Name != localRuntimeObjectName(spec.PackName, m.Pack.SHA256) {
+		return fmt.Errorf("release: local runtime file names do not match locked host runtime")
+	}
+	return nil
 }
 
 // JSON returns the canonical local manifest representation.
@@ -147,20 +150,6 @@ func (m LocalRuntimeManifest) JSON() ([]byte, error) {
 		return nil, fmt.Errorf("encode local runtime manifest: %w", err)
 	}
 	return append(data, '\n'), nil
-}
-
-func (m LocalRuntimeManifest) validateVersionAndTarget(lock RuntimeLock, goos, goarch string) error {
-	if m.GOOS != goos || m.GOARCH != goarch {
-		return fmt.Errorf("release: local runtime target %s/%s does not match host %s/%s", m.GOOS, m.GOARCH, goos, goarch)
-	}
-	spec, err := HostRuntimeSpecFor(lock, goos, goarch)
-	if err != nil {
-		return err
-	}
-	if m.Engine.Name != localRuntimeObjectName(spec.RuntimeName, m.Engine.SHA256) || m.Pack.Name != localRuntimeObjectName(spec.PackName, m.Pack.SHA256) {
-		return fmt.Errorf("release: local runtime file names do not match locked host runtime")
-	}
-	return nil
 }
 
 func validateLocalRuntimeFile(label string, file LocalRuntimeFile) error {

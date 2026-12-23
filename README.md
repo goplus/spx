@@ -9,10 +9,10 @@ spx - A Scratch Compatible 2D Game Engine
 
 ## How to build
 
-Install Git, Make, Go, and the XGo CLI. Keep `$GOPATH/bin` on `PATH`; Windows
+Install Git, Make, Go, and the XGo CLI. Keep `xgo` on `PATH`. Windows
 users should run the commands below from Git Bash and install
-[`mingw-w64`](https://www.mingw-w64.org/). The authoritative Go, XGo, SCons,
-EMSDK, NDK, and JDK versions live in
+[`mingw-w64`](https://www.mingw-w64.org/). Web previews require Python 3.
+The pinned Go, XGo, SCons, EMSDK, NDK, and JDK versions live in
 [`internal/release/runtime.lock.json`](internal/release/runtime.lock.json).
 `buildctl` selects the locked Go toolchain and installs build-only tools such
 as SCons when they are needed.
@@ -21,26 +21,49 @@ as SCons when they are needed.
 git clone https://github.com/goplus/spx.git
 cd spx
 
-# Download the locked published host runtime and install the spx command.
-make setup
-make doctor
-
-# Discover and run repository demos.
+# Install the CLI and desktop runtime in this worktree.
+make install
 make list-demos
-make runnative DEMO_INDEX=1
-# Or run the Web target.
+make run DEMO_INDEX=1
+
+# The first preview prepares any missing Web components.
 make runweb DEMO_INDEX=1
+make stop
 ```
 
-Use `make help` for the supported entry points. To build the editor and all
-runtime assets from local Godot source instead of downloading them:
+Run `make install` again to update changed components in `.spx/bin`. Use
+`make install WEB=1` to prepare both desktop and Web up front, or
+`make setup-web` for Web only. Use `make setup` for the published host editor
+and runtime.
+
+`make install` also registers this worktree with a shared `spx` launcher.
+The first install creates the launcher in Go's bin directory. Later installs
+reuse it. Put that directory first on `PATH` to use `spx` from anywhere.
+If a standalone `spx` already exists there, the installer warns and keeps it.
+You can still use the Make targets or run `./.spx/bin/spx` directly.
 
 ```sh
-GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
+spx which
+spx doctor
+cd tutorial/00-Hello
+spx runweb
+spx stopweb
 ```
 
-To run an existing game locally, use `spx runnative --path /path/to/game`.
-For the Web target, use `spx runweb --path /path/to/game`.
+By default, the launcher checks the game's worktree first, then the current
+directory. Elsewhere it uses the first registered worktree. Run `spx use` in
+another registered worktree to change that default.
+
+For games inside or outside the checkout, `spx runweb` prepares missing Web
+components only in the selected worktree's `.spx/bin`. For a custom `SPX_BIN`,
+run `make install WEB=1` explicitly.
+
+Web previews select ports automatically. Use
+`spx runweb --port 8107 --no-browser` for a fixed port without opening a tab.
+
+See the [Make guide](docs/en/dev/engine/cmd_make.md) for installation options.
+Run `make help` to list targets. To build the full stack from Godot source,
+run `GODOT_SRC=/absolute/path/to/godot make dev MODE=normal` at the repository root.
 
 ## Project authoring skill
 
@@ -196,7 +219,7 @@ var (
 )
 ```
 
-`gid` is the only variable declared in this file. It starts at zero and supplies IDs for cloned `Calf` sprites. The `Arrow` and `Calf` sprites have their own `.spx` files and are listed in [assets/index.json](tutorial/03-Clone/assets/index.json). This project does not need explicit sprite declarations or a `run` call in `main.spx`; run it locally with `spx runnative --path tutorial/03-Clone` or on the Web with `spx runweb --path tutorial/03-Clone`, from the repository root.
+`gid` is the only variable declared in this file. It starts at zero and supplies IDs for cloned `Calf` sprites. The `Arrow` and `Calf` sprites have their own `.spx` files and are listed in [assets/index.json](tutorial/03-Clone/assets/index.json). This project needs no explicit sprite declarations or `run` call in `main.spx`. From the repository root, run `spx runnative --path tutorial/03-Clone` for desktop or `spx runweb tutorial/03-Clone` for Web.
 
 Let's back to [Calf.spx](tutorial/03-Clone/Calf.spx) to see the full codes of `onCloned`:
 

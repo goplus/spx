@@ -21,6 +21,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -29,7 +30,7 @@ type engineDownloadEnv struct {
 	version              string
 	platform             string
 	arch                 string
-	goBinDir             string
+	binDir               string
 	templateDir          string
 	cacheDir             string
 	urlPrefix            string
@@ -62,13 +63,13 @@ func prepareEngineDownloadEnv(repoRoot, platform, assetDir string, allowMissingM
 		version:     lock.RuntimeVersion,
 		platform:    buildEnv.Platform,
 		arch:        buildEnv.Arch,
-		goBinDir:    filepath.Join(buildEnv.GoPath, "bin"),
+		binDir:      buildEnv.BinDir,
 		templateDir: buildEnv.TemplateDir,
 		cacheDir:    filepath.Join(repoRoot, "internal", "cmd", "buildctl", "bin"),
 		urlPrefix:   lock.RuntimeAssetDownloadURL(""),
 	}
 
-	for _, dir := range []string{env.goBinDir, env.templateDir, env.cacheDir} {
+	for _, dir := range []string{env.binDir, env.templateDir, env.cacheDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return engineDownloadEnv{}, err
 		}
@@ -85,5 +86,5 @@ func prepareEngineDownloadEnv(repoRoot, platform, assetDir string, allowMissingM
 }
 
 func shouldDownloadPreparedAsset(path string) bool {
-	return ShouldRefreshPreparedAssets() || !shared.FileExists(path)
+	return ShouldRefreshPreparedAssets() || spxpath.CheckRuntimeFiles(path) != nil
 }

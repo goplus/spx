@@ -57,6 +57,14 @@ func TestMainCommand(t *testing.T) {
 		code int
 	}{
 		{"help", []string{"help"}, "Available commands:", 0},
+		{"long help", []string{"--help"}, "Available commands:", 0},
+		{"command help", []string{"runweb", "--help"}, "Available commands:", 0},
+		{"version", []string{"--version"}, "spx ", 0},
+		{"which", []string{"which"}, "spx.test", 0},
+		{"duplicate project", []string{"runweb", "a", "--path=b"}, "only once", 1},
+		{"zero port", []string{"runweb", "--port=0"}, "expected 1–65535", 1},
+		{"overflow", []string{"runweb", "--port=65536"}, "expected 1–65535", 1},
+		{"conflicting addresses", []string{"runweb", "--port=8106", "--serveraddr=:8107"}, "choose either", 1},
 		{"unknown command", []string{"missing-command"}, "unknown command: missing-command", 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

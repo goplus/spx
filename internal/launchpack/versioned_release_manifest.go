@@ -164,7 +164,7 @@ func acquireVersionedReleaseManifest[T any](
 }
 
 func validateVersionedReleaseManifestSpec(spec versionedReleaseManifestSpec) error {
-	if spec.CacheRoot == "" || !filepath.IsAbs(spec.CacheRoot) || filepath.Clean(spec.CacheRoot) != spec.CacheRoot {
+	if !isCleanAbsolutePath(spec.CacheRoot) {
 		return fmt.Errorf("launchpack: release manifest cache root must be an absolute clean path")
 	}
 	for _, item := range []struct{ label, value string }{
@@ -174,7 +174,7 @@ func validateVersionedReleaseManifestSpec(spec versionedReleaseManifestSpec) err
 			return fmt.Errorf("launchpack: invalid release manifest %s %q", item.label, item.value)
 		}
 	}
-	if spec.MirrorDir != "" && (!filepath.IsAbs(spec.MirrorDir) || filepath.Clean(spec.MirrorDir) != spec.MirrorDir) {
+	if spec.MirrorDir != "" && !isCleanAbsolutePath(spec.MirrorDir) {
 		return fmt.Errorf("launchpack: release manifest mirror must be an absolute clean path")
 	}
 	if spec.MaxSize <= 0 {

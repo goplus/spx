@@ -64,16 +64,6 @@ func TestRunEnvDispatchAndArgumentErrors(t *testing.T) {
 	}
 }
 
-func TestParseEnvExportShellArgsDefault(t *testing.T) {
-	cfg, err := parseEnvExportShellArgs(nil)
-	if err != nil {
-		t.Fatalf("parseEnvExportShellArgs returned error: %v", err)
-	}
-	if cfg.platform != "" {
-		t.Fatalf("unexpected platform: %s", cfg.platform)
-	}
-}
-
 func TestResolveJDKShellExportsIncludesPATHWhenJavaHomeExists(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -96,11 +86,17 @@ func TestResolveJDKShellExportsIncludesPATHWhenJavaHomeExists(t *testing.T) {
 }
 
 func TestEnvironmentCommandEntryPoints(t *testing.T) {
-	commands := []string{"ensure-engine-source", "export-emsdk-shell", "export-engine-build-shell", "export-jdk-shell", "export-shell", "export-macos-vulkan-shell"}
+	commands := []string{"bin-dir", "ensure-engine-source", "export-emsdk-shell", "export-engine-build-shell", "export-jdk-shell", "export-shell", "export-macos-vulkan-shell"}
 	for _, command := range commands {
 		t.Run(command+"/help", func(t *testing.T) {
 			if err := run([]string{"env", command, "--help"}); err != nil {
 				t.Fatal(err)
+			}
+		})
+		t.Run(command+"/positional", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			if err := runEnv([]string{command, "extra"}); !errors.Is(err, shared.ErrUsage) {
+				t.Fatalf("extra argument error = %v, want usage error", err)
 			}
 		})
 		t.Run(command+"/invalid", func(t *testing.T) {
@@ -109,7 +105,7 @@ func TestEnvironmentCommandEntryPoints(t *testing.T) {
 			}
 		})
 	}
-	for _, args := range [][]string{{"export-shell", "extra"}, {"export-engine-build-shell", "--target", "editor"}, {"export-shell"}, {"ensure-engine-source"}} {
+	for _, args := range [][]string{{"bin-dir"}, {"export-engine-build-shell", "--target", "editor"}, {"export-shell"}, {"ensure-engine-source"}} {
 		t.Run(strings.Join(args, "/")+"/outside-repository", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := runEnv(args); err == nil {
@@ -129,11 +125,13 @@ func TestEnvironmentCommandEntryPoints(t *testing.T) {
 	t.Run("exports", func(t *testing.T) {
 		root := newBuildctlFixture(t)
 		t.Setenv("JAVA_HOME", filepath.Join(root, "java's home"))
-		webTemplate := filepath.Join(root, "go", "bin", "gdspx"+release.DefaultRuntimeLock().RuntimeVersion+"_webpack.zip")
+		t.Setenv("PLATFORM", "web")
+		webTemplate := filepath.Join(root, ".spx", "bin", "gdspx"+release.DefaultRuntimeLock().RuntimeVersion+"_webpack.zip")
 		for _, tt := range []struct {
 			args []string
 			want string
 		}{
+			{[]string{"export-shell"}, "export PLATFORM='web'"},
 			{[]string{"export-shell", "--platform", "ios"}, "export PLATFORM='ios'"},
 			{[]string{"export-engine-build-shell", "--target", "template", "--platform", "web", "--mode", "normal"}, "export ENGINE_BUILD_WEB_CACHED_TEMPLATE_ZIP=" + shared.ShellQuote(webTemplate)},
 			{[]string{"export-jdk-shell"}, "export JAVA_HOME=" + shared.ShellQuote(os.Getenv("JAVA_HOME"))},
@@ -206,4 +204,44 @@ func TestEnvironmentCommandExternalTools(t *testing.T) {
 			t.Fatalf("EMSDK exports = %q, %v; want %q", output, err, want)
 		}
 	})
+}
+
+func TestEnvBinDir(t *testing.T) {
+	root := newBuildctlFixture(t)
+	t.Setenv("GOPATH", strings.Join([]string{filepath.Join(root, "go"), t.TempDir()}, string(os.PathListSeparator)))
+	t.Setenv("GOBIN", "")
+	check := func(want string, args ...string) {
+		t.Helper()
+		out, err := captureBuildctlOutput(t, func() error { return runEnv(append([]string{"bin-dir"}, args...)) })
+		if err != nil || strings.TrimSpace(out) != want {
+			t.Fatalf("bin-dir %v = %q, %v, want %q", args, out, err, want)
+		}
+	}
+	check(filepath.Join(root, ".spx", "bin"))
+	t.Setenv("SPX_BIN", filepath.Join(root, "custom bin"))
+	check(os.Getenv("SPX_BIN"))
+	check(filepath.Join(root, "go", "bin"), "--global")
+	t.Setenv("GOBIN", filepath.Join(root, "global bin"))
+	check(os.Getenv("GOBIN"), "--global")
+	check(os.Getenv("SPX_BIN"))
+	t.Setenv("PATH", t.TempDir())
+	check(os.Getenv("SPX_BIN"))
+	if err := runEnv([]string{"bin-dir", "--global"}); err == nil {
+		t.Fatal("global lookup without Go succeeded")
+	}
+}
+
+func TestGlobalBinDirRejectsInvalidGoEnv(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a shell fixture for go env")
+	}
+	dir := t.TempDir()
+	writeBuildctlTool(t, filepath.Join(dir, "go"), `printf '%s' "$GO_ENV"`)
+	t.Setenv("PATH", dir)
+	for _, data := range []string{"malformed", "{}", `{"GOBIN":"relative"}`, `{"GOPATH":"relative"}`} {
+		t.Setenv("GO_ENV", data)
+		if bin, err := globalBinDir(); err == nil || bin != "" {
+			t.Errorf("go env %q yielded %q, %v", data, bin, err)
+		}
+	}
 }

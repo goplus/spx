@@ -21,11 +21,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 )
+
+var previewTags = " " + Project("demo") + " " + Worktree("repo")
 
 // TestCommandFixture supplies portable process output/exit codes without signals.
 func TestCommandFixture(t *testing.T) {
@@ -68,14 +71,14 @@ func TestStop(t *testing.T) {
 				stopper.output = func(name string, args ...string) ([]byte, error) {
 					calls = append(calls, name+" "+strings.Join(args, " "))
 					if len(calls) == 1 {
-						want := "ps -o args= -p 37"
+						want := "ps -ww -o args= -p 37"
 						if goos == "windows" {
 							want = `powershell -NoProfile -NonInteractive -Command (Get-CimInstance Win32_Process -Filter "ProcessId = 37").CommandLine`
 						}
 						if calls[0] != want {
 							t.Fatalf("query = %q, want %q", calls[0], want)
 						}
-						return []byte(tt.line), tt.queryErr
+						return []byte(tt.line + previewTags), tt.queryErr
 					}
 					want := "kill -KILL 37"
 					if goos == "windows" {
@@ -152,7 +155,7 @@ func TestStopAll(t *testing.T) {
 					if strings.Contains(call, "42") {
 						return []byte("python unrelated.py"), nil
 					}
-					return []byte("python gdspx_web_server.py"), nil
+					return []byte("python gdspx_web_server.py" + previewTags), nil
 				}
 				err := stopper.StopAll()
 				if (err != nil) != tt.wantErr {
@@ -172,51 +175,26 @@ func TestStopAll(t *testing.T) {
 	}
 }
 
-func TestListeningPIDs(t *testing.T) {
-	exitOne := fixtureExitError(t)
-	failed := errors.New("query failed")
+func TestPreviewOwnership(t *testing.T) {
+	root := t.TempDir()
+	a, b := filepath.Join(root, "tree with spaces"), filepath.Join(root, "other")
+	project := filepath.Join(a, "demo")
+	line := "python /games/demo/.godot/gdspx_web_server.py -r web " + Project(project) + " " + Worktree(a)
 	for _, goos := range []string{"linux", "windows"} {
-		for _, tt := range []struct {
-			name    string
-			port    int
-			err     error
-			wantErr bool
-		}{
-			{name: "zero port"}, {name: "negative port", port: -1},
-			{name: "parsed", port: 8060},
-			{name: "no listeners exit", port: 8060, err: exitOne, wantErr: goos == "windows"},
-			{name: "query error", port: 8060, err: failed, wantErr: true},
+		s := New(goos)
+		s.output = func(string, ...string) ([]byte, error) { return []byte(line), nil }
+		unmarked := s
+		unmarked.output = func(string, ...string) ([]byte, error) { return []byte("vim gdspx_web_server.py"), nil }
+		if unmarked.Matches(37) {
+			t.Fatal("unmarked script matched a preview")
+		}
+		for owner, want := range map[string]bool{
+			Worktree(a): true, Project(project): true,
+			Worktree(b): false, Project(b): false, Project(a): false, Worktree(a)[:24]: false,
 		} {
-			t.Run(goos+"/"+tt.name, func(t *testing.T) {
-				called := false
-				stopper := New(goos)
-				stubTermination(&stopper)
-				stopper.output = func(name string, args ...string) ([]byte, error) {
-					called = true
-					want := "lsof -nP -t -iTCP:8060 -sTCP:LISTEN"
-					output := "31 invalid 42 31 0 -1 999999999999999999999"
-					if goos == "windows" {
-						want = "netstat -ano -p tcp"
-						output = "Proto Local Address Foreign Address State PID\n" +
-							"UDP 0.0.0.0:8060 *:* LISTENING 10\nTCP 0.0.0.0:8061 *:* LISTENING 11\n" +
-							"TCP 0.0.0.0:8060 *:* ESTABLISHED 12\nTCP 0.0.0.0:8060 *:* LISTENING invalid\n" +
-							"TCP 0.0.0.0:8060 *:* LISTENING 31\ntcp [::]:8060 *:* listen 42\n" +
-							"TCP 0.0.0.0:8060 *:* LISTENING 31\nTCP 0.0.0.0:8060 *:* LISTENING 0\nincomplete\n"
-					}
-					if got := name + " " + strings.Join(args, " "); got != want {
-						t.Fatalf("query = %q, want %q", got, want)
-					}
-					return []byte(output), tt.err
-				}
-				pids, err := stopper.ListeningPIDs(tt.port)
-				var want []int
-				if tt.port > 0 && tt.err == nil {
-					want = []int{31, 42}
-				}
-				if (err != nil) != tt.wantErr || !slices.Equal(pids, want) || called != (tt.port > 0) {
-					t.Fatalf("ListeningPIDs = %v, %v, called %v; want %v, error %v", pids, err, called, want, tt.wantErr)
-				}
-			})
+			if s.For(owner).Matches(37) != want {
+				t.Fatalf("%s wrong owner result for %s", goos, owner)
+			}
 		}
 	}
 }

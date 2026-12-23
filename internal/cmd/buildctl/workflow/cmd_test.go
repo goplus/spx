@@ -23,9 +23,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -42,6 +44,7 @@ type recordedCall struct {
 }
 
 type recordingRunner struct {
+	stopAll     bool
 	calls       []recordedCall
 	commands    []recordedCommand
 	repoRoot    string
@@ -61,7 +64,7 @@ func TestWorkflowDispatchAndArgumentErrors(t *testing.T) {
 		wantErr  error
 		contains string
 	}{
-		{name: "missing command", wantErr: errUsage},
+		{name: "missing command", wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"help"}},
 		{name: "unknown", args: []string{"unknown"}, contains: `unknown workflow command "unknown"`},
 	} {
@@ -94,19 +97,19 @@ func TestWorkflowDispatchAndArgumentErrors(t *testing.T) {
 		{name: "missing index", args: nil, contains: "--demo-index must be greater than 0"},
 		{name: "zero index", args: []string{"--demo-index", "0"}, contains: "--demo-index must be greater than 0"},
 		{name: "invalid mode", args: []string{"--demo-index", "1", "--mode", "unknown"}, contains: "unsupported demo mode"},
-		{name: "invalid port", args: []string{"--demo-index", "1", "--port", "0"}, contains: "--port must be greater than 0"},
-		{name: "positional argument", args: []string{"--demo-index", "1", "extra"}, wantErr: errUsage},
+		{name: "invalid port", args: []string{"--demo-index", "1", "--port", "0"}, contains: "expected 1–65535"},
+		{name: "positional argument", args: []string{"--demo-index", "1", "extra"}, wantErr: shared.ErrUsage},
 	} {
 		t.Run("run-demo/reject/"+test.name, func(t *testing.T) {
-			_, err := parseWorkflowRunDemoArgs(test.args)
+			_, err := parseDemoArgs(test.args)
 			if err == nil {
-				t.Fatalf("parseWorkflowRunDemoArgs(%q) succeeded", test.args)
+				t.Fatalf("parseDemoArgs(%q) succeeded", test.args)
 			}
 			if test.wantErr != nil && !errors.Is(err, test.wantErr) {
-				t.Fatalf("parseWorkflowRunDemoArgs(%q) error = %v, want %v", test.args, err, test.wantErr)
+				t.Fatalf("parseDemoArgs(%q) error = %v, want %v", test.args, err, test.wantErr)
 			}
 			if test.contains != "" && !strings.Contains(err.Error(), test.contains) {
-				t.Fatalf("parseWorkflowRunDemoArgs(%q) error = %v, want substring %q", test.args, err, test.contains)
+				t.Fatalf("parseDemoArgs(%q) error = %v, want substring %q", test.args, err, test.contains)
 			}
 		})
 	}
@@ -114,17 +117,28 @@ func TestWorkflowDispatchAndArgumentErrors(t *testing.T) {
 
 func TestWorkflowLifecycleAndRunnerErrors(t *testing.T) {
 	runner := &recordingRunner{demos: []string{"tutorial/00-Hello", "tutorial/01-Weather"}}
-	if err := listDemosWorkflow(runner); err != nil {
-		t.Fatalf("listDemosWorkflow returned error: %v", err)
+	if err := listDemos(runner); err != nil {
+		t.Fatalf("listDemos returned error: %v", err)
 	}
-	if err := stopWebWorkflow(runner); err != nil {
-		t.Fatalf("stopWebWorkflow returned error: %v", err)
+	stopWeb, err := parseCommand([]string{"stop-web"})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if runner.stopCalls != 1 {
+	if err := stopWeb(runner); err != nil {
+		t.Fatalf("stopWeb returned error: %v", err)
+	}
+	if runner.stopCalls != 1 || runner.stopAll {
 		t.Fatalf("stopWebServers calls = %d, want 1", runner.stopCalls)
 	}
 
-	if err := runDemoWorkflow(workflowRunDemoConfig{demoIndex: 3, mode: "run", movie: "false"}, runner); err == nil || !strings.Contains(err.Error(), "out of range") {
+	stopAll, err := parseCommand([]string{"stop-web", "--all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := stopAll(runner); err != nil || runner.stopCalls != 2 || !runner.stopAll {
+		t.Fatalf("stop-web --all = %v, runner = %+v", err, runner)
+	}
+	if err := (demoOptions{demoIndex: 3, mode: "run", movie: "false"}).run(runner); err == nil || !strings.Contains(err.Error(), "out of range") {
 		t.Fatalf("out-of-range demo error = %v, want range error", err)
 	}
 
@@ -134,13 +148,10 @@ func TestWorkflowLifecycleAndRunnerErrors(t *testing.T) {
 		run  func(*recordingRunner) error
 		set  func(*recordingRunner)
 	}{
-		{name: "list", set: func(r *recordingRunner) { r.listErr = sentinel }, run: func(r *recordingRunner) error { return listDemosWorkflow(r) }},
-		{name: "stop", set: func(r *recordingRunner) { r.stopErr = sentinel }, run: func(r *recordingRunner) error { return stopWebWorkflow(r) }},
+		{name: "list", set: func(r *recordingRunner) { r.listErr = sentinel }, run: func(r *recordingRunner) error { return listDemos(r) }},
+		{name: "stop", set: func(r *recordingRunner) { r.stopErr = sentinel }, run: func(r *recordingRunner) error { return stopWeb(r) }},
 		{name: "command", set: func(r *recordingRunner) { r.commandErr = sentinel }, run: func(r *recordingRunner) error {
-			return runDemoWorkflow(workflowRunDemoConfig{demoIndex: 1, mode: "run", movie: "false"}, r)
-		}},
-		{name: "script", set: func(r *recordingRunner) { r.scriptErr = sentinel }, run: func(r *recordingRunner) error {
-			return runDemoWorkflow(workflowRunDemoConfig{demoIndex: 1, mode: "web", movie: "false", port: 8106}, r)
+			return (demoOptions{demoIndex: 1, mode: "run", movie: "false"}).run(r)
 		}},
 	} {
 		t.Run("propagate/"+test.name, func(t *testing.T) {
@@ -180,22 +191,32 @@ func TestBuildRejectsInvalidConfigurationBeforeWork(t *testing.T) {
 }
 
 func TestParseWorkflowRunDemoArgs(t *testing.T) {
-	cfg, err := parseWorkflowRunDemoArgs([]string{"--demo-index", "2", "--mode", "web", "--port", "8123", "--movie", "true"})
+	cfg, err := parseDemoArgs([]string{"--demo-index", "2", "--mode", "web", "--port", "8123", "--movie", "true"})
 	if err != nil {
-		t.Fatalf("parseWorkflowRunDemoArgs returned error: %v", err)
+		t.Fatalf("parseDemoArgs returned error: %v", err)
 	}
 	if cfg.demoIndex != 2 || cfg.mode != "web" || cfg.port != 8123 || cfg.movie != "true" {
 		t.Fatalf("unexpected config: %#v", cfg)
 	}
 }
 
-func TestParseWorkflowInstallAPKArgsDefault(t *testing.T) {
-	cfg, err := parseWorkflowInstallAPKArgs(nil)
-	if err != nil {
-		t.Fatalf("parseWorkflowInstallAPKArgs returned error: %v", err)
+func TestWebDemoPortSelection(t *testing.T) {
+	args := []string{"--demo-index", "1", "--mode", "web"}
+	for _, port := range []string{"0", "-1", "65536", "bad"} {
+		if _, err := parseDemoArgs(append(args, "--port", port)); err == nil {
+			t.Errorf("accepted invalid explicit port %q", port)
+		}
 	}
-	if cfg.projectDir != filepath.Join("tutorial", "00-Hello") {
-		t.Fatalf("unexpected projectDir: %q", cfg.projectDir)
+	cfg, err := parseDemoArgs(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := &recordingRunner{demos: []string{"tutorial/00-Hello"}}
+	if err := cfg.run(runner); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(runner.commands[0].args, []string{"runweb"}) {
+		t.Fatalf("automatic port selection: %+v", runner.commands)
 	}
 }
 
@@ -207,8 +228,12 @@ func TestInstallAPKWorkflow(t *testing.T) {
 	}
 
 	runner := &recordingRunner{repoRoot: repoRoot}
-	if err := installAPKWorkflow(workflowInstallAPKConfig{}, runner); err != nil {
-		t.Fatalf("installAPKWorkflow returned error: %v", err)
+	run, err := parseCommand([]string{"install-apk"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(runner); err != nil {
+		t.Fatalf("installAPK returned error: %v", err)
 	}
 
 	expectedCommands := []recordedCommand{
@@ -219,83 +244,47 @@ func TestInstallAPKWorkflow(t *testing.T) {
 	}
 }
 
-func TestRunDemoWorkflowInterpreted(t *testing.T) {
-	runner := &recordingRunner{
-		demos: []string{"tutorial/00-Hello", "tutorial/01-Weather"},
-	}
-
-	err := runDemoWorkflow(workflowRunDemoConfig{
-		demoIndex: 2,
-		mode:      "run",
-		movie:     "true",
-		port:      8106,
-	}, runner)
-	if err != nil {
-		t.Fatalf("runDemoWorkflow returned error: %v", err)
-	}
-
-	expectedCommands := []recordedCommand{
-		{dir: "tutorial/01-Weather", name: "spx", args: []string{"run", "-movie=true"}},
-	}
-	if !reflect.DeepEqual(runner.commands, expectedCommands) {
-		t.Fatalf("unexpected commands: %#v", runner.commands)
-	}
-	if runner.stopCalls != 0 {
-		t.Fatalf("unexpected stopCalls: %d", runner.stopCalls)
+func TestRunDemoWorkflow(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "custom bin")
+	t.Setenv("SPX_BIN", dir)
+	for _, mode := range []string{"run", "runnative", "rune", "editor", "web"} {
+		t.Run(mode, func(t *testing.T) {
+			runner := &recordingRunner{demos: []string{"tutorial/00-Hello", "tutorial/01-Weather"}}
+			cfg := demoOptions{demoIndex: 2, mode: mode, movie: "true", port: 8105}
+			if err := cfg.run(runner); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{mode, "-movie=true"}
+			if mode == "web" {
+				args = []string{"runweb", "--port", "8105"}
+			}
+			want := []recordedCommand{{dir: runner.demos[1], name: spxpath.Executable(dir, "spx"), args: args}}
+			if !reflect.DeepEqual(runner.commands, want) || len(runner.calls) != 0 || runner.stopCalls != 0 {
+				t.Fatalf("unexpected demo actions: %+v", runner)
+			}
+		})
 	}
 }
 
-func TestRunDemoWorkflowNative(t *testing.T) {
-	runner := &recordingRunner{
-		demos: []string{"tutorial/00-Hello", "tutorial/01-Weather"},
+func TestMissingInstallationIgnoresPath(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	runner := shared.CommandRunner{RepoRoot: root}
+	t.Setenv("SPX_BIN", "")
+	t.Setenv("PATH", shared.PrependToPath(os.Getenv("PATH"), other))
+	for _, name := range []string{"spx", "gdspx" + release.DefaultRuntimeLock().RuntimeVersion} {
+		writeWorkflowTool(t, spxpath.Executable(other, name), "exit 0\n")
+		err := runInstalled(runner, ".", name)
+		want := spxpath.Executable(filepath.Join(root, ".spx", "bin"), name)
+		if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing local %s: %v", name, err)
+		}
 	}
-
-	err := runDemoWorkflow(workflowRunDemoConfig{
-		demoIndex: 2,
-		mode:      "runnative",
-		movie:     "true",
-		port:      8106,
-	}, runner)
-	if err != nil {
-		t.Fatalf("runDemoWorkflow returned error: %v", err)
+	if err := runInstalled(runner, ".", "spx", "runweb"); !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), "make setup-web") {
+		t.Fatalf("missing Web installation should suggest setup-web: %v", err)
 	}
-
-	expectedCommands := []recordedCommand{
-		{dir: "tutorial/01-Weather", name: "spx", args: []string{"runnative", "-movie=true"}},
-	}
-	if !reflect.DeepEqual(runner.commands, expectedCommands) {
-		t.Fatalf("unexpected commands: %#v", runner.commands)
-	}
-	if runner.stopCalls != 0 {
-		t.Fatalf("unexpected stopCalls: %d", runner.stopCalls)
-	}
-}
-
-func TestRunDemoWorkflowWeb(t *testing.T) {
-	runner := &recordingRunner{demos: []string{"tutorial/00-Hello"}}
-	err := runDemoWorkflow(workflowRunDemoConfig{
-		demoIndex: 1,
-		mode:      "web",
-		movie:     "false",
-		port:      8105,
-	}, runner)
-	if err != nil {
-		t.Fatalf("runDemoWorkflow returned error: %v", err)
-	}
-	expectedScripts := []recordedCall{
-		{script: "cmd/spx/install.sh", args: []string{"--web", "--no-embed-runtime"}},
-	}
-	if !reflect.DeepEqual(runner.calls, expectedScripts) {
-		t.Fatalf("unexpected script calls: %#v", runner.calls)
-	}
-	expectedCommands := []recordedCommand{
-		{dir: "tutorial/00-Hello", name: "spx", args: []string{"runweb", "-serveraddr=:8105"}},
-	}
-	if !reflect.DeepEqual(runner.commands, expectedCommands) {
-		t.Fatalf("unexpected commands: %#v", runner.commands)
-	}
-	if runner.stopCalls != 0 {
-		t.Fatalf("unexpected stopCalls: %d", runner.stopCalls)
+	t.Setenv("SPX_BIN", "relative")
+	if err := runInstalled(runner, ".", "spx"); err == nil || !strings.Contains(err.Error(), "absolute path") {
+		t.Fatalf("invalid bin: %v", err)
 	}
 }
 
@@ -340,7 +329,7 @@ func TestWorkflowEntryPointCommands(t *testing.T) {
 			project := filepath.Join(root, "tutorial", "00-Hello")
 			mustMkdirAll(t, project)
 			mustWriteFile(t, filepath.Join(root, defaultTemplateProjectDir, "project.godot"), nil)
-			bin := filepath.Join(os.Getenv("GOPATH"), "bin")
+			bin := filepath.Join(root, ".spx", "bin")
 			record := filepath.Join(root, "command")
 			t.Setenv("WORKFLOW_RECORD", record)
 			for _, name := range []string{"go", "spx", "gdspx" + release.DefaultRuntimeLock().RuntimeVersion} {
@@ -381,17 +370,20 @@ func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 	for _, mode := range []string{"editor", "rune", "unknown", "web"} {
 		runner := &recordingRunner{demos: []string{"tutorial/first"}}
 		if mode == "web" {
-			runner.scriptErr = failure
+			runner.commandErr = failure
 		}
-		err := runDemoWorkflow(workflowRunDemoConfig{demoIndex: 1, mode: mode, movie: "true"}, runner)
+		run, err := parseCommand([]string{"run-demo", "--demo-index=1", "--mode=" + mode, "--movie=true"})
+		if err == nil {
+			err = run(runner)
+		}
 		switch mode {
 		case "unknown":
-			if err == nil || !strings.Contains(err.Error(), "unsupported demo mode") {
+			if err == nil || !strings.Contains(err.Error(), "unsupported demo mode") || len(runner.commands) != 0 {
 				t.Fatalf("unknown mode = %v", err)
 			}
 		case "web":
-			if !errors.Is(err, failure) || len(runner.commands) != 0 {
-				t.Fatalf("web failure = %v, commands = %v", err, runner.commands)
+			if !errors.Is(err, failure) || len(runner.commands) != 1 || len(runner.calls) != 0 {
+				t.Fatalf("web failure = %v, commands = %v, scripts = %v", err, runner.commands, runner.calls)
 			}
 		default:
 			if err != nil || len(runner.commands) != 1 || !reflect.DeepEqual(runner.commands[0].args, []string{mode, "-movie=true"}) {
@@ -399,14 +391,14 @@ func TestWorkflowAdditionalFailurePaths(t *testing.T) {
 			}
 		}
 	}
-	if err := runDemoWorkflow(workflowRunDemoConfig{demoIndex: 1}, &recordingRunner{listErr: failure}); !errors.Is(err, failure) {
+	if err := (demoOptions{demoIndex: 1}).run(&recordingRunner{listErr: failure}); !errors.Is(err, failure) {
 		t.Fatalf("list failure = %v", err)
 	}
 	root := t.TempDir()
 	mustWriteFile(t, filepath.Join(root, "file"), nil)
 	for _, project := range []string{filepath.Join(root, "missing"), filepath.Join(root, "file")} {
 		runner := &recordingRunner{repoRoot: root}
-		if err := installAPKWorkflow(workflowInstallAPKConfig{projectDir: project}, runner); err == nil || len(runner.commands) != 0 {
+		if err := projectDir(project).installAPK(runner); err == nil || len(runner.commands) != 0 {
 			t.Fatalf("invalid project %s accepted: %v", project, err)
 		}
 	}
@@ -448,7 +440,7 @@ func TestBuildWorkflowsWithOfflineTools(t *testing.T) {
 				t.Fatal(err)
 			}
 			overrideCommands := 0
-			for _, command := range strings.Split(string(commands), "\n") {
+			for command := range strings.SplitSeq(string(commands), "\n") {
 				if strings.Contains(command, "web_link_optimize=") {
 					overrideCommands++
 					if !strings.Contains(command, "platform=web") {
@@ -548,17 +540,8 @@ func TestBuildWorkflowFailureStopsSubsequentSteps(t *testing.T) {
 	}
 }
 
-func TestParseWorkflowOpenTemplateEditorArgsDefault(t *testing.T) {
-	cfg, err := parseWorkflowOpenTemplateEditorArgs(nil)
-	if err != nil {
-		t.Fatalf("parseWorkflowOpenTemplateEditorArgs returned error: %v", err)
-	}
-	if cfg.templateDir != defaultTemplateProjectDir {
-		t.Fatalf("unexpected templateDir: %q", cfg.templateDir)
-	}
-}
-
 func TestOpenTemplateEditorWorkflow(t *testing.T) {
+	t.Setenv("SPX_BIN", "")
 	repoRoot := t.TempDir()
 	templateProjectDir := filepath.Join(repoRoot, "cmd", "spx", "template", "project")
 
@@ -566,32 +549,40 @@ func TestOpenTemplateEditorWorkflow(t *testing.T) {
 	mustWriteFile(t, filepath.Join(templateProjectDir, "project.godot"), []byte(`[application]`+"\n"+`config/name="spx"`+"\n"))
 
 	runner := &recordingRunner{repoRoot: repoRoot}
-	cfg := workflowOpenTemplateEditorConfig{}
-	if err := openTemplateEditorWorkflow(cfg, runner); err != nil {
-		t.Fatalf("openTemplateEditorWorkflow returned error: %v", err)
+	run, err := parseCommand([]string{"open-template-editor"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run(runner); err != nil {
+		t.Fatalf("openTemplateEditor returned error: %v", err)
 	}
 
 	expectedCommands := []recordedCommand{
-		{dir: repoRoot, name: "gdspx" + release.DefaultRuntimeLock().RuntimeVersion, args: []string{"--path", templateProjectDir, "--editor", "--recovery-mode"}},
+		{dir: repoRoot, name: spxpath.Executable(filepath.Join(repoRoot, ".spx", "bin"), "gdspx"+release.DefaultRuntimeLock().RuntimeVersion), args: []string{"--path", templateProjectDir, "--editor", "--recovery-mode"}},
 	}
 	if !reflect.DeepEqual(runner.commands, expectedCommands) {
 		t.Fatalf("unexpected commands: %#v", runner.commands)
 	}
 }
 
-func TestResolveTemplateEditorPathAcceptsCustomProjectDirName(t *testing.T) {
+func TestOpenTemplateEditorAcceptsCustomProjectDir(t *testing.T) {
 	repoRoot := t.TempDir()
 	templateProjectDir := filepath.Join(repoRoot, "custom-template-dir")
 
 	mustMkdirAll(t, templateProjectDir)
 	mustWriteFile(t, filepath.Join(templateProjectDir, "project.godot"), []byte(`[application]`+"\n"+`config/name="spx"`+"\n"))
 
-	got, err := resolveTemplateEditorPath(templateProjectDir, repoRoot)
+	run, err := parseCommand([]string{"open-template-editor", "--template-dir", templateProjectDir})
 	if err != nil {
-		t.Fatalf("resolveTemplateEditorPath returned error: %v", err)
+		t.Fatal(err)
 	}
-	if got != templateProjectDir {
-		t.Fatalf("resolveTemplateEditorPath = %q, want %q", got, templateProjectDir)
+	runner := &recordingRunner{repoRoot: repoRoot}
+	if err := run(runner); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"--path", templateProjectDir, "--editor", "--recovery-mode"}
+	if len(runner.commands) != 1 || !reflect.DeepEqual(runner.commands[0].args, want) {
+		t.Fatalf("unexpected editor invocation: %v", runner.commands)
 	}
 }
 
@@ -613,7 +604,7 @@ func TestTemplateEditorRejectsInvalidProjects(t *testing.T) {
 				want = "directory named project.godot"
 			}
 			runner := &recordingRunner{repoRoot: root}
-			if err := openTemplateEditorWorkflow(workflowOpenTemplateEditorConfig{templateDir: project}, runner); err == nil || !strings.Contains(err.Error(), want) || len(runner.commands) != 0 {
+			if err := projectDir(project).openTemplateEditor(runner); err == nil || !strings.Contains(err.Error(), want) || len(runner.commands) != 0 {
 				t.Fatalf("invalid project = %v, commands = %v", err, runner.commands)
 			}
 		})
@@ -655,7 +646,8 @@ func (r *recordingRunner) ListDemoDirs() ([]string, error) {
 	return append([]string(nil), r.demos...), r.listErr
 }
 
-func (r *recordingRunner) StopWebServers() error {
+func (r *recordingRunner) StopWebServers(all bool) error {
+	r.stopAll = all
 	r.stopCalls++
 	return r.stopErr
 }
@@ -753,6 +745,9 @@ fi
 	mustWriteFile(t, filepath.Join(root, "cmd", "spx", "template", "project", "runtime.gdextension.txt"), []byte("extension"))
 	runner := &recordingRunner{repoRoot: root}
 	runner.commandHook = func(dir, name string, args ...string) error {
+		if len(args) == 6 && args[2] == "exporttemplateweb" && strings.HasPrefix(args[5], "--mode=") {
+			args = args[:5]
+		}
 		if dir != root || name != "go" || len(args) != 5 || args[0] != "run" || args[1] != "./cmd/spx" || args[3] != "--path" {
 			t.Fatalf("unexpected export command %s %s %q", dir, name, args)
 		}
@@ -768,6 +763,8 @@ fi
 		case "exporttemplateweb":
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.pck"), []byte("web pack"))
 			mustWriteFile(t, filepath.Join(output, "webi", "engine.js"), []byte("engine"))
+			mustWriteFile(t, filepath.Join(output, "webi", "engine.html"), []byte("engine markup"))
+			mustWriteFile(t, filepath.Join(output, "webi", "engine.wasm"), []byte("engine wasm"))
 		default:
 			t.Fatalf("unexpected export %q", args[2])
 		}
@@ -799,7 +796,7 @@ func newWorkflowFixture(t *testing.T) string {
 	}
 	for key, value := range map[string]string{
 		"HOME": root, "USERPROFILE": root, "APPDATA": filepath.Join(root, "AppData"),
-		"GOPATH": filepath.Join(root, "go"), "GODOT_SRC": filepath.Join(root, "godot"),
+		"SPX_BIN": "", "GODOT_SRC": filepath.Join(root, "godot"),
 		"SPX_MODULE_SRC": filepath.Join(root, "module"), "PLATFORM": "", "OS": "",
 	} {
 		t.Setenv(key, value)

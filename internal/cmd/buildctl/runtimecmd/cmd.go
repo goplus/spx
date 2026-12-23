@@ -20,167 +20,94 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"os"
 
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
-	toolpkg "github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
+	"github.com/goplus/spx/v4/internal/cmd/buildctl/tool"
 )
 
-type runtimeExportWebConfig struct {
-	mode string
-}
-
-type BuildWasmConfig struct {
-	Opt bool
-}
-
-func BuildWasmRuntime(cfg BuildWasmConfig, runner shared.ScriptRunner) error {
-	if err := toolpkg.InstallTools(toolpkg.InstallConfig{Web: true, NoEmbedRuntime: true}, runner); err != nil {
+func Run(args []string) error {
+	run, err := parseCommand(args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	if !cfg.Opt {
-		return nil
+	root, err := shared.FindRepoRoot()
+	if err != nil {
+		return err
 	}
-	return compressWasmArtifacts()
+	return run(shared.CommandRunner{RepoRoot: root})
 }
 
-func runOtherRuntimeCommand(args []string) error {
+// Parse and validate flags before looking up the checkout or installing tools.
+func parseCommand(args []string) (func(shared.ScriptRunner) error, error) {
 	if len(args) == 0 {
 		printRuntimeUsage()
-		return errUsage
+		return nil, shared.ErrUsage
 	}
-
-	switch args[0] {
+	name := args[0]
+	fs := flag.NewFlagSet("runtime "+name, flag.ContinueOnError)
+	var run func(shared.ScriptRunner) error
+	var usage string
+	var mode *string
+	switch name {
 	case "build-wasm":
-		return runRuntimeBuildWasm(args[1:])
+		usage = " [--opt]"
+		compress := fs.Bool("opt", false, "compress wasm artifacts with brotli after building")
+		run = func(r shared.ScriptRunner) error {
+			root := r.RepoRootDir()
+			if err := tool.InstallWeb(root); err != nil || !*compress {
+				return err
+			}
+			return compressWasmArtifacts(root)
+		}
 	case "compress-wasm":
-		return runRuntimeCompressWasm(args[1:])
-	case "export-web-template":
-		return runRuntimeExportWebTemplate(args[1:])
-	case "export-web":
-		return runRuntimeExportWeb(args[1:])
+		run = func(r shared.ScriptRunner) error { return compressWasmArtifacts(r.RepoRootDir()) }
+	case "export-pack":
+		usage = " [--engine-asset-dir path]"
+		dir := fs.String("engine-asset-dir", "", "read Linux/amd64 engine assets from a local directory")
+		run = func(r shared.ScriptRunner) error { return exportPackFromAssets(*dir, r) }
+	case "export-web", "export-web-template":
+		usage = " [--mode normal|minigame|miniprogram]"
+		mode = fs.String("mode", webmode.Normal, "web mode: normal, minigame, or miniprogram")
+		run = func(r shared.ScriptRunner) error {
+			if name == "export-web-template" {
+				return ExportWebTemplate(*mode, r)
+			}
+			if err := tool.InstallWeb(r.RepoRootDir()); err != nil {
+				return err
+			}
+			return ExportWebBundle(*mode, r)
+		}
 	case "help", "-h", "--help":
 		printRuntimeUsage()
-		return nil
+		return nil, flag.ErrHelp
 	default:
 		printRuntimeUsage()
-		return fmt.Errorf("unknown runtime command %q", args[0])
+		return nil, fmt.Errorf("unknown runtime command %q", name)
 	}
+	fs.Usage = func() { fmt.Fprintln(fs.Output(), "Usage: buildctl "+fs.Name()+usage) }
+	if err := shared.ParseFlags(fs, args[1:]); err != nil {
+		return nil, err
+	}
+	if mode != nil {
+		if err := webmode.Validate(*mode); err != nil {
+			return nil, err
+		}
+	}
+	return run, nil
 }
 
 func printRuntimeUsage() {
-	fmt.Fprintln(osStderr, "Usage: buildctl runtime <build-wasm|compress-wasm|export-pack|export-web|export-web-template> [options]")
-	fmt.Fprintln(osStderr)
-	fmt.Fprintln(osStderr, "Commands:")
-	fmt.Fprintln(osStderr, "  build-wasm   Build ispx.wasm assets")
-	fmt.Fprintln(osStderr, "  compress-wasm Compress prebuilt web wasm assets with brotli")
-	fmt.Fprintln(osStderr, "  export-pack  Export runtime asset bundle")
-	fmt.Fprintln(osStderr, "  export-web   Export web runtime bundles")
-	fmt.Fprintln(osStderr, "  export-web-template Export web runtime template bundles")
-}
+	fmt.Fprintln(os.Stderr, `Usage: buildctl runtime <build-wasm|compress-wasm|export-pack|export-web|export-web-template> [options]
 
-func runRuntimeBuildWasm(args []string) error {
-	cfg, err := parseRuntimeBuildWasmArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return BuildWasmRuntime(cfg, runner)
-}
-
-func parseRuntimeBuildWasmArgs(args []string) (BuildWasmConfig, error) {
-	cfg := BuildWasmConfig{}
-
-	fs := flag.NewFlagSet("runtime build-wasm", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
-	fs.BoolVar(&cfg.Opt, "opt", false, "compress wasm artifacts with brotli after building")
-	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl runtime build-wasm [--opt]")
-	}
-
-	if err := fs.Parse(args); err != nil {
-		return BuildWasmConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return BuildWasmConfig{}, errUsage
-	}
-	return cfg, nil
-}
-
-func runRuntimeCompressWasm(args []string) error {
-	if err := shared.ParseNoArgs("runtime compress-wasm", "Usage: buildctl runtime compress-wasm", args, osStderr); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-	return compressWasmArtifacts()
-}
-
-func runRuntimeExportWeb(args []string) error {
-	cfg, err := parseRuntimeExportWebArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return exportWebRuntime(cfg, runner)
-}
-
-func runRuntimeExportWebTemplate(args []string) error {
-	cfg, err := parseRuntimeExportWebArgs(args)
-	if err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
-		return err
-	}
-
-	repoRoot, err := shared.FindRepoRoot()
-	if err != nil {
-		return err
-	}
-
-	runner := shared.CommandRunner{RepoRoot: repoRoot}
-	return ExportWebTemplateRuntime(cfg.mode, runner)
-}
-
-func parseRuntimeExportWebArgs(args []string) (runtimeExportWebConfig, error) {
-	cfg := runtimeExportWebConfig{mode: "normal"}
-
-	fs := flag.NewFlagSet("runtime export-web", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
-	fs.StringVar(&cfg.mode, "mode", cfg.mode, "web mode: normal, minigame, or miniprogram")
-	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl runtime export-web [--mode normal|minigame|miniprogram]")
-	}
-
-	if err := fs.Parse(args); err != nil {
-		return runtimeExportWebConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return runtimeExportWebConfig{}, errUsage
-	}
-	if err := shared.ValidateWebMode(cfg.mode); err != nil {
-		return runtimeExportWebConfig{}, err
-	}
-	return cfg, nil
+Commands:
+  build-wasm           Build ispx.wasm assets
+  compress-wasm        Compress prebuilt web wasm assets with brotli
+  export-pack          Export runtime asset bundle
+  export-web           Export web runtime bundles
+  export-web-template  Export web runtime template bundles`)
 }

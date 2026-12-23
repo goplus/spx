@@ -66,39 +66,6 @@ normalize_windows_path() {
   printf '%s\n' "$raw_path"
 }
 
-go_env_goexe() {
-  go env GOEXE | tr -d '\r'
-}
-
-go_env_gopath_first() {
-  local goexe="$1"
-  local gopath_raw
-  local gopath_sep
-  local gopath_first
-
-  gopath_raw="$(go env GOPATH | tr -d '\r')"
-  if [ -z "$gopath_raw" ]; then
-    log_error "GOPATH is empty"
-    return 1
-  fi
-
-  gopath_sep=':'
-  if [ "$goexe" = ".exe" ]; then
-    gopath_sep=';'
-  fi
-
-  gopath_first="${gopath_raw%%${gopath_sep}*}"
-  normalize_path "$gopath_first"
-}
-
-go_env_spx_path() {
-  local goexe="$1"
-  local gopath_first
-
-  gopath_first="$(go_env_gopath_first "$goexe")"
-  printf '%s/bin/spx%s\n' "$gopath_first" "$goexe"
-}
-
 spx_binary_name_for_platform() {
   case "$1" in
     windows)

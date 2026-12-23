@@ -17,39 +17,67 @@
 package engine
 
 import (
-	"fmt"
-	"path/filepath"
+	"archive/zip"
 
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
+	"github.com/goplus/spx/v4/internal/release"
 )
 
-var webTemplateNames = [...]string{
-	"web_dlink_nothreads_debug.zip",
-	"web_dlink_nothreads_release.zip",
-	"web_nothreads_debug.zip",
-	"web_nothreads_release.zip",
-	"web_dlink_debug.zip",
-	"web_dlink_release.zip",
-	"web_debug.zip",
-	"web_release.zip",
-}
-
-func downloadWebAssets(env engineDownloadEnv, mode string) error {
-	spec, err := shared.ResolveWebMode(mode)
+// PrepareWebAssets only resolves published assets when a local export input
+// is missing. A source-built editor and template work offline.
+func PrepareWebAssets(repoRoot, mode, assetDir string) error {
+	editor, template, err := webInputs(repoRoot, mode, assetDir)
 	if err != nil {
 		return err
 	}
-	cachedZip := filepath.Join(env.goBinDir, fmt.Sprintf("gdspx%s_%s", env.version, spec.CacheSuffix))
-	if shouldDownloadPreparedAsset(cachedZip) {
-		if err := fetchEngineAsset(env, spec.ReleaseTemplate, cachedZip); err != nil {
+	if editor {
+		if err := PrepareHostEditorAsset(repoRoot, assetDir); err != nil {
 			return err
 		}
 	}
-
-	for _, name := range webTemplateNames {
-		if err := linkOrCopyFile(cachedZip, filepath.Join(env.templateDir, name)); err != nil {
-			return err
-		}
+	if template {
+		return DownloadEngineAssets(DownloadConfig{Platform: "web", Mode: mode, AssetDir: assetDir, SameRunArtifacts: assetDir != ""}, repoRoot)
 	}
 	return nil
+}
+
+func webInputs(repoRoot, mode, assetDir string) (editor, template bool, err error) {
+	spec, err := webmode.Lookup(mode)
+	if err != nil {
+		return false, false, err
+	}
+	bin, err := shared.ResolveBinDir(repoRoot)
+	if err != nil {
+		return false, false, err
+	}
+	version := release.DefaultRuntimeLock().RuntimeVersion
+	editor = shouldDownloadPreparedAsset(spxpath.Executable(bin, "gdspx"+version))
+	template = assetDir != "" || needWebTemplate(spec.TemplatePath(bin, version))
+	return editor, template, nil
+}
+
+func needWebTemplate(path string) bool {
+	if shouldDownloadPreparedAsset(path) {
+		return true
+	}
+	z, err := zip.OpenReader(path)
+	if err != nil {
+		return true
+	}
+	defer z.Close()
+	return len(z.File) == 0
+}
+
+func downloadWebAssets(env engineDownloadEnv, mode string) error {
+	spec, err := webmode.Lookup(mode)
+	if err != nil {
+		return err
+	}
+	cachedZip := spec.TemplatePath(env.binDir, env.version)
+	if env.assetDir == "" && !needWebTemplate(cachedZip) {
+		return nil
+	}
+	return fetchEngineAsset(env, spec.ReleaseTemplate, cachedZip)
 }

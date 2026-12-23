@@ -40,7 +40,6 @@ var (
 
 func main() {
 	cmd := &command.CmdTool{
-		ServerPort:    8005,
 		PlatformFS:    platformFS,
 		GoModTemplate: scaffold.GoMod(),
 	}

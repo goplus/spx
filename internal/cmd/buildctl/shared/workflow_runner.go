@@ -20,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sort"
 
 	"github.com/goplus/spx/v4/internal/webserver"
 )
@@ -37,14 +36,21 @@ func (r CommandRunner) ListDemoDirs() ([]string, error) {
 			demos = append(demos, filepath.Join("tutorial", entry.Name()))
 		}
 	}
-	sort.Strings(demos)
 	return demos, nil
 }
 
-func (r CommandRunner) StopWebServers() error {
+func (r CommandRunner) StopWebServers(all bool) error {
 	goos := runtime.GOOS
 	if os.Getenv("OS") == "Windows_NT" {
 		goos = "windows"
 	}
-	return webserver.New(goos).StopAll()
+	stopper := webserver.New(goos)
+	if !all {
+		bin, err := ResolveBinDir(r.RepoRoot)
+		if err != nil {
+			return err
+		}
+		stopper = stopper.For(webserver.Worktree(bin))
+	}
+	return stopper.StopAll()
 }

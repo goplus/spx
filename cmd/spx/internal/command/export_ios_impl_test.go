@@ -194,11 +194,11 @@ func TestValidateIosExportOutput(t *testing.T) {
 
 func TestIosOutputPathsAndInputs(t *testing.T) {
 	cmd := &CmdTool{ProjectDir: t.TempDir()}
-	cmd.CmdPath = filepath.Join(cmd.ProjectDir, "godot")
+	cmd.EditorPath = filepath.Join(cmd.ProjectDir, "godot")
 	if err := cmd.validateIosExportInputs(); err == nil || !strings.Contains(err.Error(), "godot binary not found") {
 		t.Fatalf("missing binary error = %v", err)
 	}
-	writeCommandTestFile(t, cmd.CmdPath, "test placeholder")
+	writeCommandTestFile(t, cmd.EditorPath, "test placeholder")
 	if err := cmd.validateIosExportInputs(); err == nil || !strings.Contains(err.Error(), "godot project file not found") {
 		t.Fatalf("missing project error = %v", err)
 	}
@@ -390,7 +390,7 @@ func TestIosLibraryBuildPreservesFilesystemErrors(t *testing.T) {
 					t.Skip("requires POSIX permissions enforced for an unprivileged user")
 				}
 				t.Setenv("SPX_MOBILE_BUILD_DIR", paths.buildDir)
-				tool := filepath.Join(filepath.Dir(cmd.CmdPath), "xcrun")
+				tool := filepath.Join(filepath.Dir(cmd.EditorPath), "xcrun")
 				script := readTestFile(t, tool) + "\nif [ \"$1\" != --sdk ]; then /bin/chmod 500 \"$SPX_MOBILE_BUILD_DIR\"; fi\n"
 				if err := os.WriteFile(tool, []byte(script), 0o755); err != nil {
 					t.Fatal(err)

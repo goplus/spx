@@ -17,9 +17,12 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"runtime"
 	"strings"
+
+	"github.com/goplus/spx/v4/internal/base/webmode"
 )
 
 func DownloadEngineAssets(cfg DownloadConfig, repoRoot string) error {
@@ -83,10 +86,7 @@ func downloadPlatformAssets(env engineDownloadEnv, mode string, editor bool) err
 	case "ios":
 		return downloadIOSAssets(env)
 	case "web":
-		if mode == "" {
-			mode = "normal"
-		}
-		return downloadWebAssets(env, mode)
+		return downloadWebAssets(env, cmp.Or(mode, webmode.Normal))
 	case "linux", "windows", "macos":
 		return downloadDesktopAssets(env, editor)
 	default:

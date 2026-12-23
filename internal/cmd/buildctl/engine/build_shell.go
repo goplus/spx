@@ -17,12 +17,14 @@
 package engine
 
 import (
+	"cmp"
 	"flag"
 	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/webmode"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 )
 
@@ -46,20 +48,15 @@ func ParseEnvExportEngineBuildShellArgs(args []string) (BuildConfig, error) {
 	cfg := BuildConfig{}
 
 	fs := flag.NewFlagSet("env export-engine-build-shell", flag.ContinueOnError)
-	fs.SetOutput(osStderr)
 	fs.StringVar(&cfg.Target, "target", "", "engine build target: editor or template")
 	fs.StringVar(&cfg.Platform, "platform", "", "build platform: android, ios, web, linux, windows, or macos")
 	fs.StringVar(&cfg.Mode, "mode", "", "web mode: normal, minigame, or miniprogram")
 	fs.Usage = func() {
-		fmt.Fprintln(osStderr, "Usage: buildctl env export-engine-build-shell --target editor|template [--platform android|ios|web|linux|windows|macos] [--mode normal|minigame|miniprogram]")
+		fmt.Fprintln(fs.Output(), "Usage: buildctl env export-engine-build-shell --target editor|template [--platform android|ios|web|linux|windows|macos] [--mode normal|minigame|miniprogram]")
 	}
 
-	if err := fs.Parse(args); err != nil {
+	if err := shared.ParseFlags(fs, args); err != nil {
 		return BuildConfig{}, err
-	}
-	if fs.NArg() != 0 {
-		fs.Usage()
-		return BuildConfig{}, errUsage
 	}
 	switch cfg.Target {
 	case "editor", "template":
@@ -150,11 +147,12 @@ func resolveEngineBuildShellPlan(env buildEnvironment, cfg BuildConfig) (BuildSh
 			plan.TemplateDestination = templateDestination
 		}
 		if effectivePlatform == "web" {
-			if _, err := normalizePlatformMode(effectivePlatform, cfg.Mode); err != nil {
+			spec, err := webmode.Lookup(cmp.Or(cfg.Mode, webmode.Normal))
+			if err != nil {
 				return BuildShellPlan{}, err
 			}
 			plan.WebLinkOptimize = cfg.WebLinkOptimize
-			plan.WebCachedTemplateZip = filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspx%s_webpack.zip", env.Version))
+			plan.WebCachedTemplateZip = spec.TemplatePath(env.BinDir, env.Version)
 		}
 		if effectivePlatform == "ios" {
 			plan.TemplateSConsCommands = iosTemplateBuildCommands()
@@ -175,17 +173,17 @@ func resolveEditorBuildPaths(env buildEnvironment) (source string, destination s
 	switch env.Platform {
 	case "linux":
 		return filepath.Join("bin", fmt.Sprintf("godot.linuxbsd.editor.dev.%s", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspx%s", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspx%s", env.Version)),
 			false,
 			nil
 	case "macos":
 		return filepath.Join("bin", fmt.Sprintf("godot.macos.editor.dev.%s", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspx%s", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspx%s", env.Version)),
 			false,
 			nil
 	case "windows":
 		return filepath.Join("bin", fmt.Sprintf("godot.windows.editor.dev.%s.exe", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspx%s.exe", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspx%s.exe", env.Version)),
 			true,
 			nil
 	default:
@@ -198,17 +196,17 @@ func resolveDesktopTemplateBuildPaths(env buildEnvironment, platform string) (sc
 	case "linux":
 		return "linuxbsd",
 			filepath.Join("bin", fmt.Sprintf("godot.linuxbsd.template_release.%s", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspxrt%s", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspxrt%s", env.Version)),
 			nil
 	case "macos":
 		return "macos",
 			filepath.Join("bin", fmt.Sprintf("godot.macos.template_release.%s", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspxrt%s", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspxrt%s", env.Version)),
 			nil
 	case "windows":
 		return "windows",
 			filepath.Join("bin", fmt.Sprintf("godot.windows.template_release.%s.exe", env.Arch)),
-			filepath.Join(env.GoPath, "bin", fmt.Sprintf("gdspxrt%s.exe", env.Version)),
+			filepath.Join(env.BinDir, fmt.Sprintf("gdspxrt%s.exe", env.Version)),
 			nil
 	default:
 		return "", "", "", fmt.Errorf("unsupported desktop template platform: %s", platform)

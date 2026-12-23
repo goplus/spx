@@ -6,22 +6,19 @@ The root `Makefile` is the stable, user-facing build interface. It builds and in
 
 ## Quick start
 
-Prepare the prebuilt host editor and runtime assets, then run a demo:
+Install the CLI and desktop runtime, then run a demo. The first Web preview prepares missing Web components.
 
 ```sh
-make setup
+make install
 make list-demos
 make run DEMO_INDEX=2
-```
-
-Prepare Web assets for one runtime mode:
-
-```sh
-make setup-web MODE=normal
 make runweb DEMO_INDEX=2
+make stop
 ```
 
-Build the complete development stack from source when working on the engine or the SPX module:
+To prepare desktop and Web together, run `make install WEB=1 MODE=normal`. For Web only, use `make setup-web MODE=normal`.
+
+For changes to the engine or SPX module, build the development stack from source.
 
 ```sh
 GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
@@ -33,10 +30,13 @@ Run `make help` for the primary commands and `make help-advanced` for lower-leve
 
 | Command | Description |
 | --- | --- |
-| `make setup` | Set up the host editor and native runtime assets. |
-| `make setup-web MODE=...` | Set up Web assets for one runtime mode. |
+| `make install` | Update the CLI and desktop runtime, then register this worktree with the shared `spx` command. |
+| `make install WEB=1 MODE=...` | Also prepare the Web engine, WASM interpreter and browser files for one mode. |
+| `make setup` | Set up the published host editor and desktop runtime. |
+| `make setup-web MODE=...` | Prepare a Web-only installation for one mode. |
+| `make build-wasm` | Rebuild the Web interpreter and update browser files. |
 | `make dev MODE=...` | Test the host SPX module, then build the complete local development stack from source. |
-| `make doctor` | Validate the resolved lock, toolchain, module profile, and Godot checkout. |
+| `make doctor` | Check the build configuration and report the selected CLI. |
 | `make build-editor` | Build the host editor from source. |
 | `make build-desktop` | Build the host desktop template and runtime pack from source. |
 | `make build-web MODE=...` | Build a Web template and matching runtime from source. |
@@ -51,12 +51,20 @@ Use `setup` and `setup-web` when prebuilt locked assets are sufficient. Use `dev
 | --- | --- | --- |
 | `GODOT_SRC` | `./godot` | Godot source checkout used by `dev` and the engine `build-*` targets. |
 | `SPX_MODULE_SRC` | `./godot_modules/spx` | External SPX Godot module used by engine builds and `make generate`. |
-| `MODE` | `normal` | Web setup, build, export, and the Web portion of `dev`. |
+| `WEB` | `0` | Set to `1` to include Web in `make install`. |
+| `MODE` | `normal` | Select the Web mode for installation, setup, builds and exports. |
+| `FORCE` | Unset | Set to `1` to rerun the selected installation steps, reusing local engine assets. |
+| `SPX_PREPARE_FORCE_REFRESH` | Off locally, on in GitHub Actions | Set to `1` to refresh published assets during preparation. |
 | `WEB_LINK_OPTIMIZE` | Unset; inherit the module profile | Web link override for `build-web` and `dev`; `1` enables full link optimization and `0` uses fast linking. |
 | `DEMO_INDEX` | `3` | Tutorial selected by demo commands. |
-| `PORT` | `8106` | Port used by Web demo commands. |
+| `SPX_BIN` | `.spx/bin` in this worktree | Absolute path to a custom installation. |
+| `PORT` | Automatic | Set a fixed port for `make runweb` (1–65535). |
 
-Valid `MODE` values are `normal`, `minigame`, and `miniprogram`. Keep the same mode through setup, build, run, and export steps so the Web template and runtime match.
+Valid `MODE` values are `normal`, `minigame`, and `miniprogram`. Keep the same mode through setup, build and export. Browser previews use `normal`.
+
+Web setup and source builds store a separate template ZIP for each mode in
+the selected SPX bin directory. The generated Godot project uses this ZIP
+directly. Your user-level Godot Web templates stay unchanged.
 
 `GODOT_SRC` and `SPX_MODULE_SRC` may be absolute or relative paths. Relative paths are resolved from the SPX repository root. Prefer an absolute `GODOT_SRC` when using a Godot checkout outside this repository. Normally leave `SPX_MODULE_SRC` at its default so the repository-owned external module and its build profile remain the single module source.
 
@@ -79,20 +87,71 @@ The current runtime tag publishes both asset classes atomically, so a change to 
 
 ## Focused workflows
 
-### Local SPX development with prebuilt assets
+### Use one `spx` command across worktrees
+
+Run `make install` in each worktree to keep its CLI and runtime in its own
+`.spx/bin`. The first install creates a shared `spx` launcher in Go's `GOBIN`
+or the first `GOPATH` entry's `bin` directory. Later installs reuse the launcher.
+Put that directory first on `PATH`.
 
 ```sh
-make setup
 make install
-spx run --path tutorial/00-Hello
+spx which
+spx doctor
 ```
+
+The launcher checks these locations in order.
+
+1. The absolute installation directory in `SPX_BIN`, if set.
+2. The SPX worktree containing the target project.
+3. The SPX worktree containing the current directory.
+4. The first registered worktree, unless you changed the default with `spx use`.
+
+Set the default with `spx use` in a registered worktree or
+`spx use /path/to/spx` from elsewhere.
+`spx which` prints the selected executable. `spx doctor` checks its runtime
+files. Use `spx doctor --mode normal` for the standard Web runtime alone.
+
+`make install-global` installs a standalone CLI in Go's bin directory.
+It ignores `SPX_BIN` and refuses to overwrite the launcher. If a standalone
+`spx` already exists, `make install` warns and leaves it in place. To switch
+to the launcher, move the standalone CLI aside and rerun `make install` in
+each worktree. The Make targets and `./.spx/bin/spx` work even if registration fails.
+
+Repeat `make install` after editing the CLI or native bridge. Add `WEB=1`
+to update Web components too. `make install WEB=1 FORCE=1` reruns the install
+steps and exports Web assets using the available local editor and template.
+Use `SPX_PREPARE_FORCE_REFRESH=1 make setup-web` to fetch published Web assets again.
+
+`./.bin/buildctl env bin-dir` shows the directory that `make clean-assets`
+cleans. For custom installations, keep `SPX_BIN` consistent within each
+worktree and distinct across worktrees.
 
 ### Web development
 
+Web previews require Python 3. From the checkout root, try the Hello demo.
+
 ```sh
-make setup-web MODE=normal
-make runweb DEMO_INDEX=2
+spx runweb tutorial/00-Hello
+spx stopweb tutorial/00-Hello
 ```
+
+In a game directory, just run `spx runweb`. The CLI reuses a running preview
+for that project. New previews try port 8106, then an available port. To
+request a specific port, use `spx runweb --port 8107` or `make runweb PORT=8107`.
+An occupied explicit port returns an error. Add `--no-browser` to `spx runweb`
+to print the URL without opening a tab.
+
+Use `spx stopweb` in the game directory to stop one preview. `make stop`
+stops previews for the current worktree. `make stop-all` stops SPX previews
+across all worktrees.
+
+If the standard Web engine or interpreter is missing or incomplete,
+`spx runweb` prepares it on demand in the selected worktree's `.spx/bin`.
+This also works for external games. Automatic setup skips other worktrees
+and custom installations. For a custom `SPX_BIN`, run `make install WEB=1`
+with that path set. To update only the interpreter and browser files, run
+`make build-wasm`.
 
 Local builds and ordinary CI inherit `web_link_optimize=no` from `godot_modules/spx/spx_scons_profile.json`, using fast linking by default. Enable full optimization when measuring artifact size, loading speed, or runtime performance:
 
@@ -122,6 +181,8 @@ make dev MODE=normal
 
 For a narrower source build, replace `dev` with `build-editor`, `build-desktop`, `build-web MODE=...`, `build-android`, or `build-ios`.
 
+On Linux and Windows, the Godot release preset points to the desktop runtime in the selected installation. For an existing project, run `spx editor` once to regenerate the preset. Subsequent desktop builds replace the runtime at that path.
+
 `make build-editor`, `make build-android`, and `make build-ios` build only their engine target; they do not install the SPX CLI or download an existing runtime. Use `make install` to install the CLI, or `make dev` for the complete build-and-install workflow.
 
 `make dev` and `make build-editor` automatically generate `GODOT_SRC/compile_commands.json` during the host editor build, using the actual compilation arguments for Godot and the external `SPX_MODULE_SRC` module. Subsequent desktop, Web, and mobile template builds leave this host compilation database intact. Run either command again after adding source files or changing build options to refresh it.
@@ -143,6 +204,8 @@ Direct `buildctl` calls are intended for CI, build-system maintenance, and debug
 ```sh
 make buildctl
 
+./.bin/buildctl install
+./.bin/buildctl install --web normal --force
 ./.bin/buildctl setup host --published-runtime
 ./.bin/buildctl setup web --mode normal
 ./.bin/buildctl setup full --mode normal
@@ -156,7 +219,9 @@ make buildctl
 ./.bin/buildctl build ios
 ```
 
-The Makefile maps `setup`, `setup-web`, `dev`, and `build-*` to these commands and supplies defaults consistently. In particular, `make setup` selects the published, manifest-verified runtime pack. Prefer the Make targets unless a CI job needs a direct orchestration step.
+`buildctl install` and `make install` both register the worktree with the shared launcher.
+Use `buildctl install --global` or `make install-global` for a standalone CLI.
+`make setup` selects the published, manifest-verified runtime pack.
 
 ## Run and export commands
 

@@ -51,19 +51,7 @@ func (w *writeErrorTracker) Write(data []byte) (int, error) {
 	return n, err
 }
 
-func resolvePublishedRuntime(ctx context.Context, cacheRoot string, lock release.RuntimeLock, env []string, offline bool, dependencies runtimeAssetDependencies) (runtimeAssetSource, error) {
-	assetDir, assetDirSet, duplicate := environmentValue(env, runtimeAssetDirEnv)
-	if duplicate {
-		return runtimeAssetSource{}, fmt.Errorf("launchpack: duplicate %s", runtimeAssetDirEnv)
-	}
-	if assetDirSet {
-		if assetDir == "" {
-			return runtimeAssetSource{}, fmt.Errorf("launchpack: %s must not be empty", runtimeAssetDirEnv)
-		}
-		if !filepath.IsAbs(assetDir) || filepath.Clean(assetDir) != assetDir {
-			return runtimeAssetSource{}, fmt.Errorf("launchpack: %s must be an absolute clean path", runtimeAssetDirEnv)
-		}
-	}
+func resolvePublishedRuntime(ctx context.Context, cacheRoot string, lock release.RuntimeLock, assetDir string, offline bool, fetch runtimebundle.FetchFunc) (runtimeAssetSource, error) {
 	manifest, data, err := acquireVersionedReleaseManifest(ctx, versionedReleaseManifestSpec{
 		CacheRoot: cacheRoot,
 		Namespace: "runtime",
@@ -73,7 +61,7 @@ func resolvePublishedRuntime(ctx context.Context, cacheRoot string, lock release
 		MirrorDir: assetDir,
 		Offline:   offline,
 		MaxSize:   maxRuntimeManifestSize,
-		Fetch:     dependencies.fetch,
+		Fetch:     fetch,
 	}, func(data []byte) (release.RuntimeManifest, error) {
 		return release.ParseRuntimeManifestForRelease(data, lock.RuntimeVersion, lock.RequiredAssets)
 	}, func(manifest release.RuntimeManifest) string {
@@ -82,17 +70,13 @@ func resolvePublishedRuntime(ctx context.Context, cacheRoot string, lock release
 	if err != nil {
 		return runtimeAssetSource{}, fmt.Errorf("launchpack: acquire runtime release manifest: %w", err)
 	}
-	manifestDir := ""
-	if assetDirSet {
-		manifestDir = assetDir
-	}
-	return runtimeAssetSource{manifest: manifest, manifestSHA256: digestBytes(data), manifestDir: manifestDir, fetch: dependencies.fetch}, nil
+	return runtimeAssetSource{manifest: manifest, manifestSHA256: digestBytes(data), manifestDir: assetDir, fetch: fetch}, nil
 }
 
 func acquireReleaseAsset(ctx context.Context, root string, asset release.RuntimeAsset, url, localDir string, offline bool, fetch runtimebundle.FetchFunc) (*runtimebundle.AcquiredFile, error) {
 	name := asset.SHA256 + "-" + asset.Name
 	if localDir != "" {
-		if !filepath.IsAbs(localDir) || filepath.Clean(localDir) != localDir {
+		if !isCleanAbsolutePath(localDir) {
 			return nil, fmt.Errorf("launchpack: %s must be an absolute clean path", runtimeAssetDirEnv)
 		}
 		src := filepath.Join(localDir, asset.Name)

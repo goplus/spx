@@ -20,6 +20,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,9 +91,7 @@ func TestBuildShellPlanShellExportsRoundTrip(t *testing.T) {
 				"TARGET": tt.plan.Target, "PLATFORM": tt.plan.Platform,
 				"TEMPLATE_SCONS_COMMAND_COUNT": "0", "TEMPLATE_POST_COMMAND_COUNT": "0",
 			}
-			for key, value := range tt.want {
-				want[key] = value
-			}
+			maps.Copy(want, tt.want)
 			keys := []string{
 				"TARGET", "PLATFORM", "EDITOR_SOURCE", "EDITOR_DESTINATION", "EDITOR_USE_VSPROJ",
 				"TEMPLATE_SCONS_PLATFORM", "TEMPLATE_SOURCE", "TEMPLATE_DESTINATION", "TEMPLATE_POST_DIR",
@@ -136,8 +135,8 @@ func TestBuildShellPlanShellExportsRoundTrip(t *testing.T) {
 
 func TestResolveEngineBuildShellPlanDesktopMappings(t *testing.T) {
 	repoRoot := t.TempDir()
-	goPath := filepath.Join(repoRoot, "go path's")
-	t.Setenv("GOPATH", goPath)
+	binDir := filepath.Join(repoRoot, "spx bin's")
+	t.Setenv("SPX_BIN", binDir)
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("USERPROFILE", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
@@ -163,12 +162,12 @@ func TestResolveEngineBuildShellPlanDesktopMappings(t *testing.T) {
 				want := BuildShellPlan{Target: target, Platform: tt.platform}
 				if target == "editor" {
 					want.EditorSource = filepath.Join("bin", "godot."+tt.sconsPlatform+".editor.dev."+arch+tt.editorSuffix)
-					want.EditorDestination = filepath.Join(goPath, "bin", "gdspx"+version+tt.editorSuffix)
+					want.EditorDestination = filepath.Join(binDir, "gdspx"+version+tt.editorSuffix)
 					want.EditorUseVSProj = tt.useVSProj
 				} else {
 					want.TemplateSConsPlatform = tt.sconsPlatform
 					want.TemplateSource = filepath.Join("bin", "godot."+tt.sconsPlatform+".template_release."+arch+tt.templateSuffix)
-					want.TemplateDestination = filepath.Join(goPath, "bin", "gdspxrt"+version+tt.templateSuffix)
+					want.TemplateDestination = filepath.Join(binDir, "gdspxrt"+version+tt.templateSuffix)
 				}
 				if !reflect.DeepEqual(plan, want) {
 					t.Fatalf("build plan = %#v, want %#v", plan, want)
@@ -209,7 +208,7 @@ func TestParseEnvExportEngineBuildShellArgs(t *testing.T) {
 
 func TestResolveEngineBuildShellPlanTreatsWebEditorAsTemplate(t *testing.T) {
 	repoRoot := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 
@@ -221,14 +220,15 @@ func TestResolveEngineBuildShellPlanTreatsWebEditorAsTemplate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve Web editor build plan: %v", err)
 	}
-	if plan.Target != "template" || plan.WebCachedTemplateZip == "" {
+	want := filepath.Join(repoRoot, ".spx", "bin", "gdspx"+release.DefaultRuntimeLock().RuntimeVersion+"_webpack.zip")
+	if plan.Target != "template" || plan.WebCachedTemplateZip != want {
 		t.Fatalf("Web editor build plan = %#v, want normal template plan", plan)
 	}
 }
 
 func TestResolveEngineBuildShellPlanTreatsEnvironmentWebEditorAsTemplate(t *testing.T) {
 	repoRoot := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 	t.Setenv("PLATFORM", "web")
@@ -244,7 +244,7 @@ func TestResolveEngineBuildShellPlanTreatsEnvironmentWebEditorAsTemplate(t *test
 
 func TestResolveEngineBuildShellPlanIOSMatrix(t *testing.T) {
 	repoRoot := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 
@@ -274,7 +274,7 @@ func TestResolveEngineBuildShellPlanIOSMatrix(t *testing.T) {
 
 func TestResolveEngineBuildShellPlanAndroidMatrix(t *testing.T) {
 	repoRoot := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 
@@ -299,7 +299,7 @@ func TestResolveEngineBuildShellPlanAndroidMatrix(t *testing.T) {
 
 func TestResolveEngineBuildShellPlanEditorUsesHostArtifactNames(t *testing.T) {
 	repoRoot := t.TempDir()
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 	version := release.DefaultRuntimeLock().RuntimeVersion
@@ -343,16 +343,21 @@ func TestResolveEngineBuildShellPlanEditorUsesHostArtifactNames(t *testing.T) {
 	}
 }
 
-func TestWebBuildModesShareCachedTemplate(t *testing.T) {
-	for _, mode := range []string{"", "normal", "minigame", "miniprogram"} {
+func TestWebBuildTemplateByMode(t *testing.T) {
+	for mode, name := range map[string]string{
+		"":            "gdspxtest_webpack.zip",
+		"normal":      "gdspxtest_webpack.zip",
+		"minigame":    "gdspxtest_webminigame.zip",
+		"miniprogram": "gdspxtest_webminiprogram.zip",
+	} {
 		t.Run(mode, func(t *testing.T) {
-			plan, err := resolveEngineBuildShellPlan(buildEnvironment{GoPath: "go", Version: "test"}, BuildConfig{
+			plan, err := resolveEngineBuildShellPlan(buildEnvironment{BinDir: "bin", Version: "test"}, BuildConfig{
 				Target: "template", Platform: "web", Mode: mode,
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := filepath.Join("go", "bin", "gdspxtest_webpack.zip"); plan.WebCachedTemplateZip != want {
+			if want := filepath.Join("bin", name); plan.WebCachedTemplateZip != want {
 				t.Fatalf("cached template = %q, want %q", plan.WebCachedTemplateZip, want)
 			}
 		})

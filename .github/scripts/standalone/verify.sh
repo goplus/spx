@@ -23,8 +23,8 @@ assert_smoke_test_result() {
 
 run_smoke_test() (
   local spx="$1" project="$2" log_path="$3" platform="$4" isolated_dir="$5" status module_cache build_cache
-  # Keep compiler caches, but prevent a binary without embedded runtime assets
-  # from falling back to assets installed by the preparation step in GOPATH/bin.
+  # Only the standalone executable may supply the runtime.
+  unset SPX_BIN
   module_cache="$(go env GOMODCACHE)"
   build_cache="$(go env GOCACHE)"
   export GOMODCACHE="$module_cache" GOCACHE="$build_cache"

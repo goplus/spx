@@ -28,8 +28,13 @@ bridge and payload are content-digested.
 An explicit `SPX_RUNTIME_LOCAL_MANIFEST` or `SPX_RUNTIME_ASSET_DIR` takes
 priority and fails closed. Otherwise, the command uses the verified release
 cache and download first. When the selected SPX module is a source checkout,
-an unpublished runtime or failed acquisition falls back to the exact-version
-Engine and PCK in the first `GOPATH/bin`. Both files must be regular,
+an unpublished runtime or failed acquisition falls back to one local installation.
+An absolute `SPX_BIN` takes precedence. Otherwise, the launcher uses the running
+CLI's custom directory if `make install` registered it for the selected checkout.
+All other source checkouts use their own `.spx/bin`.
+
+The launcher checks the local manifest in `.spx-runtime/` under the selected
+directory before looking for the pair directly. Both files must be regular,
 non-symlink files and are hashed again before packaging. If they are missing,
 run `make dev` in the SPX checkout; `buildlauncher` never starts a Godot build.
 Set `SPX_RUNTIME_OFFLINE=1` to skip network access and use cache/local fallback.

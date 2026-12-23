@@ -49,7 +49,7 @@ func TestResolveBuildEnvironment(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			repoRoot := t.TempDir()
-			t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+			t.Setenv("SPX_BIN", "")
 			t.Setenv("HOME", repoRoot)
 			t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 			t.Setenv("GODOT_SRC", test.godotSrc)
@@ -86,7 +86,7 @@ func TestBuildEnvironmentShellExports(t *testing.T) {
 		EngineDir:       "/engine's source",
 		SPXModuleSrc:    "/module",
 		EngineVersion:   "4.5.stable",
-		GoPath:          "/go",
+		BinDir:          "/project with spaces/.spx/bin",
 		Version:         "v1",
 		GodotRepository: "https://example.com/godot",
 		GodotRef:        "refs/heads/main",
@@ -100,7 +100,7 @@ export ENGINE_DIR='/engine'"'"'s source'
 export GODOT_SRC='/engine'"'"'s source'
 export SPX_MODULE_SRC='/module'
 export ENGINE_VERSION='4.5.stable'
-export GOPATH='/go'
+export SPX_BIN='/project with spaces/.spx/bin'
 export VERSION='v1'
 export GODOT_REPOSITORY='https://example.com/godot'
 export GODOT_REF='refs/heads/main'
@@ -250,10 +250,8 @@ func TestEnsureEngineSourceCleansFailedClone(t *testing.T) {
 
 	wantErr := errors.New("fetch failed")
 	err := shared.EnsureEngineSource(repoRoot, func(_ string, args ...string) error {
-		for _, arg := range args {
-			if arg == "fetch" {
-				return wantErr
-			}
+		if slices.Contains(args, "fetch") {
+			return wantErr
 		}
 		return nil
 	})
@@ -432,16 +430,14 @@ func TestEnsureEngineSourceChecksExistingPinnedIdentity(t *testing.T) {
 }
 
 func TestResolveBuildEnvironmentRejectsUnavailablePaths(t *testing.T) {
-	for _, scenario := range []string{"GOPATH", "home"} {
+	for _, scenario := range []string{"SPX_BIN", "home"} {
 		t.Run(scenario, func(t *testing.T) {
 			root := t.TempDir()
 			t.Setenv("HOME", root)
 			t.Setenv("USERPROFILE", root)
-			gopath := filepath.Join(root, "go")
-			t.Setenv("GOPATH", gopath)
-			if scenario == "GOPATH" {
-				t.Setenv("GOPATH", "")
-				t.Setenv("PATH", t.TempDir())
+			t.Setenv("SPX_BIN", "")
+			if scenario == "SPX_BIN" {
+				t.Setenv("SPX_BIN", "relative")
 			} else {
 				t.Setenv("HOME", "")
 				t.Setenv("USERPROFILE", "")
@@ -600,4 +596,15 @@ func writeSPXModuleFixture(t *testing.T, root string) string {
 		t.Fatal(err)
 	}
 	return source
+}
+
+func TestWebTemplatesBelongToWorktree(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", "")
+	t.Setenv("APPDATA", "")
+	t.Setenv("SPX_BIN", filepath.Join(root, "custom bin"))
+	env, err := shared.ResolveBuildEnvironment(root, "web")
+	if err != nil || env.TemplateDir != os.Getenv("SPX_BIN") {
+		t.Fatalf("Web template directory = %q, %v", env.TemplateDir, err)
+	}
 }

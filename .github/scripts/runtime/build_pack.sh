@@ -22,9 +22,8 @@ fi
 "$BUILDCTL" runtime export-pack \
   --engine-asset-dir "$engine_asset_directory"
 
-gopath="$(go env GOPATH | tr -d '\r\n')"
-gopath="${gopath%%:*}"
-runtime_pack="$gopath/bin/spx-runtime-assets.zip"
+bin_dir="$("$BUILDCTL" env bin-dir | tr -d '\r')"
+runtime_pack="$bin_dir/spx-runtime-assets.zip"
 if [ ! -s "$runtime_pack" ]; then
   echo "[error] Runtime asset bundle not found: $runtime_pack" >&2
   exit 1

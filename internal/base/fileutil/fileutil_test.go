@@ -251,6 +251,53 @@ func TestZipDirectoryUsesSortedSlashPathsAndContent(t *testing.T) {
 	}
 }
 
+func TestZipDirectoryExcludesPreviousAndTemporaryArchives(t *testing.T) {
+	src := t.TempDir()
+	t.Chdir(src)
+	dst := filepath.Join("archives", "out.zip")
+	for _, content := range []string{"original", "updated"} {
+		writeReplacementFile(t, "asset", content, 0o600)
+		if err := ZipDirectory(src, dst); err != nil {
+			t.Fatal(err)
+		}
+		if got := readZipEntries(t, dst); len(got) != 1 || got[0] != (zipEntry{"asset", content}) {
+			t.Fatalf("archive contains unexpected entries: %#v", got)
+		}
+	}
+}
+
+func TestZipPreservesDestinationDirectory(t *testing.T) {
+	src := t.TempDir()
+	for name, write := range map[string]func(string) error{
+		"directory": func(dst string) error { return ZipDirectory(src, dst) },
+		"named":     func(dst string) error { return WriteNamedZip(dst, nil) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dst := t.TempDir()
+			keep := filepath.Join(dst, "keep")
+			writeReplacementFile(t, keep, "previous", 0o600)
+			if err := write(dst); err == nil {
+				t.Fatal("directory accepted as ZIP destination")
+			}
+			assertReplacementContent(t, keep, "previous")
+		})
+	}
+}
+
+func TestWriteNamedZipPreservesPreviousArchiveOnEntryFailure(t *testing.T) {
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "out.zip")
+	writeReplacementFile(t, dst, "previous archive", 0o600)
+	err := WriteNamedZip(dst, map[string]string{"missing": filepath.Join(dir, "missing")})
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing entry error = %v", err)
+	}
+	assertReplacementContent(t, dst, "previous archive")
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("temporary files left after failure: %v, %v", entries, err)
+	}
+}
+
 func TestFileOperationsRejectInvalidSourcesAndBlockedDestinations(t *testing.T) {
 	root := t.TempDir()
 	source := filepath.Join(root, "source")
@@ -301,11 +348,14 @@ func TestZipDirectoryPropagatesDanglingSymlinkError(t *testing.T) {
 		t.Skipf("symlinks unavailable: %v", err)
 	}
 
-	err := ZipDirectory(src, filepath.Join(t.TempDir(), "out.zip"))
+	dst := filepath.Join(t.TempDir(), "out.zip")
+	writeReplacementFile(t, dst, "previous archive", 0o600)
+	err := ZipDirectory(src, dst)
 	var pathErr *os.PathError
 	if !errors.Is(err, os.ErrNotExist) || !errors.As(err, &pathErr) || pathErr.Path != link {
 		t.Fatalf("ZipDirectory error = %v, want missing symlink target for %s", err, link)
 	}
+	assertReplacementContent(t, dst, "previous archive")
 	if data, err := os.ReadFile(source); err != nil || string(data) != "preserved" {
 		t.Fatalf("source changed: content = %q, error = %v", data, err)
 	}

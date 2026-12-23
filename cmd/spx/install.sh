@@ -1,196 +1,90 @@
 #!/bin/bash
 set -euo pipefail
 
-# Read app name from appname.txt file
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
-
-. "$SCRIPT_DIR/../internal/macos_go_toolchain.sh"
+cd "$(dirname "${BASH_SOURCE[0]}")"
+. ../internal/macos_go_toolchain.sh
 configure_macos_go_toolchain
 
-appname=$(cat appname.txt)
-os_name="${OS:-}"
-GOPATH="$(go env GOPATH)"
-gopath_bin_dir="$GOPATH/bin"
-install_web=0
-embed_runtime="${SPX_EMBED_RUNTIME:-1}"
+buildctl() {
+    go run -buildvcs=false ../../internal/cmd/buildctl "$@"
+}
 
+install_web=0
+reuse_bridge=0
+embed_runtime="${SPX_EMBED_RUNTIME:-1}"
 for arg in "$@"; do
     case "$arg" in
-        --web)
-            install_web=1
-            ;;
-        --embed-runtime)
-            embed_runtime=1
-            ;;
-        --no-embed-runtime)
-            embed_runtime=0
-            ;;
-        *)
-            echo "Warning: ignoring unknown install.sh flag: $arg"
-            ;;
+        --web) install_web=1 ;;
+        --reuse-bridge) reuse_bridge=1 ;;
+        --embed-runtime) embed_runtime=1 ;;
+        --no-embed-runtime) embed_runtime=0 ;;
+        *) echo "Warning: ignoring unknown install.sh flag: $arg" >&2 ;;
     esac
 done
 
-is_truthy() {
-    case "${1:-}" in
-        1|true|TRUE|yes|YES|on|ON)
-            return 0
-            ;;
-        *)
-            return 1
-            ;;
-    esac
-}
+SPX_BIN="$(buildctl env bin-dir | tr -d '\r')"
+export SPX_BIN
+mkdir -p "$SPX_BIN"
 
-runtime_asset_dir="./internal/runtimeasset/assets"
-runtime_asset_placeholder="$runtime_asset_dir/placeholder.txt"
-runtime_asset_manifest="$runtime_asset_dir/manifest.json"
-runtime_version=""
-runtime_name=""
-runtime_pack=""
-runtime_goos=""
-runtime_goarch=""
-runtime_lib_name=""
-
-cleanup_embedded_runtime_assets() {
-    mkdir -p "$runtime_asset_dir"
-    find "$runtime_asset_dir" -maxdepth 1 -type f ! -name "$(basename "$runtime_asset_placeholder")" -delete
-}
-
-require_file() {
-    local path="$1"
-    local description="$2"
-
-    if [ ! -f "$path" ]; then
-        echo "Error: $description not found: $path"
+# go build -o treats an existing directory as a request to write inside it.
+check_destination() {
+    if [[ -L "$1" || ( -e "$1" && ! -f "$1" ) ]]; then
+        echo "Refusing to replace non-regular file: $1" >&2
         exit 1
     fi
 }
 
-resolve_runtime_asset_names() {
-    local goexe libext
-
-    runtime_version="$(GOFLAGS="-buildvcs=false" go run ../../.github/cmd/runtime-version | tr -d '\r\n')"
-    runtime_goos="$(go env GOOS | tr -d '\r\n')"
-    runtime_goarch="$(go env GOARCH | tr -d '\r\n')"
-    goexe="$(go env GOEXE | tr -d '\r\n')"
-    runtime_name="gdspxrt${runtime_version}${goexe}"
-    runtime_pack="gdspxrt${runtime_version}.pck"
-
-    case "$runtime_goos" in
-        darwin)
-            libext="dylib"
-            ;;
-        linux)
-            libext="so"
-            ;;
-        windows)
-            libext="dll"
-            ;;
-        *)
-            echo "Error: unsupported runtime OS: $runtime_goos"
-            exit 1
-            ;;
-    esac
-    runtime_lib_name="gdspx-${runtime_goos}-${runtime_goarch}.${libext}"
+assets=internal/runtimeasset/assets
+clean_assets() {
+    find "$assets" -maxdepth 1 -type f ! -name placeholder.txt -delete
 }
 
-ensure_runtime_assets_for_embedding() {
-    if [ -f "$gopath_bin_dir/$runtime_name" ] && [ -f "$gopath_bin_dir/$runtime_pack" ]; then
-        return 0
+stage_runtime() {
+    local version engine pack
+    version="$(go run -buildvcs=false ../../.github/cmd/runtime-version | tr -d '\r')"
+    engine="gdspxrt$version$goexe"
+    pack="gdspxrt$version.pck"
+    if [ ! -s "$SPX_BIN/$pack" ]; then
+        buildctl engine download --runtime
+    elif [ ! -s "$SPX_BIN/$engine" ]; then
+        # Keep an existing pack, including one exported from local sources.
+        buildctl engine download --runtime --skip-runtime-pack
     fi
 
-    echo "Preparing runtime assets for embedded SPX build..."
-    GOFLAGS="-buildvcs=false" go run ../../internal/cmd/buildctl engine download --runtime
+    # Hash exactly the files that go:embed will read.
+    cp "$SPX_BIN/$engine" "$SPX_BIN/$pack" "$bridge_src" "$assets/"
+    go run -buildvcs=false ../../.github/cmd/runtime-manifest \
+        "$engine=$assets/$engine" "$pack=$assets/$pack" "$bridge=$assets/$bridge" > "$assets/manifest.json"
 }
 
-build_ispxnative() {
-    ( cd ../ispxnative && ./build.sh )
-}
-
-copy_ispxnative_runtime_lib() {
-    local destination_dir="$1"
-
-    mkdir -p "$destination_dir"
-    require_file "../ispxnative/$runtime_lib_name" "runtime shared library"
-    cp "../ispxnative/$runtime_lib_name" "$destination_dir/"
-}
-
-write_runtime_asset_manifest() {
-    GOFLAGS="-buildvcs=false" go run ../../.github/cmd/runtime-manifest \
-        "$runtime_name=$gopath_bin_dir/$runtime_name" \
-        "$runtime_pack=$gopath_bin_dir/$runtime_pack" \
-        "$runtime_lib_name=../ispxnative/$runtime_lib_name" > "$runtime_asset_manifest"
-}
-
-stage_embedded_runtime_assets() {
-    require_file "$gopath_bin_dir/$runtime_name" "runtime executable"
-    require_file "$gopath_bin_dir/$runtime_pack" "runtime pack"
-
-    cleanup_embedded_runtime_assets
-    cp "$gopath_bin_dir/$runtime_name" "$runtime_asset_dir/"
-    cp "$gopath_bin_dir/$runtime_pack" "$runtime_asset_dir/"
-    copy_ispxnative_runtime_lib "$runtime_asset_dir"
-    write_runtime_asset_manifest
-}
-
-build_spx_binary() {
-    if [ "$os_name" = "Windows_NT" ]; then
-       # Fix for Windows MinGW linker duplicate symbol errors with Go 1.24
-       go build -ldflags="-extldflags=-Wl,--allow-multiple-definition" -o "$appname"
-    else
-       go build -o "$appname"
-    fi
-}
-
-install_web_runtime() {
-    local goroot
-    echo "Installing ispx web runtime..."
-    # Ship the JS loader from the same Go toolchain as the interpreter.
-    goroot="$(go env GOROOT | tr -d '\r')"
-    require_file "$goroot/lib/wasm/wasm_exec.js" "Go WASM loader"
-    GOOS=js GOARCH=wasm GOFLAGS="-buildvcs=false" go build -trimpath -ldflags "-s -w" \
-        -o "$gopath_bin_dir/ispx.wasm" ../ispx
-    # Optimized builds recreate the compressed file from the new interpreter.
-    rm -f "$gopath_bin_dir/ispx.wasm.br"
-    rm -rf "$gopath_bin_dir/ispx"
-    mkdir -p "$gopath_bin_dir/ispx"
-    cp ../ispx/web/* "$gopath_bin_dir/ispx/"
-    cp "$goroot/lib/wasm/wasm_exec.js" "$gopath_bin_dir/ispx/go.wasm.exec.js"
-    echo "Installed ispx web runtime to $gopath_bin_dir/ispx/"
-}
-
-resolve_runtime_asset_names
-if is_truthy "$embed_runtime"; then
-    embed_runtime=1
+goexe="$(go env GOEXE | tr -d '\r')"
+cli="$SPX_BIN/$(cat appname.txt)$goexe"
+check_destination "$cli"
+if [ "$reuse_bridge" -eq 1 ]; then
+    bridge="$(cd ../ispxnative && ./build.sh --name)"
+    bridge_src="$SPX_BIN/$bridge"
 else
-    embed_runtime=0
+    bridge="$(cd ../ispxnative && ./build.sh)"
+    bridge_src="../ispxnative/$bridge"
 fi
-
-if [ "$embed_runtime" -eq 1 ]; then
-    cleanup_embedded_runtime_assets
-    trap cleanup_embedded_runtime_assets EXIT
-    ensure_runtime_assets_for_embedding
-fi
-
-build_ispxnative
-
-if [ "$embed_runtime" -eq 1 ]; then
-    stage_embedded_runtime_assets
-fi
-
-# install cmd
-if [ "$os_name" = "Windows_NT" ]; then
-   appname="${appname}.exe"
-fi
-
-build_spx_binary
-require_file "$appname" "built spx binary"
-mv "$appname" "$gopath_bin_dir/"
-
+check_destination "$SPX_BIN/$bridge"
 if [ "$install_web" -eq 1 ]; then
-    install_web_runtime
+    buildctl runtime build-wasm
 fi
 
-copy_ispxnative_runtime_lib "$gopath_bin_dir"
+clean_assets
+case "$embed_runtime" in
+    1|true|TRUE|yes|YES|on|ON)
+        trap clean_assets EXIT
+        stage_runtime
+        ;;
+esac
+
+build_flags=(-o "$cli")
+if [ "$goexe" = .exe ]; then
+    build_flags+=("-ldflags=-extldflags=-Wl,--allow-multiple-definition")
+fi
+go build "${build_flags[@]}" .
+if [ "$reuse_bridge" -eq 0 ]; then
+    cp "$bridge_src" "$SPX_BIN/"
+fi

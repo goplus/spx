@@ -28,7 +28,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/base/spxlink"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/launchpack"
+	"github.com/goplus/spx/v4/internal/release"
 )
 
 func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
@@ -89,8 +92,8 @@ func TestBuildLauncherDispatchesBeforeLegacySetup(t *testing.T) {
 	if got, err := os.ReadFile(output); err != nil || string(got) != "launcher" {
 		t.Fatalf("output = %q, err = %v", got, err)
 	}
-	if cmd.ProjectDir != "" || cmd.CmdPath != "" || cmd.LibPath != "" {
-		t.Fatalf("legacy setup ran: project=%q cmd=%q lib=%q", cmd.ProjectDir, cmd.CmdPath, cmd.LibPath)
+	if cmd.ProjectDir != "" || cmd.EditorPath != "" || cmd.LibPath != "" {
+		t.Fatalf("legacy setup ran: project=%q cmd=%q lib=%q", cmd.ProjectDir, cmd.EditorPath, cmd.LibPath)
 	}
 }
 
@@ -325,5 +328,101 @@ func findSPXRoot(t *testing.T) string {
 			t.Fatal("SPX source root not found")
 		}
 		dir = parent
+	}
+}
+
+func TestBuildLauncherSelectsRegisteredSourceRuntime(t *testing.T) {
+	home := t.TempDir()
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, home)
+	}
+	for _, key := range []string{"SPX_BIN", "SPX_RUNTIME_LOCAL_MANIFEST", "SPX_RUNTIME_ASSET_DIR"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOPROXY", "off")
+	t.Setenv("GOWORK", "off")
+	t.Setenv("SPX_RUNTIME_OFFLINE", "1")
+	setTestCommandLine(t, "spx", "buildlauncher")
+
+	root, err := canonicalDirectory(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := filepath.Join(root, "source")
+	writeCommandTestFile(t, filepath.Join(source, "go.mod"), "module "+spxModulePath+"\n")
+	writeCommandTestFile(t, filepath.Join(source, "cmd/ispxnative/main.go"), "package main\n")
+	game := t.TempDir()
+	writeCommandTestFile(t, filepath.Join(game, "go.mod"), "module example.com/game\n\ngo 1.25.0\nrequire "+spxModulePath+" v4.0.0\nreplace "+spxModulePath+" => \""+filepath.ToSlash(source)+"\"\n")
+	writeCommandTestFile(t, filepath.Join(game, "gox.mod"), "project main.spx Game "+spxModulePath+" math\npack assets index.json\n")
+	writeCommandTestFile(t, filepath.Join(game, "main.spx"), "onStart => {}\n")
+
+	spec, err := release.HostRuntimeSpecFor(release.DefaultRuntimeLock(), runtime.GOOS, runtime.GOARCH)
+	if err != nil {
+		t.Fatal(err)
+	}
+	custom := filepath.Join(root, "custom bin")
+	other := filepath.Join(root, "other")
+	for bin, label := range map[string]string{spxpath.WorktreeBin(source): "source", custom: "custom", other: "other"} {
+		writeCommandTestFile(t, filepath.Join(bin, spec.RuntimeName), label+" engine")
+		writeCommandTestFile(t, filepath.Join(bin, spec.PackName), label+" pack")
+	}
+	cli := spxpath.Executable(custom, "spx")
+	if err := os.WriteFile(cli, []byte("spx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	registry, err := spxlink.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.Register(source, custom); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := registry.Resolve(game, game, os.Getenv("SPX_BIN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Dir(selected)
+	for _, tc := range []struct {
+		name, bin string
+		override  *string
+		want      string
+	}{
+		{"matched registration", bin, nil, "custom"},
+		{"empty SPX_BIN", bin, new(""), "custom"},
+		{"different installation", other, nil, "source"},
+		{"explicit SPX_BIN", bin, new(other), "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.override != nil {
+				t.Setenv("SPX_BIN", *tc.override)
+			}
+			before, present := os.LookupEnv("SPX_BIN")
+			cmd := &CmdTool{BinDir: tc.bin, Args: ExtraArgs{Path: game, Output: filepath.Join(t.TempDir(), "game")}}
+			cmd.launcherBuilder = func(ctx context.Context, cfg launchpack.Config) (launchpack.Result, error) {
+				cfg.RuntimeCacheRoot = t.TempDir()
+				assets, err := launchpack.AcquireRuntimeAssets(ctx, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer assets.Cleanup()
+				if got := readTestFile(t, assets.EnginePath); got != tc.want+" engine" {
+					t.Fatalf("engine = %q", got)
+				}
+				if got := readTestFile(t, assets.PackPath); got != tc.want+" pack" {
+					t.Fatalf("pack = %q", got)
+				}
+				return launchpack.Result{}, os.WriteFile(cfg.Output, []byte("launcher"), 0o755)
+			}
+			if err := cmd.runBuildLauncher(); err != nil {
+				t.Fatal(err)
+			}
+			if got, set := os.LookupEnv("SPX_BIN"); set != present || got != before {
+				t.Fatalf("changed process SPX_BIN to %q", got)
+			}
+		})
 	}
 }

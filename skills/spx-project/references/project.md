@@ -32,12 +32,19 @@ inside their family's directory. [Project asset guide](https://github.com/goplus
 
 ## Run and verify
 
-From the SPX checkout, `make setup` installs the CLI and host runtime.
-`make setup-web MODE=normal` prepares assets for standard Web preview.
+In an SPX checkout, run `make install` for desktop or `make install WEB=1`
+to include Web. Both register the checkout with the shared `spx` launcher.
+Put Go's bin directory first on `PATH` and check the selected CLI with
+`spx which`. Use `make setup-web` to prepare Web only.
+
+`spx runweb` prepares a missing Web engine or interpreter in the selected
+worktree's default installation, even for games outside the checkout. Prepare
+custom `SPX_BIN` installations explicitly with `make install WEB=1`.
 
 ```sh
 spx runnative --path ./my-game  # Build and run on desktop
-spx runweb --path ./my-game     # Preview on the Web
+spx runweb ./my-game            # Preview on an available port
+spx stopweb ./my-game           # Stop this project's preview
 ```
 
 Exercise the changed interaction in the target runtime to check asset loading and behavior.

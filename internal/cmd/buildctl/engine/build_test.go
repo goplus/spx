@@ -107,7 +107,7 @@ func TestBuildEngineDesktopCommands(t *testing.T) {
 						t.Fatal(err)
 					}
 					buildEnv := buildEnvironment{
-						EngineDir: filepath.Join(root, "godot"), GoPath: filepath.Join(root, "go path"),
+						EngineDir: filepath.Join(root, "godot"), BinDir: filepath.Join(root, "spx bin"),
 						Platform: platform, Arch: "arm64", Version: "test",
 					}
 					plan, err := resolveEngineBuildShellPlan(buildEnv, BuildConfig{Target: target, Platform: platform})
@@ -127,6 +127,10 @@ func TestBuildEngineDesktopCommands(t *testing.T) {
 					wantArgs = append(wantArgs, "custom_modules="+moduleSource)
 					mustWriteFile(t, source, []byte("stale"))
 					mustWriteFile(t, destination, []byte("old installation"))
+					linked := filepath.Join(root, "linked template")
+					if err := linkOrCopyFile(destination, linked); err != nil {
+						t.Fatal(err)
+					}
 					database := filepath.Join(buildEnv.EngineDir, "compile_commands.json")
 					mustWriteFile(t, database, []byte("[]\n"))
 					scons := filepath.Join(root, "build tools", "scons")
@@ -186,6 +190,9 @@ fi
 					if err != nil || string(data) != wantOutput {
 						t.Fatalf("installed artifact = %q (%v), want %q", data, err, wantOutput)
 					}
+					if got, err := os.ReadFile(linked); err != nil || string(got) != "old installation" {
+						t.Fatalf("build mutated a shared template: %q, %v", got, err)
+					}
 					if _, err := os.Stat(filepath.Join(buildEnv.EngineDir, ".spx_build_lock")); !errors.Is(err, os.ErrNotExist) {
 						t.Fatalf("build lock was not released: %v", err)
 					}
@@ -208,7 +215,7 @@ func TestBuildEngineEditorModuleTests(t *testing.T) {
 					t.Fatal(err)
 				}
 				buildEnv := buildEnvironment{
-					EngineDir: filepath.Join(root, "godot"), GoPath: filepath.Join(root, "go path"),
+					EngineDir: filepath.Join(root, "godot"), BinDir: filepath.Join(root, "spx bin"),
 					Platform: platform, Arch: "arm64", Version: "test",
 				}
 				plan, err := resolveEngineBuildShellPlan(buildEnv, BuildConfig{Target: "editor"})
@@ -293,6 +300,39 @@ printf '%s\n' "$PWD" "$SPX_MARKER" "$@" > "$SPX_RECORD.build"
 	}
 }
 
+func TestAndroidTemplateRequiresJDK(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("JDK fixture requires a POSIX shell")
+	}
+	home := t.TempDir()
+	t.Setenv("JAVA_HOME", home)
+	t.Setenv("PATH", filepath.Join(home, "bin"))
+	writeEngineTestTool(t, filepath.Join(home, "bin", "java"), "exit 1\n")
+	err := buildEngineTemplate(buildEnvironment{EngineDir: t.TempDir()}, nil, "scons", shared.SPXModule{}, BuildShellPlan{Platform: "android"})
+	if err == nil || !strings.Contains(err.Error(), "JDK") {
+		t.Fatalf("build without JDK or package manager: %v", err)
+	}
+}
+
+func TestAndroidTemplateKeepsSourceOnAPKFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("mobile template commands require bash")
+	}
+	env := buildEnvironment{EngineDir: t.TempDir(), TemplateDir: t.TempDir()}
+	bin := filepath.Join(env.EngineDir, "bin")
+	mustWriteFile(t, filepath.Join(bin, "android_release.apk"), []byte("apk"))
+	mustWriteFile(t, filepath.Join(bin, "android_source.zip"), []byte("new"))
+	previous := filepath.Join(env.TemplateDir, "android_source.zip")
+	mustWriteFile(t, previous, []byte("previous"))
+	blocked := filepath.Join(env.TemplateDir, "android_release.apk")
+	mustMkdirAll(t, blocked)
+	err := buildMobileTemplate(env, shared.CurrentEnvMap(), ":", BuildShellPlan{Platform: "android"})
+	if err == nil || !strings.Contains(err.Error(), blocked) {
+		t.Fatalf("install blocked APK: %v", err)
+	}
+	assertFileContent(t, previous, "previous")
+}
+
 func TestBuildEngineMobileTemplateCommands(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture executables require a POSIX shell")
@@ -314,7 +354,7 @@ func TestBuildEngineMobileTemplateCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 			buildEnv := buildEnvironment{
-				EngineDir: filepath.Join(root, "godot"), TemplateDir: filepath.Join(root, "templates"),
+				EngineDir: filepath.Join(root, "custom engine"), TemplateDir: filepath.Join(root, "templates"),
 			}
 			plan := BuildShellPlan{
 				Platform:              tt.platform,
@@ -323,6 +363,9 @@ func TestBuildEngineMobileTemplateCommands(t *testing.T) {
 				TemplatePostCommands:  []string{"./gradlew generateGodotTemplates"},
 			}
 			postDir := filepath.Join(buildEnv.EngineDir, plan.TemplatePostDir)
+			if tt.failure == "build" {
+				plan.TemplateSConsCommands = append(plan.TemplateSConsCommands, "arch=should_not_run")
+			}
 			mustMkdirAll(t, buildEnv.TemplateDir)
 			for _, name := range []string{"godot_ios.zip", "android_debug.apk", "android_release.apk", "android_source.zip"} {
 				// Existing artifacts must not be copied when either command fails.
@@ -336,6 +379,7 @@ func TestBuildEngineMobileTemplateCommands(t *testing.T) {
 			scons := filepath.Join(root, "build tools", "scons")
 			writeEngineTestTool(t, scons, `set -eu
 test -s .spx_build_lock/pid
+printf locked > .spx_build_lock/mobile
 printf '%s\n' "$PWD" "$SPX_MARKER" "$JAVA_HOME" "$@" > "$SPX_BUILD_RECORD"
 if [ "$SPX_FAILURE" = build ]; then exit 23; fi
 for name in godot_ios.zip android_debug.apk android_release.apk android_source.zip; do
@@ -343,8 +387,9 @@ for name in godot_ios.zip android_debug.apk android_release.apk android_source.z
 done
 `)
 			writeEngineTestTool(t, filepath.Join(postDir, "gradlew"), `set -eu
-test -s ../.spx_build_lock/pid
-test ! -e "$SPX_ENGINE_DIR/.spx_build_lock"
+test ! -e ../.spx_build_lock
+test -s "$SPX_ENGINE_DIR/.spx_build_lock/pid"
+test -s "$SPX_ENGINE_DIR/.spx_build_lock/mobile"
 test -s "$SPX_BUILD_RECORD"
 printf '%s\n' "$PWD" "$SPX_MARKER" "$JAVA_HOME" "$@" > "$SPX_POST_RECORD"
 if [ "$SPX_FAILURE" = post ]; then exit 23; fi
@@ -357,6 +402,21 @@ printf post > "$SPX_ENGINE_DIR/bin/android_source.zip"
 			env["SPX_ENGINE_DIR"] = buildEnv.EngineDir
 			env["SPX_BUILD_RECORD"] = filepath.Join(root, "build-record")
 			env["SPX_POST_RECORD"] = filepath.Join(root, "post-record")
+			var outputs map[string]string
+			if tt.failure == "success" {
+				if tt.platform == "ios" {
+					outputs = map[string]string{"ios.zip": "built"}
+				} else {
+					outputs = map[string]string{"android_debug.apk": "built", "android_release.apk": "built", "android_source.zip": "post"}
+				}
+			}
+			for name := range outputs {
+				dst := filepath.Join(buildEnv.TemplateDir, name)
+				mustWriteFile(t, dst, []byte("previous"))
+				if err := linkOrCopyFile(dst, filepath.Join(root, "previous", name)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			err = buildEngineTemplate(buildEnv, env, scons, module, plan)
 			if tt.failure == "success" {
 				if err != nil {
@@ -392,22 +452,13 @@ printf post > "$SPX_ENGINE_DIR/bin/android_source.zip"
 					t.Fatalf("build lock %s was not released: %v", lock, err)
 				}
 			}
-			outputs := map[string]string{}
-			if tt.failure == "success" {
-				outputs["ios.zip"] = "built"
-				if tt.platform == "android" {
-					outputs = map[string]string{"android_debug.apk": "built", "android_release.apk": "built", "android_source.zip": "post"}
-				}
-			}
 			entries, err := os.ReadDir(buildEnv.TemplateDir)
 			if err != nil || len(entries) != len(outputs) {
 				t.Fatalf("template outputs = %v (%v), want %v", entries, err, outputs)
 			}
 			for name, want := range outputs {
-				data, err := os.ReadFile(filepath.Join(buildEnv.TemplateDir, name))
-				if err != nil || string(data) != want {
-					t.Fatalf("template %s = %q (%v), want %q", name, data, err, want)
-				}
+				assertFileContent(t, filepath.Join(root, "previous", name), "previous")
+				assertFileContent(t, filepath.Join(buildEnv.TemplateDir, name), want)
 			}
 		})
 	}
@@ -440,53 +491,6 @@ func TestMergeStringMapsOverridesExisting(t *testing.T) {
 	)
 	if merged["PATH"] != "/custom/bin:/usr/bin" || merged["A"] != "1" || merged["B"] != "2" {
 		t.Fatalf("unexpected merged map: %#v", merged)
-	}
-}
-
-func TestPopulateWebTemplateCopies(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "godot.web.template_release.wasm32.nothreads.zip")
-	mustWriteFile(t, src, []byte("zip"))
-	mustWriteFile(t, filepath.Join(root, "web_old.zip"), []byte("old"))
-
-	if err := populateWebTemplateCopies(src, root); err != nil {
-		t.Fatalf("populateWebTemplateCopies returned error: %v", err)
-	}
-	if shared.FileExists(filepath.Join(root, "web_old.zip")) {
-		t.Fatal("expected old web zip to be removed")
-	}
-	srcInfo, err := os.Stat(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{
-		"web_dlink_nothreads_debug.zip",
-		"web_dlink_nothreads_release.zip",
-		"web_nothreads_debug.zip",
-		"web_nothreads_release.zip",
-		"web_dlink_debug.zip",
-		"web_dlink_release.zip",
-		"web_debug.zip",
-		"web_release.zip",
-	} {
-		path := filepath.Join(root, name)
-		if !shared.FileExists(path) {
-			t.Fatalf("expected %s to exist", name)
-		}
-		content, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("ReadFile(%s) returned error: %v", path, err)
-		}
-		if string(content) != "zip" {
-			t.Fatalf("%s content = %q, want zip", name, string(content))
-		}
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if os.SameFile(srcInfo, info) {
-			t.Fatalf("%s is a hard link, want an independent copy", name)
-		}
 	}
 }
 
@@ -633,14 +637,15 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 			mustWriteFile(t, filepath.Join(sdk, "emsdk_env.sh"), []byte("export EMSDK="+shared.ShellQuote(sdk)+"\nexport PATH="+shared.ShellQuote(compilerBin)+":\"$PATH\"\n"))
 			writeEngineTestTool(t, filepath.Join(sdk, "emsdk"), "[ \"$1\" = activate ] || exit 90\n[ \"$SPX_WEB_CASE\" != 'sdk failure' ] || exit 23\n")
 			t.Setenv("SPX_WEB_CASE", tt.name)
-			env := buildEnvironment{EngineDir: filepath.Join(root, "godot"), TemplateDir: filepath.Join(root, "templates"), GoPath: filepath.Join(root, "go"), Version: "test"}
+			env := buildEnvironment{EngineDir: filepath.Join(root, "godot"), TemplateDir: filepath.Join(root, "templates"), BinDir: filepath.Join(root, "bin"), Version: "test"}
 			plan, err := resolveEngineBuildShellPlan(env, BuildConfig{Target: "template", Platform: "web", Mode: tt.mode, WebLinkOptimize: tt.optimize})
 			if err != nil {
 				t.Fatal(err)
 			}
 			source := filepath.Join(env.EngineDir, "bin", "godot.web.template_release.wasm32.nothreads.zip")
 			mustWriteFile(t, source, []byte("web template"))
-			mustWriteFile(t, filepath.Join(env.TemplateDir, "web_old.zip"), []byte("stale"))
+			previous := filepath.Join(env.TemplateDir, "web_debug.zip")
+			mustWriteFile(t, previous, []byte("previous"))
 			commandEnv := shared.CurrentEnvMap()
 			commandEnv["EMSDK"] = "old SDK"
 			commandEnv["SPX_BUILD_RECORD"] = filepath.Join(root, "build-record")
@@ -648,10 +653,16 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 			writeEngineTestTool(t, scons, "[ \"$SPX_WEB_CASE\" != 'build failure' ] || exit 23\nprintf '%s\\n' \"$EMSDK\" \"$@\" > \"$SPX_BUILD_RECORD\"\n")
 			if tt.name == "cache failure" {
 				mustWriteFile(t, filepath.Dir(plan.WebCachedTemplateZip), []byte("blocked"))
+			} else {
+				mustWriteFile(t, plan.WebCachedTemplateZip, []byte("old installation"))
 			}
 			err = buildEngineTemplate(env, commandEnv, scons, module, plan)
 			if commandEnv["EMSDK"] != "old SDK" {
 				t.Fatal("SDK exports mutated the caller environment")
+			}
+			assertFileContent(t, previous, "previous")
+			if entries, err := os.ReadDir(env.TemplateDir); err != nil || len(entries) != 1 {
+				t.Fatalf("Godot template directory changed: %v, %v", entries, err)
 			}
 			if strings.HasSuffix(tt.name, "failure") {
 				if tt.name == "cache failure" {
@@ -663,9 +674,7 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 					if !errors.As(err, &exitErr) || exitErr.ExitCode() != 23 {
 						t.Fatalf("build error = %v, want exit 23", err)
 					}
-				}
-				if !shared.FileExists(filepath.Join(env.TemplateDir, "web_old.zip")) {
-					t.Fatal("failed build replaced existing templates")
+					assertFileContent(t, plan.WebCachedTemplateZip, "old installation")
 				}
 				return
 			}
@@ -678,16 +687,9 @@ func TestBuildEngineWebTemplate(t *testing.T) {
 			}
 			wantArgs = append(wantArgs, "custom_modules="+moduleSource)
 			assertEngineTestCommandRecord(t, commandEnv["SPX_BUILD_RECORD"], wantArgs)
-			for _, destination := range append([]string{plan.WebCachedTemplateZip}, webTemplateNames[:]...) {
-				if !filepath.IsAbs(destination) {
-					destination = filepath.Join(env.TemplateDir, destination)
-				}
-				if data, err := os.ReadFile(destination); err != nil || string(data) != "web template" {
-					t.Fatalf("web template %s = %q, %v", destination, data, err)
-				}
-			}
-			if shared.FileExists(filepath.Join(env.TemplateDir, "web_old.zip")) {
-				t.Fatal("old template was retained")
+			assertFileContent(t, plan.WebCachedTemplateZip, "web template")
+			if entries, err := os.ReadDir(env.BinDir); err != nil || len(entries) != 1 {
+				t.Fatalf("unexpected web installation: %v, %v", entries, err)
 			}
 		})
 	}
@@ -707,9 +709,6 @@ func TestBuildArtifactHelpers(t *testing.T) {
 	mustWriteFile(t, blocked, nil)
 	if err := copyGlobMatches(filepath.Join(root, "*.apk"), blocked); err == nil {
 		t.Fatal("blocked copy destination accepted")
-	}
-	if err := populateWebTemplateCopies(filepath.Join(root, "missing"), filepath.Join(root, "templates")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("missing web artifact=%v", err)
 	}
 	if err := buildEngineTemplate(buildEnvironment{}, nil, "", shared.SPXModule{}, BuildShellPlan{Platform: "unsupported"}); err == nil || !strings.Contains(err.Error(), "unknown platform") {
 		t.Fatalf("unsupported template=%v", err)

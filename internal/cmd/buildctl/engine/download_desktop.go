@@ -32,7 +32,7 @@ func downloadDesktopAssets(env engineDownloadEnv, editorOnly bool) error {
 	binary := func(target, prefix string) binaryInstall {
 		return binaryInstall{
 			assetName: fmt.Sprintf("godot.%s.%s.%s%s", binaryPlatform, target, env.arch, ext),
-			dst:       filepath.Join(env.goBinDir, prefix+env.version+ext),
+			dst:       filepath.Join(env.binDir, prefix+env.version+ext),
 		}
 	}
 

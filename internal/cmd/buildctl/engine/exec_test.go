@@ -241,9 +241,9 @@ func TestLockedEngineScriptCommand(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash is unavailable")
 	}
-	for _, tt := range []struct{ name, workdir, lockDir string }{
-		{"engine", "godot", "godot/.spx_build_lock"},
-		{"android-post", "godot/platform/android/java", "godot/platform/android/.spx_build_lock"},
+	for _, tt := range []struct{ name, workdir string }{
+		{"engine", "godot"},
+		{"android-post", "godot/platform/android/java"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			root, err := filepath.EvalSymlinks(t.TempDir())
@@ -252,18 +252,24 @@ func TestLockedEngineScriptCommand(t *testing.T) {
 			}
 			workdir := filepath.Join(root, tt.workdir)
 			mustMkdirAll(t, workdir)
-			lockDir := filepath.Join(root, tt.lockDir)
+			engineDir := filepath.Join(root, "godot")
+			lockDir := filepath.Join(engineDir, ".spx_build_lock")
 			env := shared.CurrentEnvMap()
 			env["SPX_EXPECTED_DIR"] = workdir
 			env["SPX_EXPECTED_LOCK"] = lockDir
 			env["SPX_MARKER"] = "space ' quote $literal"
+			run := func(name string, args ...string) error {
+				return withEngineBuildLock(engineBuildLockDir(engineDir), func() error {
+					return runTrackedEngineCommandWithEnv(workdir, env, name, args...)
+				})
+			}
 			for _, exitCode := range []int{0, 23} {
 				t.Run(fmt.Sprintf("exit-%d", exitCode), func(t *testing.T) {
 					script := fmt.Sprintf(`[[ "$PWD" == "$SPX_EXPECTED_DIR" ]] || exit 90
 [[ -d "$SPX_EXPECTED_LOCK" && -s "$SPX_EXPECTED_LOCK/pid" ]] || exit 91
 printf '%%s' "$SPX_MARKER" > captured
 exit %d`, exitCode)
-					err := runLockedEngineCommandWithEnv(workdir, env, "bash", "-lc", script)
+					err := run("bash", "-lc", script)
 					if exitCode == 0 {
 						if err != nil {
 							t.Fatal(err)
@@ -283,7 +289,7 @@ exit %d`, exitCode)
 					}
 				})
 			}
-			if err := runLockedEngineCommandWithEnv(workdir, env, filepath.Join(root, "missing-command")); err == nil {
+			if err := run(filepath.Join(root, "missing-command")); err == nil {
 				t.Fatal("missing command succeeded")
 			}
 			if _, err := os.Stat(lockDir); !errors.Is(err, os.ErrNotExist) {

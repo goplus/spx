@@ -1,5 +1,3 @@
-//go:build !darwin && !linux
-
 /*
  * Copyright (c) 2026 The XGo Authors (xgo.dev). All rights reserved.
  *
@@ -16,10 +14,29 @@
  * limitations under the License.
  */
 
-package command
+package webserver
 
-import "errors"
+import (
+	"errors"
+	"flag"
+	"strconv"
+)
 
-func exchangeWebDirectories(staged, final string) error {
-	return errors.ErrUnsupported
+// Zero selects an available port only when the user omitted the flag.
+func RegisterPort(fs *flag.FlagSet, dst *int) {
+	fs.Func("port", "Web server port (default: automatic)", func(raw string) error {
+		port, err := ParsePort(raw)
+		if err == nil {
+			*dst = port
+		}
+		return err
+	})
+}
+
+func ParsePort(raw string) (int, error) {
+	port, err := strconv.ParseUint(raw, 10, 16)
+	if err != nil || port == 0 {
+		return 0, errors.New("invalid port number: expected 1–65535")
+	}
+	return int(port), nil
 }

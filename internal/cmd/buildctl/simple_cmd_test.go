@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/workflow"
 	"github.com/goplus/spx/v4/internal/release"
@@ -52,6 +53,8 @@ func TestRunDispatchesUsageAndUnknownCommands(t *testing.T) {
 		{name: "missing command", wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"help"}},
 		{name: "unknown", args: []string{"unknown"}, contains: `unknown command "unknown"`},
+		{name: "invalid install mode", args: []string{"install", "--web=unknown"}, contains: "unsupported web-mode"},
+		{name: "invalid install flag", args: []string{"install", "--force=maybe"}, contains: "invalid boolean value"},
 		{name: "runtime help", args: []string{"runtime", "help"}},
 		{name: "runtime unknown", args: []string{"runtime", "unknown"}, contains: `unknown runtime command "unknown"`},
 	}
@@ -118,6 +121,7 @@ func TestParseSetupCommandArgs(t *testing.T) {
 		want setupConfig
 	}{
 		{name: "host", args: []string{"host"}, want: setupConfig{target: "host"}},
+		{name: "preview", args: []string{"preview"}, want: setupConfig{target: "preview", mode: "normal"}},
 		{name: "web default", args: []string{"web"}, want: setupConfig{target: "web", mode: "normal"}},
 		{name: "full mode", args: []string{"full", "--mode", "minigame"}, want: setupConfig{target: "full", mode: "minigame"}},
 		{name: "local assets", args: []string{"web", "--asset-dir", "artifacts/runtime"}, want: setupConfig{target: "web", mode: "normal", assetDir: "artifacts/runtime"}},
@@ -141,6 +145,8 @@ func TestParseSetupCommandArgs(t *testing.T) {
 		{},
 		{"unknown"},
 		{"host", "--mode", "minigame"},
+		{"preview", "--export-bundle"},
+		{"preview", "--mode=normal"},
 		{"web", "--mode", "unknown"},
 		{"web", "--published-runtime"},
 		{"host", "--asset-dir", "artifacts", "--published-runtime"},
@@ -223,25 +229,28 @@ func TestInspectBuildConfiguration(t *testing.T) {
   "template_release": []
 }`))
 
-	t.Setenv("GOPATH", filepath.Join(repoRoot, "gopath"))
+	t.Setenv("SPX_BIN", "")
 	t.Setenv("HOME", repoRoot)
 	t.Setenv("APPDATA", filepath.Join(repoRoot, "AppData"))
 	t.Setenv("PLATFORM", "")
 	t.Setenv("GODOT_SRC", filepath.Join(repoRoot, "missing-godot"))
 	t.Setenv("SPX_MODULE_SRC", moduleSource)
 
+	cli := spxpath.Executable(spxpath.WorktreeBin(repoRoot), "spx")
+	writeBuildctlTool(t, cli, "exit 0")
 	var output bytes.Buffer
 	if err := inspectBuildConfiguration(repoRoot, &output); err != nil {
 		t.Fatalf("inspectBuildConfiguration returned error: %v", err)
 	}
 	for _, text := range []string{
 		"Repository: " + repoRoot,
+		"SPX bin: " + filepath.Join(repoRoot, ".spx", "bin"),
 		"Runtime lock: " + filepath.Join(repoRoot, "internal", "release", "runtime.lock.json"),
 		"Godot source: " + filepath.Join(repoRoot, "missing-godot") + " (missing;",
 		"SCons profile: " + filepath.Join(moduleSource, "spx_scons_profile.json") + " (valid)",
 		"Toolchain:",
 		"scons=",
-		"Status: OK",
+		"Configuration: OK", "CLI: " + cli + " (run spx doctor",
 	} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("doctor output missing %q:\n%s", text, output.String())
@@ -267,19 +276,19 @@ func TestInspectBuildConfigurationRejectsStaleEmbeddedLock(t *testing.T) {
 }
 
 func TestRootCommandEntryPoints(t *testing.T) {
-	for _, command := range []string{"setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
+	for _, command := range []string{"install", "setup", "build", "doctor", "env", "tool", "engine", "workflow"} {
 		t.Run(command+"/help", func(t *testing.T) {
 			if err := run([]string{command, "--help"}); err != nil {
 				t.Fatal(err)
 			}
 		})
 	}
-	for _, args := range [][]string{{"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
+	for _, args := range [][]string{{"link"}, {"setup", "preview", "other"}, {"setup"}, {"setup", "host", "--invalid"}, {"build"}, {"build", "dev", "--invalid"}, {"doctor", "extra"}} {
 		if err := run(args); err == nil {
 			t.Fatalf("run(%q) accepted invalid arguments", args)
 		}
 	}
-	for _, args := range [][]string{{"setup", "host"}, {"build", "dev"}, {"doctor"}} {
+	for _, args := range [][]string{{"install"}, {"setup", "host"}, {"build", "dev"}, {"doctor"}} {
 		t.Run(strings.Join(args, "/")+"/missing-repository", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := run(args); err == nil || !strings.Contains(err.Error(), "repository root") {
@@ -348,7 +357,7 @@ func TestDoctorEntryPointFailuresAndPinnedCheckout(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), want) || output != "" {
 					t.Fatalf("doctor = %q, %v; want %q and no success output", output, err, want)
 				}
-			} else if err != nil || !strings.Contains(output, "pinned commit ready") || !strings.Contains(output, "Status: OK") {
+			} else if err != nil || !strings.Contains(output, "pinned commit ready") || !strings.Contains(output, "Configuration: OK") {
 				t.Fatalf("doctor = %q, %v", output, err)
 			}
 		})
@@ -410,7 +419,7 @@ func TestSetupLocalArtifacts(t *testing.T) {
 					t.Fatalf("scripts = %v, want %v", runner.scripts, wantScript)
 				}
 				if !failed && target != "host" {
-					path := filepath.Join(env.GoPath, "bin", "gdspxrt"+env.Version+"_webnormal", "engine.js")
+					path := filepath.Join(env.BinDir, "gdspxrt"+env.Version+"_webnormal", "engine.js")
 					if data, err := os.ReadFile(path); err != nil || string(data) != "var EnginePackMode = 'normal';\nengine code" {
 						t.Fatalf("web output = %q, %v", data, err)
 					}
@@ -428,7 +437,7 @@ func TestSetupAndRuntimePackFailures(t *testing.T) {
 			t.Fatalf("%s accepted unavailable assets", target)
 		}
 	}
-	if err := prepareWebAssets("normal", runner, true, filepath.Join(root, "missing")); err == nil {
+	if err := prepareWebAssets(setupConfig{target: "web", mode: "normal", assetDir: filepath.Join(root, "missing")}, runner); err == nil {
 		t.Fatal("web preparation accepted unavailable assets")
 	}
 	if len(runner.scripts) != 0 || len(runner.commands) != 0 {
@@ -437,7 +446,7 @@ func TestSetupAndRuntimePackFailures(t *testing.T) {
 	if err := run([]string{"setup", "host", "--asset-dir", filepath.Join(root, "missing")}); err == nil {
 		t.Fatal("setup command accepted missing assets")
 	}
-	pack := filepath.Join(os.Getenv("GOPATH"), "bin", "gdspxrt"+release.DefaultRuntimeLock().RuntimeVersion+".pck")
+	pack := filepath.Join(root, ".spx", "bin", "gdspxrt"+release.DefaultRuntimeLock().RuntimeVersion+".pck")
 	mustWriteFile(t, pack, []byte("cached"))
 	if err := ensureRuntimePack(runner); err != nil || len(runner.commands) != 0 {
 		t.Fatalf("cached pack = %v, commands = %v", err, runner.commands)
@@ -450,10 +459,9 @@ func TestSetupAndRuntimePackFailures(t *testing.T) {
 	if data, err := os.ReadFile(pack); err != nil || string(data) != "exported pack" {
 		t.Fatalf("refreshed pack = %q, %v", data, err)
 	}
-	t.Setenv("GOPATH", "")
-	t.Setenv("PATH", t.TempDir())
+	t.Setenv("SPX_BIN", "relative")
 	if err := ensureRuntimePack(runner); err == nil {
-		t.Fatal("missing GOPATH resolver accepted")
+		t.Fatal("relative SPX_BIN accepted")
 	}
 }
 
@@ -465,6 +473,9 @@ func (r *setupTestRunner) RunScript(script string, args ...string) error {
 }
 
 func (r *setupTestRunner) RunCommand(dir, name string, args ...string) error {
+	if len(args) == 6 && args[2] == "exporttemplateweb" && strings.HasPrefix(args[5], "--mode=") {
+		args = args[:5]
+	}
 	if dir != r.root || name != "go" || len(args) != 5 || args[0] != "run" || args[1] != "./cmd/spx" || args[3] != "--path" {
 		r.t.Fatalf("unexpected export command: %s %s %q", dir, name, args)
 	}
@@ -479,6 +490,8 @@ func (r *setupTestRunner) RunCommand(dir, name string, args ...string) error {
 	case "exporttemplateweb":
 		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.pck"), []byte("web pack"))
 		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.js"), []byte("engine code"))
+		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.html"), []byte("engine markup"))
+		mustWriteFile(r.t, filepath.Join(dst, "webi", "engine.wasm"), []byte("engine wasm"))
 	case "exportweb", "exportminigame", "exportminiprogram":
 		mustWriteFile(r.t, filepath.Join(dst, "web", "index.html"), []byte("web bundle"))
 	default:
@@ -507,7 +520,7 @@ func newBuildctlFixture(t *testing.T) string {
 	root := t.TempDir()
 	for key, value := range map[string]string{
 		"HOME": root, "USERPROFILE": root, "APPDATA": filepath.Join(root, "AppData"),
-		"GOPATH": filepath.Join(root, "go"), "GODOT_SRC": filepath.Join(root, "godot"),
+		"SPX_BIN": "", "GODOT_SRC": filepath.Join(root, "godot"),
 		"SPX_MODULE_SRC": filepath.Join(root, "module"), "PLATFORM": "", "SPX_PREPARE_FORCE_REFRESH": "false",
 	} {
 		t.Setenv(key, value)

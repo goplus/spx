@@ -26,16 +26,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/goplus/spx/v4/cmd/spx/internal/util"
-	"golang.org/x/mod/modfile"
+	"github.com/goplus/spx/v4/internal/base/spxpath"
+	"github.com/goplus/spx/v4/internal/webserver"
 )
 
 const (
-	envName                     = "gdspx"
+	engineName                  = "gdspx"
 	projectImportTimeoutEnvVar  = "SPX_GODOT_IMPORT_TIMEOUT"
 	defaultProjectImportTimeout = 10 * time.Minute
 )
@@ -46,17 +46,20 @@ func (cmd *CmdTool) prepareBuild(templateDir string) error {
 	if arch := cmp.Or(os.Getenv("GOARCH"), runtime.GOARCH); arch != "amd64" && arch != "arm64" {
 		return fmt.Errorf("unsupported GOARCH %q: SPX requires amd64 or arm64", arch)
 	}
-	if err := cmd.setupEnginePaths(); err != nil {
+	if err := cmd.prepareEditor(); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(cmd.runtimeTempDir(), 0o755); err != nil {
 		return fmt.Errorf("failed to create temp directory: %w", err)
 	}
 	cmd.GoDir = filepath.Join(cmd.ProjectDir, "go")
-	cmd.RuntimeCmdPath = filepath.Join(cmd.GoBinPath, "gdspxrt"+cmd.Version+executableSuffix(runtime.GOOS))
+	cmd.RuntimePath = spxpath.Executable(cmd.BinDir, "gdspxrt"+cmd.Version)
 
 	if err := util.CopyDir(cmd.ProjectFS, templateDir, cmd.ProjectDir, true); err != nil {
 		return fmt.Errorf("prepare project files: %w", err)
+	}
+	if err := cmd.configureDesktopTemplate(runtime.GOOS, runtime.GOARCH); err != nil {
+		return err
 	}
 	if err := cmd.prepareModule(); err != nil {
 		return err
@@ -131,30 +134,35 @@ func (cmd *CmdTool) setupPaths(dstRelDir string) error {
 		return fmt.Errorf("target path %q is not a directory", cmd.TargetDir)
 	}
 
+	cmd.ServerPort = cmd.Args.Port
 	if addr := cmd.Args.ServerAddr; addr != "" {
 		_, rawPort, err := net.SplitHostPort(addr)
 		if err != nil {
 			return fmt.Errorf("invalid server address format: %w", err)
 		}
-		port, err := strconv.ParseUint(rawPort, 10, 16)
+		cmd.ServerPort, err = webserver.ParsePort(rawPort)
 		if err != nil {
-			return fmt.Errorf("invalid port number: %w", err)
+			return err
 		}
-		if port == 0 {
-			return errors.New("invalid port number: expected 1–65535")
-		}
-		cmd.ServerPort = int(port)
 	}
 
 	return nil
 }
 
-func (cmd *CmdTool) setupEnginePaths() error {
-	cmdPath, err := resolveAppPath(cmd.GoBinPath, envName, cmd.Version)
-	if err != nil {
-		return fmt.Errorf("%s requires engine to be installed as a binary at %s: %w", envName, cmd.GoBinPath, err)
+func (cmd *CmdTool) prepareEditor() error {
+	cmd.EditorPath = spxpath.Executable(cmd.BinDir, engineName+cmd.Version)
+	info, err := os.Stat(cmd.EditorPath)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// A build can prepare Go sources without running the editor.
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspect SPX editor: %w", err)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("SPX editor %q is not a regular file", cmd.EditorPath)
+	case info.Mode().Perm()&0o111 == 0:
+		return os.Chmod(cmd.EditorPath, 0o755)
 	}
-	cmd.CmdPath = cmdPath
 	return nil
 }
 
@@ -210,14 +218,14 @@ func (cmd *CmdTool) importAssets() error {
 	}
 
 	args := []string{"--headless", "--path", cmd.ProjectDir, "--import", "--recovery-mode"}
-	engine := exec.CommandContext(ctx, cmd.CmdPath, args...)
+	engine := exec.CommandContext(ctx, cmd.EditorPath, args...)
 	engine.Dir = cmd.ProjectDir
 	engine.Stdout, engine.Stderr = os.Stdout, os.Stderr
 	if err := engine.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("godot import timed out after %s; override with %s: %w", timeout, projectImportTimeoutEnvVar, err)
 		}
-		return fmt.Errorf("godot import failed (cmd=%q dir=%q args=%q): %w", cmd.CmdPath, cmd.ProjectDir, args, err)
+		return fmt.Errorf("godot import failed (cmd=%q dir=%q args=%q): %w", cmd.EditorPath, cmd.ProjectDir, args, err)
 	}
 	return nil
 }
@@ -237,39 +245,5 @@ func projectImportTimeout() time.Duration {
 
 // spxRoot returns the SPX checkout containing the source project, if any.
 func (cmd *CmdTool) spxRoot() string {
-	for dir := cmd.TargetDir; dir != ""; {
-		if util.IsFileExist(filepath.Join(dir, "cmd", "spx", "install.sh")) {
-			mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-			if err == nil && modfile.ModulePath(mod) == spxModulePath {
-				return dir
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return ""
-}
-
-func resolveAppPath(gobinDir, tag, version string) (string, error) {
-	dstFileName := tag + version + executableSuffix(runtime.GOOS)
-	gdx, err := exec.LookPath(dstFileName)
-	if err == nil {
-		if _, err := exec.Command(gdx, "--version").CombinedOutput(); err == nil {
-			return gdx, nil
-		}
-	}
-
-	cmdPath := filepath.Join(gobinDir, dstFileName)
-	info, err := os.Stat(cmdPath)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	} else if err == nil && info.Mode()&0o111 == 0 {
-		if err := os.Chmod(cmdPath, 0o755); err != nil {
-			return cmdPath, err
-		}
-	}
-	return cmdPath, nil
+	return spxpath.CheckoutRoot(cmd.TargetDir)
 }

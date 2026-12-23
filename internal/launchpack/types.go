@@ -72,8 +72,8 @@ type Config struct {
 }
 
 // Assets contains runtime and bridge files used by a launcher or direct run.
-// Manifest-based acquisition also sets Lock and Cleanup; legacy installations
-// have no manifest identity. The caller must invoke a non-nil Cleanup when done.
+// Manifest-based acquisition also sets Lock and Cleanup. The caller must invoke
+// a non-nil Cleanup when done.
 type Assets struct {
 	EnginePath string
 	PackPath   string

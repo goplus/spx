@@ -31,6 +31,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 	"github.com/goplus/spx/v4/internal/runtimebundle"
 )
@@ -66,7 +67,7 @@ func TestParseEngineDownloadArgs(t *testing.T) {
 		{name: "runtime mode before web mode", args: []string{"--runtime", "--mode", "invalid"}, message: "--runtime cannot be combined with --mode"},
 		{name: "unknown flag", args: []string{"--unknown"}, message: "flag provided but not defined"},
 		{name: "missing flag value", args: []string{"--asset-dir"}, message: "flag needs an argument"},
-		{name: "positional argument", args: []string{"--runtime", "unexpected"}, wantErr: errUsage},
+		{name: "positional argument", args: []string{"--runtime", "unexpected"}, wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"--help"}, wantErr: flag.ErrHelp},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -158,7 +159,7 @@ func TestEngineDispatchAndHelp(t *testing.T) {
 		wantErr  error
 		contains string
 	}{
-		{name: "missing command", wantErr: errUsage},
+		{name: "missing command", wantErr: shared.ErrUsage},
 		{name: "help", args: []string{"help"}},
 		{name: "download help", args: []string{"download", "--help"}},
 		{name: "exec help", args: []string{"exec", "--help"}},
@@ -376,7 +377,7 @@ func TestFetchEngineAssetVerifiesBeforeReplacing(t *testing.T) {
 					if source == "http" {
 						env.assetDir, wantRequests = "", 1
 					}
-					dst := filepath.Join(env.goBinDir, "asset.zip")
+					dst := filepath.Join(env.binDir, "asset.zip")
 					mustWriteFile(t, dst, []byte("installed"))
 					env.urlPrefix = server.URL + "/"
 					err := fetchEngineAsset(env, name, dst)
@@ -422,7 +423,7 @@ func TestFetchEngineAssetWithAliasedDestination(t *testing.T) {
 			mustWriteFile(t, src, []byte(content))
 			dst := src
 			if alias == "hard link" {
-				dst = filepath.Join(env.goBinDir, name)
+				dst = filepath.Join(env.binDir, name)
 				if err := os.Link(src, dst); err != nil {
 					t.Skipf("hard links unavailable: %v", err)
 				}
@@ -454,17 +455,17 @@ func TestFetchEngineAssetCannotStageHTTPDownload(t *testing.T) {
 		t.Run(failure, func(t *testing.T) {
 			env := newEngineDownloadFixture(t, "")
 			env.assetDir = ""
-			installed := filepath.Join(env.goBinDir, "asset.zip")
+			installed := filepath.Join(env.binDir, "asset.zip")
 			mustWriteFile(t, installed, []byte("installed"))
 			dst := filepath.Join(installed, "asset.zip")
 			if failure == "read-only parent" {
 				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 					t.Skip("requires POSIX permissions enforced for an unprivileged user")
 				}
-				if err := os.Chmod(env.goBinDir, 0o555); err != nil {
+				if err := os.Chmod(env.binDir, 0o555); err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { _ = os.Chmod(env.goBinDir, 0o755) })
+				t.Cleanup(func() { _ = os.Chmod(env.binDir, 0o755) })
 				dst = installed
 			}
 			var pathErr *os.PathError
@@ -702,7 +703,7 @@ func isolateEngineEnvironment(t *testing.T) string {
 	}
 	for key, value := range map[string]string{
 		"HOME": root, "USERPROFILE": root, "APPDATA": filepath.Join(root, "AppData"),
-		"GOPATH": filepath.Join(root, "go"), "GODOT_SRC": filepath.Join(root, "godot"),
+		"SPX_BIN": "", "GODOT_SRC": filepath.Join(root, "godot"),
 		"SPX_MODULE_SRC": filepath.Join(root, "module"), "PLATFORM": "", "SPX_PREPARE_FORCE_REFRESH": "false",
 	} {
 		t.Setenv(key, value)
