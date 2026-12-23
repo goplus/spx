@@ -1003,12 +1003,11 @@ func TestPreviewPortsAndProjectIsolation(t *testing.T) {
 }
 
 func TestWatchExporterLifetime(t *testing.T) {
-	cmd := newPreviewFixture(t)
 	cli, err := cliPath()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd.BinDir = filepath.Dir(cli)
+	cmd := CmdTool{BinDir: filepath.Dir(cli), WebDir: filepath.Join(t.TempDir(), "web")}
 	if got, err := cmd.watchCLI(); err != nil || got != cli {
 		t.Fatalf("installed exporter = %q, %v, want %q", got, err, cli)
 	}
@@ -1030,10 +1029,6 @@ func TestWatchExporterLifetime(t *testing.T) {
 	if other, err := cmd.watchCLI(); err != nil || other == exporter {
 		t.Fatalf("another worktree reused exporter %q: %v", other, err)
 	}
-	cmd.WebDir = filepath.Join(exporter, "web") // A file blocks the copy.
-	if _, err := cmd.previewCommand(webserver.Project(cmd.TargetDir), 1); err == nil {
-		t.Fatal("accepted a watcher without a durable exporter")
-	}
 }
 
 func TestWatchRejectsBlockedProject(t *testing.T) {
@@ -1042,6 +1037,11 @@ func TestWatchRejectsBlockedProject(t *testing.T) {
 	writeCommandTestFile(t, cmd.ProjectDir, "keep")
 	if err := cmd.RunWeb(); err == nil || !strings.Contains(err.Error(), "expected a directory") {
 		t.Fatalf("watch with blocked output: %v", err)
+	}
+	installCommandTestTools(t, map[string]string{"python3": "exit 1"})
+	_, err := cmd.previewCommand(webserver.Project(cmd.TargetDir), 1)
+	if failure, ok := errors.AsType[*os.PathError](err); !ok || failure.Path != cmd.ProjectDir {
+		t.Fatalf("expected exporter copy to fail at %q, got %v", cmd.ProjectDir, err)
 	}
 	if got := readTestFile(t, cmd.ProjectDir); got != "keep" {
 		t.Fatal("overwrote the blocking file")

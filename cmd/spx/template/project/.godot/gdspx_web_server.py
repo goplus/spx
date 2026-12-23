@@ -97,8 +97,7 @@ class LiveReload:
     def __init__(self, cli, since_ns):
         self.cli = cli
         self.status = {"pid": os.getpid(), "revision": 0, "error": ""}
-        self.baseline = self.snapshot(int(since_ns))
-        threading.Thread(target=self.watch, daemon=True).start()
+        threading.Thread(target=self.watch, args=(int(since_ns),), daemon=True).start()
 
     def snapshot(self, since_ns=0):
         try:
@@ -107,17 +106,17 @@ class LiveReload:
             self.status = dict(self.status, error=str(exc))
             return None
 
-    def watch(self):
+    def watch(self, since_ns):
         # Two equal snapshots coalesce editor writes. Keep the pre-export
         # snapshot so edits made during a build trigger another export.
-        previous = self.baseline
+        baseline = previous = self.snapshot(since_ns)
         while True:
             time.sleep(0.4)
             current = self.snapshot()
             if current is None:
-                self.baseline = None  # Retry after a complete, stable scan.
-            elif current == previous and current != self.baseline:
-                self.baseline = current
+                baseline = None  # Retry after a complete, stable scan.
+            elif current != baseline and current == previous:
+                baseline = current
                 self.export()
             previous = current
 

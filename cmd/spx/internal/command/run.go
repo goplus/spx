@@ -87,7 +87,7 @@ func (cmd *CmdTool) StopWeb() error {
 	if err != nil {
 		return err
 	}
-	if _, err := webserver.New(runtime.GOOS).For(project).Stop(prev.pid); err != nil {
+	if err := prev.stop(project); err != nil {
 		return err
 	}
 	if err := os.Remove(cmd.webServerPIDPath()); !errors.Is(err, os.ErrNotExist) {
@@ -219,30 +219,27 @@ func (cmd *CmdTool) ensureWebServer(watchSince int64) (int, error) {
 		return 0, err
 	}
 	watch := watchSince != 0
-	samePort := prev.port != 0 && (cmd.ServerPort == 0 || cmd.ServerPort == prev.port)
-	if samePort && prev.watch == watch && prev.belongsTo(project, cmd.BinDir) {
+	sameExplicitPort := cmd.ServerPort != 0 && cmd.ServerPort == prev.port
+	if (cmd.ServerPort == 0 || sameExplicitPort) && prev.watch == watch && prev.belongsTo(project, cmd.BinDir) {
 		return prev.port, nil
 	}
 	server, err := cmd.previewCommand(project, watchSince)
 	if err != nil {
 		return 0, err
 	}
-	owner := webserver.New(runtime.GOOS).For(project)
-	// Only an explicit port requires stopping the old server before binding.
-	if samePort && cmd.ServerPort != 0 {
-		if _, err := owner.Stop(prev.pid); err != nil {
+	// Only an explicit request for the old port requires stopping before bind.
+	if sameExplicitPort {
+		if err := prev.stop(project); err != nil {
 			return 0, err
 		}
-		prev.pid = 0
 	}
 	port, err := startPreview(server)
 	if err != nil {
 		return 0, err
 	}
 
-	// Leave the running preview in place if the requested port was busy.
-	if prev.pid != server.Process.Pid {
-		if _, err := owner.Stop(prev.pid); err != nil {
+	if !sameExplicitPort && prev.pid != server.Process.Pid {
+		if err := prev.stop(project); err != nil {
 			server.Process.Kill()
 			return 0, err
 		}
@@ -259,15 +256,15 @@ func (cmd *CmdTool) ensureWebServer(watchSince int64) (int, error) {
 }
 
 func (cmd *CmdTool) previewCommand(project string, watchSince int64) (*exec.Cmd, error) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		python, err = exec.LookPath("python")
-		if err != nil {
-			return nil, errors.New("neither python nor python3 command found in PATH")
-		}
-	}
 	script := filepath.Join(cmd.ProjectDir, ".godot", "gdspx_web_server.py")
-	server := exec.Command(python, script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort))
+	args := []string{script, "-r", cmd.WebDir, "-p", strconv.Itoa(cmd.ServerPort)}
+	server := exec.Command("python3", args...)
+	if server.Err != nil {
+		server = exec.Command("python", args...)
+	}
+	if server.Err != nil {
+		return nil, errors.New("neither python nor python3 command found in PATH")
+	}
 	if watchSince != 0 {
 		cli, err := cmd.watchCLI()
 		if err != nil {
@@ -302,10 +299,14 @@ type webPreview struct {
 	watch     bool
 }
 
-// Reusing a preview or publishing a watch export requires both owners.
-// Stopping a preview only requires ownership of the project.
+// Switching worktrees may stop a project's old preview, but cannot reuse it.
+func (p webPreview) stop(project string) error {
+	_, err := webserver.New(runtime.GOOS).For(project).Stop(p.pid)
+	return err
+}
+
 func (p webPreview) belongsTo(project, binDir string) bool {
-	return webserver.New(runtime.GOOS).For(project, webserver.Worktree(binDir)).Matches(p.pid)
+	return p.pid != 0 && webserver.New(runtime.GOOS).For(project, webserver.Worktree(binDir)).Matches(p.pid)
 }
 
 func (cmd *CmdTool) previewState() (webPreview, error) {
