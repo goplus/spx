@@ -24,10 +24,10 @@ cd spx
 # Install the CLI and desktop runtime in this worktree.
 make install
 make list-demos
-make run DEMO_INDEX=1
+make run DEMO_INDEX=2
 
 # The first preview prepares any missing Web components.
-make runweb DEMO_INDEX=1
+make runweb DEMO_INDEX=2
 make stop
 ```
 
@@ -62,7 +62,8 @@ Web previews select ports automatically. Use
 `spx runweb --port 8107 --no-browser` for a fixed port without opening a tab.
 
 See the [Make guide](docs/en/dev/engine/cmd_make.md) for installation options.
-Run `make help` to list targets. To build the full stack from Godot source,
+Run `make help` for common commands and `make help-advanced` for the full list.
+To build the full stack from Godot source,
 run `GODOT_SRC=/absolute/path/to/godot make dev MODE=normal` at the repository root.
 
 ## Project authoring skill

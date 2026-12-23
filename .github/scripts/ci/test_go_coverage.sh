@@ -48,7 +48,7 @@ case "${1:-}" in
   windows)
     require_native_platform windows
     covered_test coverage-buildctl-windows.out -v \
-      -run '^Test(Windows.*|FetchURLToFileReplacesExistingDestination|SConsEnvironmentCommands|SetupJDKWindowsRequiresManualInstallation)$' \
+      -run '^Test(Windows.*|DownloadFileReplacesExistingDestination|SConsEnvironmentCommands|SetupJDKWindowsRequiresManualInstallation)$' \
       ./internal/cmd/buildctl/shared ./internal/cmd/buildctl/tool
     covered_test coverage-engine-windows.out -v \
       -run '^Test(DetectStaleEngineBuildLockProtectsLivePID|EngineBuildLockRecoversExitedPID|EngineLockWaitsForActiveOwner|FetchEngineAssetWithAliasedDestination)$' \

@@ -24,7 +24,7 @@ make stop
 GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 ```
 
-使用 `make help` 查看主要命令，使用 `make help-advanced` 查看底层目标。`make buildctl` 是可选步骤；普通 Make 目标会自动构建缓存的二进制。
+使用 `make help` 查看常用命令，使用 `make help-advanced` 查看完整列表。查看帮助无需安装 Go。Make 会在需要时自动构建本地的 `buildctl`。
 
 ## 主要命令
 
@@ -37,6 +37,7 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 | `make build-wasm` | 重新编译 Web 解释器并更新浏览器文件。 |
 | `make dev MODE=...` | 从源码[增量构建](incremental_build.md)本地开发环境。使用 `FORCE=1` 重新执行所有步骤。 |
 | `make doctor` | 检查构建配置，显示选定的 CLI。 |
+| `make download` | 下载本机运行时。指定 `PLATFORM=web`、`PLATFORM=android` 或 `PLATFORM=ios` 时，改为下载对应平台的模板。 |
 | `make build-editor` | 从源码构建本机 editor。 |
 | `make build-desktop` | 从源码构建本机 desktop template 和 runtime pack。 |
 | `make build-web MODE=...` | 从源码构建 Web template 和匹配的 runtime。 |
@@ -56,6 +57,7 @@ GODOT_SRC=/absolute/path/to/godot make dev MODE=normal
 | `FORCE` | 未设置 | 设为 `1` 时，重新执行选中的安装步骤，复用本地引擎资源。 |
 | `SPX_PREPARE_FORCE_REFRESH` | 本地关闭，GitHub Actions 开启 | 设为 `1` 时，强制刷新已发布的资源。 |
 | `WEB_LINK_OPTIMIZE` | 未设置，继承 module profile | `build-web` 和 `dev` 的 Web 链接覆盖项；设为 `1` 开启完整链接优化，设为 `0` 使用快速链接。 |
+| `BROTLI` | 关闭 | `make build-wasm BROTLI=1` 还会压缩 `ispx.wasm` 和已安装的 `normal` 版 Web 引擎。缺少引擎时先运行 `make setup-web`。 |
 | `DEMO_INDEX` | `3` | demo 命令选择的 tutorial 索引。 |
 | `SPX_BIN` | 当前工作树的 `.spx/bin` | 自定义安装目录，须使用绝对路径。 |
 | `PORT` | 自动选择 | 为 `make runweb` 指定固定端口，范围为 1–65535。 |

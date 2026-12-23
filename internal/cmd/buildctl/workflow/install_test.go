@@ -53,7 +53,7 @@ func newInstallFixture(t *testing.T) *installFixture {
 	t.Setenv("FAIL_GO", "")
 	writeWorkflowTool(t, filepath.Join(bin, "go"), `case " $* " in *" ${FAIL_GO:-none} "*) exit 23 ;; esac
 case "$1" in
-    env) echo "$WORKFLOW_ROOT" ;;
+    env) if [ "$2" = GOROOT ]; then echo "$WORKFLOW_ROOT"; else echo '{}'; fi ;;
     list) printf '{"Dir":"%s/%s","Module":{"Main":true},"GoFiles":["main.go"]}' "$WORKFLOW_ROOT" "$4" ;;
     build) while [ "$1" != -o ]; do shift; done; printf built > "$2" ;;
 esac
@@ -244,6 +244,8 @@ func TestInstallRejectsInvalidInputs(t *testing.T) {
 		reject("list " + pkg)
 	}
 	t.Setenv("FAIL_GO", "env")
+	reject("read Go build settings")
+	t.Setenv("FAIL_GO", "GOROOT")
 	reject("locate Go WASM loader")
 	t.Setenv("FAIL_GO", "")
 	game := filepath.Join(r.repoRoot, "cmd/ispx/web/game.js")
@@ -257,7 +259,10 @@ func TestInstallRejectsInvalidInputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	reject("game.js")
-	writeWorkflowTool(t, filepath.Join(r.repoRoot, "tools", "go"), "printf '{'")
+	goTool := filepath.Join(r.repoRoot, "tools", "go")
+	writeWorkflowTool(t, goTool, `if [ "$1" = env ]; then printf '{'; fi`)
+	reject("decode Go build settings")
+	writeWorkflowTool(t, goTool, "printf '{'")
 	reject("decode ./cmd/ispxnative dependencies")
 }
 
@@ -312,6 +317,11 @@ func TestInstallTracksWebExport(t *testing.T) {
 	run(1, 0)
 	web := spxpath.WebRuntimeDir(r.state.bin, release.DefaultRuntimeLock().RuntimeVersion, cfg.Mode)
 	mustWriteFile(t, filepath.Join(web, "engine.wasm.br"), []byte("compressed"))
+	run(0, 0)
+	for _, helper := range []string{"command/env.go", "util/io.go"} {
+		mustWriteFile(t, filepath.Join(r.repoRoot, "cmd/spx/internal", helper), []byte("resource helper"))
+		run(1, 0)
+	}
 	run(0, 0)
 	mustWriteFile(t, filepath.Join(web, "engine.wasm"), []byte("bad"))
 	export := r.commandHook

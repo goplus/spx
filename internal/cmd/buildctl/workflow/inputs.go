@@ -26,12 +26,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	"runtime/debug"
 	"strings"
 )
 
 // Ask Go for the selected sources, including build tags, local replacements,
-// CGo and go:embed files. Downloaded modules are pinned by go.mod and go.sum.
+// CGo and go:embed files. A workspace can select newer dependencies than go.mod.
 func goInputs(root, pkg string, recipes ...string) (string, error) {
 	cmd := exec.Command("go", "list", "-deps", "-json=Dir,Module,GoFiles,CgoFiles,CFiles,CXXFiles,HFiles,SFiles,SysoFiles,EmbedFiles", pkg)
 	cmd.Dir = root
@@ -44,20 +44,30 @@ func goInputs(root, pkg string, recipes ...string) (string, error) {
 		return "", fmt.Errorf("list %s dependencies: %w", pkg, err)
 	}
 	files := sources(root, append(recipes, "go.mod", "go.sum", "go.work", "go.work.sum")...)
+	var modules strings.Builder
 	dec := json.NewDecoder(bytes.NewReader(out))
 	for dec.More() {
 		var p struct {
 			Dir    string
-			Module *struct {
-				Main    bool
-				Replace *struct{}
-			}
-			GoFiles, CgoFiles, CFiles, CXXFiles, HFiles, SFiles, SysoFiles, EmbedFiles []string
+			Module *debug.Module
+
+			GoFiles, CgoFiles, CFiles, CXXFiles   []string
+			HFiles, SFiles, SysoFiles, EmbedFiles []string
 		}
 		if err := dec.Decode(&p); err != nil {
 			return "", fmt.Errorf("decode %s dependencies: %w", pkg, err)
 		}
-		if p.Module == nil || (!p.Module.Main && p.Module.Replace == nil) {
+		m := p.Module
+		if m == nil {
+			continue
+		}
+		fmt.Fprintf(&modules, "%s@%s %s\n", m.Path, m.Version, m.Sum)
+		if m.Replace != nil {
+			m = m.Replace
+			fmt.Fprintf(&modules, "=>%s@%s %s\n", m.Path, m.Version, m.Sum)
+		}
+		// Only workspace modules and local replacements have mutable sources.
+		if m.Version != "" {
 			continue
 		}
 		for _, names := range [][]string{p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.HFiles, p.SFiles, p.SysoFiles, p.EmbedFiles} {
@@ -66,9 +76,35 @@ func goInputs(root, pkg string, recipes ...string) (string, error) {
 			}
 		}
 	}
-	flags := buildFlags("GOFLAGS", "GOEXPERIMENT", "GOWORK", "CC", "CXX", "SDKROOT",
-		"CGO_ENABLED", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS")
-	return hashFiles(runtime.Version()+runtime.GOOS+runtime.GOARCH+flags, files)
+	flags, err := goBuildFlags(root, cmd.Env)
+	if err != nil {
+		return "", err
+	}
+	return hashFiles(flags+modules.String(), files)
+}
+
+func goBuildFlags(root string, env []string) (string, error) {
+	// Ask the same toolchain as go list so that go env -w settings also count.
+	keys := []string{"GOVERSION", "GOOS", "GOARCH", "GOFLAGS", "GOEXPERIMENT", "GOWORK", "CC", "CXX", "CGO_ENABLED"}
+	cmd := exec.Command("go", "env", "-json",
+		"GO386", "GOAMD64", "GOARM", "GOARM64", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM")
+	cmd.Args = append(cmd.Args, keys...)
+	cmd.Dir, cmd.Env, cmd.Stderr = root, env, os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("read Go build settings: %w", err)
+	}
+	var settings map[string]string
+	if err := json.Unmarshal(out, &settings); err != nil {
+		return "", fmt.Errorf("decode Go build settings: %w", err)
+	}
+	// Little-endian ports share the tuning setting of their big-endian peers.
+	tuning := "GO" + strings.ToUpper(strings.TrimSuffix(settings["GOARCH"], "le"))
+	var flags strings.Builder
+	for _, key := range append(keys, tuning) {
+		fmt.Fprintf(&flags, "%s=%s\x00", key, settings[key])
+	}
+	return flags.String() + buildFlags("SDKROOT", "CGO_CFLAGS", "CGO_CPPFLAGS", "CGO_CXXFLAGS", "CGO_LDFLAGS"), nil
 }
 
 func buildFlags(keys ...string) string {

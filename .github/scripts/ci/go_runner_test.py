@@ -245,8 +245,10 @@ if len(log_path.read_text(encoding="utf-8").splitlines()) == int(os.environ.get(
     def test_windows_coverage_includes_file_replacement_contract(self):
         result = self.run_coverage_suite("windows")
         self.assertEqual(result.returncode, 0, result.stderr)
-        file_test, = [call for call in self.recorded_calls() if "./internal/base/fileutil" in call["args"]]
-        args = file_test["args"]
+        calls = self.recorded_calls()
+        download, = [call["args"] for call in calls if "./internal/cmd/buildctl/shared" in call["args"]]
+        self.assertRegex("TestDownloadFileReplacesExistingDestination", download[download.index("-run") + 1])
+        args, = [call["args"] for call in calls if "./internal/base/fileutil" in call["args"]]
         for name in ("TestReplaceRegularFile",
                      "TestReplaceRegularFileRejectsDestinationBeforeRenaming",
                      "TestReplaceRegularFilePreservesFilesystemErrors",

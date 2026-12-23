@@ -86,7 +86,7 @@ Install the CLI and desktop runtime in this worktree's `.spx/bin`.
 make install
 make doctor
 make list-demos
-make run DEMO_INDEX=1
+make run DEMO_INDEX=2
 ```
 
 Repeat `make install` after editing the CLI or native bridge. It rebuilds
@@ -201,9 +201,9 @@ package selection as CI. The `web` suite runs the Web packages, including
 Compile and run the smallest representative target for runtime changes:
 
 ```sh
-make run DEMO_INDEX=1
-make runnative DEMO_INDEX=1
-make runweb DEMO_INDEX=1
+make run DEMO_INDEX=2
+make runnative DEMO_INDEX=2
+make runweb DEMO_INDEX=2
 make stop
 ```
 
