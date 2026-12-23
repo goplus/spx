@@ -18,6 +18,7 @@ package shared
 
 import (
 	"archive/zip"
+	"context"
 	"errors"
 	"io"
 	"math"
@@ -42,7 +43,7 @@ type downloadRoundTripFunc func(*http.Request) (*http.Response, error)
 type downloadResponseBody struct {
 	io.Reader
 	closeErr error
-	closed   bool
+	closes   int
 }
 
 func TestExtractZipWithOptionsRejectsResourceExhaustion(t *testing.T) {
@@ -121,7 +122,7 @@ func TestExtractZipRejectsUnsafePathAndDestinationSymlink(t *testing.T) {
 	})
 }
 
-func TestFetchURLToFileLeavesDestinationUntouchedOnInterruptedDownload(t *testing.T) {
+func TestDownloadFileLeavesDestinationUntouchedOnInterruptedDownload(t *testing.T) {
 	tempDir := t.TempDir()
 	dst := filepath.Join(tempDir, "asset.zip")
 	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
@@ -150,7 +151,7 @@ func TestFetchURLToFileLeavesDestinationUntouchedOnInterruptedDownload(t *testin
 	}))
 	defer server.Close()
 
-	if err := FetchURLToFile(server.URL, dst); err == nil {
+	if err := DownloadFile(server.URL, dst, 32); err == nil {
 		t.Fatal("expected interrupted download to fail")
 	} else if strings.Contains(err.Error(), "ended after") {
 		t.Fatalf("download hid the interrupted response error: %v", err)
@@ -171,7 +172,7 @@ func TestFetchURLToFileLeavesDestinationUntouchedOnInterruptedDownload(t *testin
 	}
 }
 
-func TestFetchURLToFileReplacesExistingDestination(t *testing.T) {
+func TestDownloadFileReplacesExistingDestination(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("replacement"))
 	}))
@@ -181,15 +182,15 @@ func TestFetchURLToFileReplacesExistingDestination(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := FetchURLToFile(server.URL, dst); err != nil {
-		t.Fatalf("FetchURLToFile returned error: %v", err)
+	if err := DownloadFile(server.URL, dst, 32); err != nil {
+		t.Fatalf("DownloadFile returned error: %v", err)
 	}
 	if data, err := os.ReadFile(dst); err != nil || string(data) != "replacement" {
 		t.Fatalf("destination content = %q, err = %v", data, err)
 	}
 }
 
-func TestFetchURLToFileWithLimitRejectsDeclaredSizeBeforeCreatingTempFile(t *testing.T) {
+func TestDownloadFileRejectsDeclaredSizeBeforeCreatingTempFile(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "5")
 		_, _ = w.Write([]byte("12345"))
@@ -197,16 +198,16 @@ func TestFetchURLToFileWithLimitRejectsDeclaredSizeBeforeCreatingTempFile(t *tes
 	defer server.Close()
 
 	parent := filepath.Join(t.TempDir(), "missing")
-	err := FetchURLToFileWithLimit(server.URL, filepath.Join(parent, "ndk.zip"), 4)
+	err := DownloadFile(server.URL, filepath.Join(parent, "ndk.zip"), 4)
 	if !errors.Is(err, runtimebundle.ErrArchiveLimit) {
-		t.Fatalf("FetchURLToFileWithLimit error = %v, want ErrArchiveLimit", err)
+		t.Fatalf("DownloadFile error = %v, want ErrArchiveLimit", err)
 	}
 	if _, err := os.Stat(parent); !os.IsNotExist(err) {
 		t.Fatalf("download directory was created before Content-Length rejection: %v", err)
 	}
 }
 
-func TestFetchURLToFileWithLimitRejectsChunkedBodyAboveLimit(t *testing.T) {
+func TestDownloadFileRejectsChunkedBodyAboveLimit(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		if flusher, ok := w.(http.Flusher); ok {
@@ -221,9 +222,9 @@ func TestFetchURLToFileWithLimitRejectsChunkedBodyAboveLimit(t *testing.T) {
 	if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	err := FetchURLToFileWithLimit(server.URL, dst, 4)
+	err := DownloadFile(server.URL, dst, 4)
 	if !errors.Is(err, runtimebundle.ErrArchiveLimit) {
-		t.Fatalf("FetchURLToFileWithLimit error = %v, want ErrArchiveLimit", err)
+		t.Fatalf("DownloadFile error = %v, want ErrArchiveLimit", err)
 	}
 	if content, readErr := os.ReadFile(dst); readErr != nil || string(content) != "existing" {
 		t.Fatalf("destination content = %q, err = %v; want original content", content, readErr)
@@ -233,16 +234,26 @@ func TestFetchURLToFileWithLimitRejectsChunkedBodyAboveLimit(t *testing.T) {
 	}
 }
 
-func TestDownloadURLReportsProgress(t *testing.T) {
+func TestDownloadToHonorsCancellation(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := DownloadTo(ctx, server.URL, io.Discard, 8, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("download error = %v, want context cancellation", err)
+	}
+}
+
+func TestDownloadToReportsProgress(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Length", "8")
 		_, _ = w.Write([]byte("contents"))
 	}))
 	defer server.Close()
 
-	dst := filepath.Join(t.TempDir(), "asset.zip")
+	var dst strings.Builder
 	var done, total int64
-	err := DownloadURL(server.URL, dst, 8, func(n, size int64) {
+	err := DownloadTo(t.Context(), server.URL, &dst, 8, func(n, size int64) {
 		done, total = n, size
 	})
 	if err != nil {
@@ -251,34 +262,40 @@ func TestDownloadURLReportsProgress(t *testing.T) {
 	if done != 8 || total != 8 {
 		t.Fatalf("last progress = (%d, %d), want (8, 8)", done, total)
 	}
-	if data, err := os.ReadFile(dst); err != nil || string(data) != "contents" {
-		t.Fatalf("downloaded content = %q, err = %v", data, err)
+	if got := dst.String(); got != "contents" {
+		t.Fatalf("downloaded content = %q", got)
 	}
 }
 
-func TestDownloadURLReturnsHTTPStatus(t *testing.T) {
+func TestDownloadToRejectsCloseFailure(t *testing.T) {
+	failure := errors.New("response close failed")
+	serveDownloadFixture(t, 3, nil, failure)
+	if err := DownloadTo(t.Context(), "https://example.invalid/asset.zip", io.Discard, 8, nil); !errors.Is(err, failure) {
+		t.Fatalf("download error = %v, want %v", err, failure)
+	}
+}
+
+func TestDownloadFileReturnsHTTPStatus(t *testing.T) {
 	server := httptest.NewServer(http.NotFoundHandler())
 	defer server.Close()
 
-	var statusErr *HTTPStatusError
-	err := DownloadURL(server.URL, filepath.Join(t.TempDir(), "asset.zip"), 8, nil)
-	if !errors.As(err, &statusErr) || statusErr.StatusCode != http.StatusNotFound {
-		t.Fatalf("DownloadURL error = %v, want typed HTTP 404", err)
+	err := DownloadFile(server.URL, filepath.Join(t.TempDir(), "asset.zip"), 8)
+	if status, ok := errors.AsType[*HTTPStatusError](err); !ok || status.StatusCode != http.StatusNotFound {
+		t.Fatalf("DownloadFile error = %v, want typed HTTP 404", err)
 	}
 	if !strings.Contains(err.Error(), server.URL) || !strings.Contains(err.Error(), "404 Not Found") {
 		t.Fatalf("status error lacks request context: %v", err)
 	}
 }
 
-func TestDownloadURLRejectsInvalidInputBeforeRequest(t *testing.T) {
+func TestDownloadFileRejectsInvalidInputBeforeRequest(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "asset.zip")
-	if err := DownloadURL("https://example.test/asset.zip", dst, 0, nil); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
-		t.Fatalf("zero limit error = %v, want invalid limit", err)
+	for _, limit := range []int64{0, -1} {
+		if err := DownloadFile("https://example.test/asset.zip", dst, limit); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
+			t.Fatalf("limit %d returned %v, want invalid limit", limit, err)
+		}
 	}
-	if err := DownloadURL("https://example.test/asset.zip", dst, -1, nil); err == nil || !strings.Contains(err.Error(), "invalid download size limit") {
-		t.Fatalf("negative limit error = %v, want invalid limit", err)
-	}
-	if err := DownloadURL("://invalid", dst, 1, nil); err == nil {
+	if err := DownloadFile("://invalid", dst, 1); err == nil {
 		t.Fatal("invalid URL was accepted")
 	}
 	if _, err := os.Stat(dst); !os.IsNotExist(err) {
@@ -314,26 +331,25 @@ func TestDownloadLimitAvoidsOverflow(t *testing.T) {
 		if n < math.MaxInt64 {
 			want++
 		}
-		if got := downloadLimitWithOverflow(n); got != want {
+		if got := downloadReadLimit(n); got != want {
 			t.Errorf("limit(%d)=%d, want%d", n, got, want)
 		}
 	}
 }
 
-func TestDownloadURLPreservesErrorsAndDestination(t *testing.T) {
+func TestDownloadFilePreservesErrorsAndDestination(t *testing.T) {
 	failure := errors.New("response failed")
 	for _, test := range []struct {
-		name          string
-		declared      int64
-		transportErr  error
-		closeErr      error
-		wantErr       error
-		wantCommitted bool
+		name         string
+		declared     int64
+		transportErr error
+		closeErr     error
+		wantErr      error
 	}{
 		{name: "transport failure", transportErr: failure, wantErr: failure},
 		{name: "short body", declared: 4, wantErr: io.ErrUnexpectedEOF},
 		{name: "long body", declared: 2, wantErr: io.ErrUnexpectedEOF},
-		{name: "close failure after commit", declared: 3, closeErr: failure, wantErr: failure, wantCommitted: true},
+		{name: "close failure", declared: 3, closeErr: failure, wantErr: failure},
 		{name: "size error takes precedence over close", declared: 4, closeErr: failure, wantErr: io.ErrUnexpectedEOF},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -342,29 +358,12 @@ func TestDownloadURLPreservesErrorsAndDestination(t *testing.T) {
 			if err := os.WriteFile(dst, []byte("existing"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			body := &downloadResponseBody{Reader: strings.NewReader("new"), closeErr: test.closeErr}
-			previous := http.DefaultTransport
-			t.Cleanup(func() { http.DefaultTransport = previous })
-			calls := 0
-			http.DefaultTransport = downloadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				calls++
-				if test.transportErr != nil {
-					return nil, test.transportErr
-				}
-				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: test.declared, Request: req}, nil
-			})
-			if err := DownloadURL("https://example.invalid/asset.zip", dst, 8, nil); !errors.Is(err, test.wantErr) {
+			serveDownloadFixture(t, test.declared, test.transportErr, test.closeErr)
+			if err := DownloadFile("https://example.invalid/asset.zip", dst, 8); !errors.Is(err, test.wantErr) {
 				t.Fatalf("download error = %v, want %v", err, test.wantErr)
 			}
-			if calls != 1 || body.closed != (test.transportErr == nil) {
-				t.Fatalf("requests = %d, body closed = %v", calls, body.closed)
-			}
-			want := "existing"
-			if test.wantCommitted {
-				want = "new"
-			}
-			if data, err := os.ReadFile(dst); err != nil || string(data) != want {
-				t.Fatalf("destination = %q, %v; want %q", data, err, want)
+			if data, err := os.ReadFile(dst); err != nil || string(data) != "existing" {
+				t.Fatalf("failed download changed destination: %q, %v", data, err)
 			}
 			if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
 				t.Fatalf("download left temporary files: %v, %v", entries, err)
@@ -373,7 +372,7 @@ func TestDownloadURLPreservesErrorsAndDestination(t *testing.T) {
 	}
 }
 
-func TestDownloadURLRejectsUnusableDestination(t *testing.T) {
+func TestDownloadFileRejectsUnusableDestination(t *testing.T) {
 	for _, kind := range []string{"parent file", "directory destination", "temporary name too long"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := t.TempDir()
@@ -406,17 +405,9 @@ func TestDownloadURLRejectsUnusableDestination(t *testing.T) {
 					t.Skip("filesystem also supports the longer temporary name")
 				}
 			}
-			body := &downloadResponseBody{Reader: strings.NewReader("new")}
-			previous := http.DefaultTransport
-			t.Cleanup(func() { http.DefaultTransport = previous })
-			http.DefaultTransport = downloadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: 3, Request: req}, nil
-			})
-			if err := DownloadURL("https://example.invalid/asset.zip", dst, 8, nil); err == nil {
+			serveDownloadFixture(t, 3, nil, nil)
+			if err := DownloadFile("https://example.invalid/asset.zip", dst, 8); err == nil {
 				t.Fatal("unusable destination accepted")
-			}
-			if !body.closed {
-				t.Fatal("response body was not closed after filesystem failure")
 			}
 			if data, err := os.ReadFile(preserved); err != nil || string(data) != "preserved" {
 				t.Fatalf("existing file changed: %q, %v", data, err)
@@ -428,12 +419,33 @@ func TestDownloadURLRejectsUnusableDestination(t *testing.T) {
 	}
 }
 
+// Serve one three-byte response and verify cleanup even when staging fails.
+func serveDownloadFixture(t *testing.T, declared int64, transportErr, closeErr error) {
+	t.Helper()
+	body := &downloadResponseBody{Reader: strings.NewReader("new"), closeErr: closeErr}
+	previous := http.DefaultTransport
+	calls := 0
+	t.Cleanup(func() {
+		http.DefaultTransport = previous
+		if calls != 1 || transportErr == nil && body.closes != 1 {
+			t.Errorf("requests = %d, response closes = %d", calls, body.closes)
+		}
+	})
+	http.DefaultTransport = downloadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if transportErr != nil {
+			return nil, transportErr
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: body, ContentLength: declared, Request: req}, nil
+	})
+}
+
 func (f downloadRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return f(req)
 }
 
 func (b *downloadResponseBody) Close() error {
-	b.closed = true
+	b.closes++
 	return b.closeErr
 }
 

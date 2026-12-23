@@ -375,7 +375,12 @@ func TestFetchEngineAssetVerifiesBeforeReplacing(t *testing.T) {
 					defer server.Close()
 					var wantRequests int32
 					if source == "http" {
-						env.assetDir, wantRequests = "", 1
+						env.assetDir = ""
+						if tt.noManifest {
+							tt.message = "without a runtime manifest"
+						} else if !tt.unpublished {
+							wantRequests = 1
+						}
 					}
 					dst := filepath.Join(env.binDir, "asset.zip")
 					mustWriteFile(t, dst, []byte("installed"))
@@ -468,9 +473,9 @@ func TestFetchEngineAssetCannotStageHTTPDownload(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(env.binDir, 0o755) })
 				dst = installed
 			}
-			var pathErr *os.PathError
-			if err := fetchEngineAsset(env, "asset.zip", dst); !errors.As(err, &pathErr) || pathErr.Op != "mkdir" {
-				t.Fatalf("fetchEngineAsset error = %v, want directory creation error", err)
+			err := fetchEngineAsset(env, "asset.zip", dst)
+			if pathErr, ok := errors.AsType[*os.PathError](err); !ok || (pathErr.Op != "mkdir" && pathErr.Op != "open") {
+				t.Fatalf("fetchEngineAsset error = %v, want staging error", err)
 			}
 			assertEngineDownloadFiles(t, env, map[string]string{installed: "installed"})
 		})

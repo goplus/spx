@@ -27,6 +27,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -145,6 +146,11 @@ func (l RuntimeLock) RuntimeReleaseTag() string {
 // this lock's atomic runtime bundle.
 func (l RuntimeLock) RuntimeAssetDownloadURL(assetName string) string {
 	return "https://github.com/" + l.ReleaseRepository + "/releases/download/" + l.RuntimeReleaseTag() + "/" + assetName
+}
+
+// RuntimeAssetCacheDir is shared by the launcher and buildctl for this release.
+func (l RuntimeLock) RuntimeAssetCacheDir(root string) string {
+	return filepath.Join(root, "release-assets", "runtime", l.RuntimeVersion)
 }
 
 // Validate checks the runtime lock's identity, source pins, paths, toolchains,

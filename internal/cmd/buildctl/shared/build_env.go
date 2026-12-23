@@ -91,7 +91,7 @@ func ResolveBuildEnvironment(repoRoot string, requestedPlatform string) (BuildEn
 		platform = strings.TrimSpace(os.Getenv("PLATFORM"))
 	}
 	if platform == "" {
-		platform, err = detectBuildPlatform()
+		platform, err = HostPlatform()
 		if err != nil {
 			return BuildEnvironment{}, err
 		}
@@ -159,7 +159,9 @@ func resolveGodotSrc(repoRoot string) string {
 	return filepath.Clean(rawPath)
 }
 
-func detectBuildPlatform() (string, error) {
+// HostPlatform names the engine platform that can run tools on this host,
+// independent of the requested export target.
+func HostPlatform() (string, error) {
 	switch runtime.GOOS {
 	case "linux":
 		return "linux", nil

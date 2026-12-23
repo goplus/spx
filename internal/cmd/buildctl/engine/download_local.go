@@ -17,6 +17,8 @@
 package engine
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -47,27 +49,20 @@ func fetchEngineAsset(env engineDownloadEnv, name, dst string) error {
 		return copyEngineAssetAtomically(src, dst, verify)
 	}
 
-	// The HTTP downloader can report a response close error after writing its
-	// output. Wait for it to finish before publishing even without a manifest.
-	parent := filepath.Dir(dst)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return err
-	}
-	dir, err := os.MkdirTemp(parent, ".verified-*")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(dir)
-	path := filepath.Join(dir, "download")
-	if err := fetchURLToFile(env.urlPrefix+name, path); err != nil {
-		return err
-	}
-	if verify != nil {
-		if err := verify(path); err != nil {
-			return err
+	return fileutil.WriteFileAtomic(dst, func(out *os.File) error {
+		if env.assetCacheDir == "" {
+			spec, err := env.downloadSpec(name)
+			if err != nil {
+				return err
+			}
+			return spec.Fetch(context.Background(), spec.URL, out)
 		}
-	}
-	return fileutil.ReplaceFile(path, dst)
+		// Installed files may be edited or hard linked within the worktree.
+		return env.withCachedAsset(name, func(file *runtimebundle.AcquiredFile, size int64) error {
+			_, err := io.CopyN(out, file, size)
+			return err
+		})
+	}, verify)
 }
 
 func setLocalAssetDir(env *engineDownloadEnv, repoRoot, assetDir string, allowMissingManifest bool) error {
@@ -92,11 +87,11 @@ func loadEngineAssetManifest(env *engineDownloadEnv) error {
 	if err != nil {
 		return fmt.Errorf("resolve runtime lock for %s: %w", env.version, err)
 	}
-	manifestPath := filepath.Join(env.cacheDir, lock.Manifest)
+	var data []byte
 	if env.assetDir == "" {
-		if err := fetchURLToFileWithLimit(env.urlPrefix+lock.Manifest, manifestPath, maxRuntimeManifestBytes); err != nil {
-			var statusErr *shared.HTTPStatusError
-			if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+		var buf bytes.Buffer
+		if err := streamDownload(context.Background(), env.urlPrefix+lock.Manifest, &buf, maxRuntimeManifestBytes); err != nil {
+			if statusErr, ok := errors.AsType[*shared.HTTPStatusError](err); ok && statusErr.StatusCode == http.StatusNotFound {
 				return fmt.Errorf(
 					"locked runtime %s is unavailable: %s returned %s\n"+
 						"Published-asset setup requires a complete runtime release.\n"+
@@ -106,7 +101,7 @@ func loadEngineAssetManifest(env *engineDownloadEnv) error {
 			}
 			return fmt.Errorf("download runtime manifest: %w", err)
 		}
-		defer os.Remove(manifestPath)
+		data = buf.Bytes()
 	} else {
 		src, err := findLocalEngineAsset(env.assetDir, lock.Manifest)
 		if err != nil {
@@ -116,12 +111,10 @@ func loadEngineAssetManifest(env *engineDownloadEnv) error {
 			}
 			return err
 		}
-		manifestPath = src
-	}
-
-	data, err := readRuntimeManifest(manifestPath)
-	if err != nil {
-		return fmt.Errorf("read runtime manifest: %w", err)
+		data, err = readRuntimeManifest(src)
+		if err != nil {
+			return fmt.Errorf("read runtime manifest: %w", err)
+		}
 	}
 	manifest, err := release.ParseRuntimeManifestForRelease(data, lock.RuntimeVersion, lock.RequiredAssets)
 	if err != nil {

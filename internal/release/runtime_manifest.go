@@ -74,6 +74,11 @@ type RuntimeAsset struct {
 	SHA256 string `json:"sha256"`
 }
 
+// CacheName keeps assets with the same name but different contents separate.
+func (a RuntimeAsset) CacheName() string {
+	return a.SHA256 + "-" + a.Name
+}
+
 // RuntimeAssetInput maps a release asset name to the local file to hash.
 type RuntimeAssetInput struct {
 	Name string

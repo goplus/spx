@@ -28,11 +28,13 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 	"github.com/goplus/spx/v4/internal/base/spxpath"
 	"github.com/goplus/spx/v4/internal/base/webmode"
+	"github.com/goplus/spx/v4/internal/cmd/buildctl/engine"
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -42,11 +44,13 @@ func TestSetupWebBundleInstallsOnce(t *testing.T) {
 		for _, mode := range []string{"normal", "minigame", "miniprogram"} {
 			t.Run(source+"/"+mode, func(t *testing.T) {
 				root, assets := newWebBundleFixture(t)
-				requests := serveWebBundleAssets(t, assets)
+				takeRequests := serveWebBundleAssets(t, assets)
 				assetDir := assets
 				if source == "published" {
 					writeWebBundleManifest(t, assets)
 					assetDir = ""
+				} else {
+					t.Setenv("SPX_RUNTIME_CACHE", "ignored-for-local-inputs")
 				}
 				runner := &setupTestRunner{t: t, root: root}
 				if err := setupAssets(setupConfig{target: "web", mode: mode, assetDir: assetDir, exportBundle: true}, runner); err != nil {
@@ -76,14 +80,194 @@ func TestSetupWebBundleInstallsOnce(t *testing.T) {
 				if content, err := os.ReadFile(cached); err != nil || string(content) != spec.ReleaseTemplate {
 					t.Fatalf("selected Web template = %q, %v", content, err)
 				}
-				if source == "same-run" && len(*requests) != 0 {
-					t.Fatalf("same-run assets made published requests: %v", *requests)
+				requests := takeRequests()
+				if source == "same-run" && len(requests) != 0 {
+					t.Fatalf("same-run assets made published requests: %v", requests)
 				}
-				if source == "published" && (!slices.Contains(*requests, lock.Manifest) || !slices.Contains(*requests, spec.ReleaseTemplate)) {
-					t.Fatalf("published asset requests = %v", *requests)
+				if source == "published" && (!slices.Contains(requests, lock.Manifest) || !slices.Contains(requests, spec.ReleaseTemplate)) {
+					t.Fatalf("published asset requests = %v", requests)
 				}
 			})
 		}
+	}
+}
+
+func TestSetupWebSharesDownloadsAcrossWorktrees(t *testing.T) {
+	_, assets := newWebBundleFixture(t)
+	writeWebBundleManifest(t, assets)
+	takeRequests := serveWebBundleAssets(t, assets)
+	cache := t.TempDir()
+	lock := release.DefaultRuntimeLock()
+	spec, err := webmode.Lookup("normal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup := func(cache, refresh string) []string {
+		t.Helper()
+		worktree := newBuildctlFixture(t)
+		t.Setenv("SPX_RUNTIME_CACHE", cache)
+		t.Setenv("SPX_PREPARE_FORCE_REFRESH", refresh)
+		runner := &setupTestRunner{t: t, root: worktree}
+		if err := setupAssets(setupConfig{target: "web", mode: webmode.Normal, exportBundle: true}, runner); err != nil {
+			t.Fatal(err)
+		}
+		requests := takeRequests()
+		if len(requests) == 0 || requests[0] != lock.Manifest || slices.Contains(requests[1:], lock.Manifest) {
+			t.Fatalf("expected one manifest before all assets, got %v", requests)
+		}
+		want, err := os.ReadFile(filepath.Join(assets, spec.ReleaseTemplate))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := spec.TemplatePath(spxpath.WorktreeBin(worktree), lock.RuntimeVersion)
+		if data, err := os.ReadFile(dst); err != nil || !bytes.Equal(data, want) {
+			t.Fatalf("installed template = %q, %v, want %q", data, err, want)
+		}
+		return requests[1:]
+	}
+
+	cold := setup(cache, "0")
+	if len(cold) < 2 || !slices.Contains(cold, spec.ReleaseTemplate) {
+		t.Fatalf("expected editor and template downloads, got %v", cold)
+	}
+	if got := setup(cache, "0"); len(got) != 0 {
+		t.Fatalf("second worktree downloaded %v", got)
+	}
+	if got := setup(cache, "1"); !slices.Equal(got, cold) {
+		t.Fatalf("forced refresh downloaded %v, want %v", got, cold)
+	}
+	if got := setup(t.TempDir(), "0"); !slices.Equal(got, cold) {
+		t.Fatalf("isolated cache downloaded %v, want %v", got, cold)
+	}
+
+	mustWriteFile(t, filepath.Join(assets, spec.ReleaseTemplate), []byte("updated"))
+	writeWebBundleManifest(t, assets)
+	if got := setup(cache, "0"); !slices.Equal(got, []string{spec.ReleaseTemplate}) {
+		t.Fatalf("changed manifest downloaded %v, want only %s", got, spec.ReleaseTemplate)
+	}
+}
+
+func TestPrepareWebAssetsRestoresOnlyMissingInputs(t *testing.T) {
+	root, assets := newWebBundleFixture(t)
+	lock := release.DefaultRuntimeLock()
+	env, err := shared.ResolveBuildEnvironment(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := webmode.Lookup(webmode.Normal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	editor := spxpath.Executable(env.BinDir, "gdspx"+env.Version)
+	template := spec.TemplatePath(env.BinDir, env.Version)
+	published := filepath.Join(assets, spec.ReleaseTemplate)
+	index := filepath.Join(root, "index.html")
+	mustWriteFile(t, index, []byte("<html></html>"))
+	if err := fileutil.WriteNamedZip(published, map[string]string{"index.html": index}); err != nil {
+		t.Fatal(err)
+	}
+	writeWebBundleManifest(t, assets)
+	takeRequests := serveWebBundleAssets(t, assets)
+	prepare := func(want ...string) {
+		t.Helper()
+		if err := engine.PrepareWebAssets(root, webmode.Normal, ""); err != nil {
+			t.Fatal(err)
+		}
+		if requests := takeRequests(); !slices.Equal(requests, want) {
+			t.Fatalf("asset requests = %v, want %v", requests, want)
+		}
+	}
+
+	// A Web target still needs the host editor, never global Godot templates.
+	t.Setenv("PLATFORM", "web")
+	mustWriteFile(t, env.TemplateDir, []byte("unavailable"))
+
+	// Independent worktrees check their own manifests but share both downloads.
+	var group sync.WaitGroup
+	for _, dir := range []string{root, t.TempDir()} {
+		group.Go(func() {
+			if err := engine.PrepareWebAssets(dir, webmode.Normal, ""); err != nil {
+				t.Errorf("prepare %s: %v", dir, err)
+			}
+		})
+	}
+	group.Wait()
+	want := []string{lock.Manifest, lock.Manifest, "editor-" + env.Platform + "-" + env.Arch + ".zip", spec.ReleaseTemplate}
+	requests := takeRequests()
+	slices.Sort(want)
+	slices.Sort(requests)
+	if !slices.Equal(requests, want) {
+		t.Fatalf("parallel requests = %v, want %v", requests, want)
+	}
+	prepare() // Both inputs are usable offline.
+
+	mustWriteFile(t, editor, []byte("local editor"))
+	mustWriteFile(t, template, []byte("broken zip"))
+	prepare(lock.Manifest)
+	if data, err := os.ReadFile(editor); err != nil || string(data) != "local editor" {
+		t.Fatalf("local editor replaced: %q, %v", data, err)
+	}
+	prepare()
+
+	if err := fileutil.WriteNamedZip(template, map[string]string{"local": editor}); err != nil {
+		t.Fatal(err)
+	}
+	local, err := os.ReadFile(template)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(editor); err != nil {
+		t.Fatal(err)
+	}
+	prepare(lock.Manifest)
+	if data, err := os.ReadFile(template); err != nil || !bytes.Equal(local, data) {
+		t.Fatalf("local template replaced: %v", err)
+	}
+	prepare()
+
+	// A cached archive is unusable if this invocation cannot verify its manifest.
+	mustWriteFile(t, filepath.Join(assets, lock.Manifest), []byte("invalid"))
+	prepare()
+	if err := os.Remove(editor); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.PrepareWebAssets(root, webmode.Normal, ""); err == nil {
+		t.Fatal("reused a stale release manifest")
+	}
+	if _, err := os.Stat(editor); !os.IsNotExist(err) {
+		t.Fatalf("editor installed with unverified manifest: %v", err)
+	}
+}
+
+func TestPrepareWebAssetsStopsAtInvalidEditor(t *testing.T) {
+	root, assets := newWebBundleFixture(t)
+	env, err := shared.ResolveBuildEnvironment(root, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := "editor-" + env.Platform + "-" + env.Arch + ".zip"
+	mustWriteFile(t, filepath.Join(assets, archive), []byte("invalid editor archive"))
+	writeWebBundleManifest(t, assets)
+	requests := serveWebBundleAssets(t, assets)
+	if err := engine.PrepareWebAssets(root, webmode.Normal, ""); err == nil {
+		t.Fatal("installed invalid editor archive")
+	}
+	if got := requests(); !slices.Equal(got, []string{release.DefaultRuntimeLock().Manifest, archive}) {
+		t.Fatalf("unexpected requests after editor failure: %v", got)
+	}
+	if entries, err := os.ReadDir(env.BinDir); err != nil || len(entries) != 0 {
+		t.Fatalf("partial installation: %v, %v", entries, err)
+	}
+}
+
+func TestSetupWebRejectsRelativeCacheBeforeDownloading(t *testing.T) {
+	root, assets := newWebBundleFixture(t)
+	takeRequests := serveWebBundleAssets(t, assets)
+	t.Setenv("SPX_RUNTIME_CACHE", "relative")
+	err := setupAssets(setupConfig{target: "web", mode: webmode.Normal, exportBundle: true}, &setupTestRunner{t: t, root: root})
+	requests := takeRequests()
+	if err == nil || !strings.Contains(err.Error(), "SPX_RUNTIME_CACHE") || len(requests) != 0 {
+		t.Fatalf("cache error = %v, requests = %v", err, requests)
 	}
 }
 
@@ -127,6 +311,7 @@ func TestSetupWebBundleStopsOnFailure(t *testing.T) {
 func newWebBundleFixture(t *testing.T) (root, assets string) {
 	t.Helper()
 	root = newBuildctlFixture(t)
+	t.Setenv("SPX_RUNTIME_CACHE", t.TempDir())
 	assets = filepath.Join(root, "assets")
 	lock := release.DefaultRuntimeLock()
 	for _, name := range lock.RequiredAssets {
@@ -178,10 +363,12 @@ type webBundleTransport func(*http.Request) (*http.Response, error)
 
 func (f webBundleTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
-func serveWebBundleAssets(t *testing.T, assets string) *[]string {
+// serveWebBundleAssets returns a function that drains the recorded requests.
+func serveWebBundleAssets(t *testing.T, assets string) func() []string {
 	t.Helper()
 	previous := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = previous })
+	var mu sync.Mutex
 	var requests []string
 	http.DefaultTransport = webBundleTransport(func(req *http.Request) (*http.Response, error) {
 		lock := release.DefaultRuntimeLock()
@@ -189,12 +376,20 @@ func serveWebBundleAssets(t *testing.T, assets string) *[]string {
 		if filepath.Base(name) != name {
 			return nil, fmt.Errorf("unexpected asset request: %s", req.URL)
 		}
+		mu.Lock()
 		requests = append(requests, name)
+		mu.Unlock()
 		data, err := os.ReadFile(filepath.Join(assets, name))
 		if err != nil {
 			return nil, err
 		}
 		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(data)), ContentLength: int64(len(data)), Request: req}, nil
 	})
-	return &requests
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		batch := requests
+		requests = nil
+		return batch
+	}
 }
