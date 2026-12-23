@@ -184,18 +184,26 @@ func TestGodotChanges(t *testing.T) {
 	}
 	git("init", "-q")
 	staged := filepath.Join(dir, "core", "staged file.cpp")
-	untracked := filepath.Join(dir, "new file.cpp")
+	untracked := filepath.Join(dir, "another file.cpp")
+	custom := filepath.Join(dir, "custom.py")
 	mustWriteFile(t, staged, []byte("edit"))
 	git("add", "--", "core")
 	mustWriteFile(t, untracked, []byte("new"))
+	mustWriteFile(t, custom, []byte("debug_symbols = True"))
 	// A second worktree can be compiling the same Godot checkout.
 	mustWriteFile(t, filepath.Join(dir, ".spx_build_lock", "pid"), []byte("123"))
 	mustWriteFile(t, filepath.Join(dir, "compile_commands.json"), []byte("[]"))
-	got, err := godotChanges(dir)
-	want := []string{filepath.Join(dir, "custom.py"), staged, untracked}
-	if err != nil || !slices.Equal(got, want) {
-		t.Fatalf("Godot inputs = %v, %v, want %v", got, err, want)
+	want := []string{untracked, staged, custom}
+	check := func() {
+		t.Helper()
+		if got, err := godotChanges(dir); err != nil || !slices.Equal(got, want) {
+			t.Fatalf("Godot inputs = %v, %v, want %v", got, err, want)
+		}
 	}
+	check()
+	// Staging a file must not change the input order or count custom.py twice.
+	git("add", "-f", "--", filepath.Base(untracked), filepath.Base(custom))
+	check()
 }
 
 func TestDevRejectsInvalidInputsBeforeCompiling(t *testing.T) {

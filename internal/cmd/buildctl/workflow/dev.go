@@ -58,45 +58,45 @@ func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
 	if err != nil {
 		return err
 	}
-	link := "profile"
+	linkMode := "profile"
 	if cfg.WebLinkOptimize != nil {
-		link = fmt.Sprint(*cfg.WebLinkOptimize)
+		linkMode = fmt.Sprint(*cfg.WebLinkOptimize)
 	}
 
-	editor := state.changed("editor", engineKey, false, spxpath.Executable(bin, "gdspx"+env.Version))
-	host := state.changed("desktop", engineKey, false, filepath.Join(bin, names.Engine))
-	pack := state.changed("pack", resources, editor || host || !validSnapshot(manifest), filepath.Join(bin, names.Pack),
-		filepath.Join(bin, "runtime.gdextension"), filepath.Join(bin, release.RuntimeAssetZipName), manifest)
-	webEngine := state.changed("web engine "+cfg.Mode, engineKey+link, false, spec.TemplatePath(bin, env.Version))
-	webAssets := state.webChanged(cfg.Mode, resources, editor || webEngine)
-	tools, err := state.planTools(tool.InstallConfig{Web: true}, pack)
+	rebuildEditor := state.changed("editor", engineKey, false, spxpath.Executable(bin, "gdspx"+env.Version))
+	rebuildDesktop := state.changed("desktop", engineKey, false, filepath.Join(bin, names.Engine))
+	exportPack := state.changed("pack", resources, rebuildEditor || rebuildDesktop || !validRuntimeSnapshot(manifest),
+		filepath.Join(bin, names.Pack), filepath.Join(bin, "runtime.gdextension"),
+		filepath.Join(bin, release.RuntimeAssetZipName), manifest)
+	rebuildWeb := state.changed("web engine "+cfg.Mode, engineKey+linkMode, false, spec.TemplatePath(bin, env.Version))
+	exportWeb := state.webChanged(cfg.Mode, resources, rebuildEditor || rebuildWeb)
+	tools, err := state.planTools(tool.InstallConfig{Web: true}, exportPack)
 	if err != nil {
 		return err
 	}
-	if editor {
+
+	if rebuildEditor {
 		if err := engine.BuildEngine(engine.BuildConfig{Target: "editor", TestModule: true}, root); err != nil {
 			return err
 		}
 	}
-	if host {
-		if err := engine.BuildEngine(engine.BuildConfig{Target: "template"}, root); err != nil {
-			return err
-		}
+	switch {
+	case rebuildDesktop:
+		err = buildHostRuntime(runner)
+	case exportPack:
+		err = runtimecmd.ExportPack(runner)
 	}
-	if pack {
-		if err := runtimecmd.ExportPack(runner); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
-	if webEngine {
-		if err := engine.BuildEngine(webEngineConfig(cfg), root); err != nil {
-			return err
-		}
+	switch {
+	case rebuildWeb:
+		err = buildWeb(cfg, runner)
+	case exportWeb:
+		err = runtimecmd.ExportWebTemplate(cfg.Mode, runner)
 	}
-	if webAssets {
-		if err := runtimecmd.ExportWebTemplate(cfg.Mode, runner); err != nil {
-			return err
-		}
+	if err != nil {
+		return err
 	}
 	if err := state.install(tools, runner); err != nil {
 		return err
@@ -107,7 +107,7 @@ func buildDev(cfg BuildConfig, runner shared.ScriptRunner) error {
 	return nil
 }
 
-func validSnapshot(path string) bool {
+func validRuntimeSnapshot(path string) bool {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return false

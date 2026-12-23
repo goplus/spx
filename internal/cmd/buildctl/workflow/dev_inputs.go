@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/goplus/spx/v4/internal/cmd/buildctl/shared"
 )
@@ -66,7 +67,10 @@ func godotChanges(dir string) ([]string, error) {
 			files = append(files, filepath.Join(dir, string(record[3:])))
 		}
 	}
-	return files, nil
+	// Git groups tracked and untracked paths separately. Staging an edit must
+	// not change the build key, even when Git also reports custom.py.
+	slices.Sort(files)
+	return slices.Compact(files), nil
 }
 
 func hashModuleTree(seed, root string, files []string) (string, error) {

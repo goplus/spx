@@ -201,17 +201,13 @@ func parseDemoArgs(args []string) (demoOptions, error) {
 	return cfg, nil
 }
 
-func webEngineConfig(cfg BuildConfig) engine.BuildConfig {
-	return engine.BuildConfig{
+func buildWeb(cfg BuildConfig, runner shared.ScriptRunner) error {
+	if err := engine.BuildEngine(engine.BuildConfig{
 		Target:          "template",
 		Platform:        "web",
 		Mode:            cfg.Mode,
 		WebLinkOptimize: cfg.WebLinkOptimize,
-	}
-}
-
-func buildWeb(cfg BuildConfig, runner shared.ScriptRunner) error {
-	if err := engine.BuildEngine(webEngineConfig(cfg), runner.RepoRootDir()); err != nil {
+	}, runner.RepoRootDir()); err != nil {
 		return err
 	}
 	return runtimecmd.ExportWebTemplate(cfg.Mode, runner)
