@@ -57,10 +57,9 @@ class SourceChecksWorkflowTest(unittest.TestCase):
     def test_native_386_executes_cgo_tests_and_uploads_coverage(self):
         self.assertEqual(self.job["runs-on"], "ubuntu-latest")
         setup = named_step(self.job, "Set up 32-bit native test dependencies")
-        self.assertEqual(setup["run"].splitlines(), [
-            "sudo apt-get update",
-            "sudo apt-get install --no-install-recommends -y gcc-multilib",
-        ])
+        self.assertEqual(setup["uses"], "./.github/actions/install-linux-dependencies")
+        self.assertEqual(setup["with"], {"profile": "multilib"})
+        self.assertEqual(setup["timeout-minutes"], "20")
         test = named_step(self.job, "Test 32-bit native binding")
         self.assertEqual(test["env"], {"GOOS": "linux", "GOARCH": "386", "CGO_ENABLED": "1"})
         self.assertEqual(test["run"], "go test -v -coverprofile=coverage-native-386.out "

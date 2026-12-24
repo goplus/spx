@@ -3,7 +3,7 @@ description: Install APT packages with bounded retries and hard timeouts
 
 inputs:
   profile:
-    description: Predefined package set (web or native)
+    description: Predefined package set (web, native, or multilib)
     required: true
 
 runs:

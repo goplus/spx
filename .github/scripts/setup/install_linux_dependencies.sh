@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-packages=(gcc libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev xorg-dev libasound2-dev libopenal-dev)
+build_packages=(gcc libgl1-mesa-dev libegl1-mesa-dev libgles2-mesa-dev libx11-dev xorg-dev libasound2-dev libopenal-dev)
 case "${APT_PROFILE:-}" in
   web)
-    packages+=(binaryen brotli unzip)
+    install_args=("${build_packages[@]}" binaryen brotli unzip)
     ;;
   native)
-    packages+=(unzip)
+    install_args=("${build_packages[@]}" unzip)
+    ;;
+  multilib)
+    install_args=(--no-install-recommends gcc-multilib)
     ;;
   *)
     echo "::error::Unknown APT profile: ${APT_PROFILE:-<empty>}"
@@ -68,7 +71,7 @@ install_packages() {
         -o DPkg::Lock::Timeout=60 \
         install \
         --yes \
-        "${packages[@]}"
+        "${install_args[@]}"
 }
 
 retry 2 10 "APT package index update" update_package_index

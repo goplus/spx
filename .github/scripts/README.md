@@ -54,8 +54,8 @@ product commands. Platform workflows own runner selection, OS dependencies,
 and artifact transport. Actions call scripts in the owning domain; setup logic
 lives in `scripts/setup/`, while product logic lives in `scripts/standalone/`
 or in Go commands. Actions contain no separate script implementations.
-`install-linux-dependencies` accepts only the `web` and `native` profiles used
-by those workflows; retries and process timeouts remain in its setup script.
+`install-linux-dependencies` supports `web` and `native` builds and a `multilib`
+profile for 32-bit binding tests. All profiles share the same retries and timeouts.
 
 Workflow filenames and job IDs use the operation and its subject. Display names
 describe the actual work. Keep `release.yml` stable for npm Trusted Publishing;
