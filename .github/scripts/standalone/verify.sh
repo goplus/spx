@@ -5,7 +5,7 @@ source "$(dirname -- "${BASH_SOURCE[0]}")/platform.sh"
 
 assert_smoke_test_result() {
   local status="$1" log_path="$2" platform="$3"
-  if ! spx_run_reached_success "$log_path"; then
+  if ! grep -Fq 'SPX_CI_TEST_OK' "$log_path"; then
     log_error "Smoke test success marker not found (exit $status)"
     return 1
   fi
@@ -22,18 +22,18 @@ assert_smoke_test_result() {
 }
 
 run_smoke_test() (
-  local spx="$1" project="$2" log_path="$3" platform="$4" isolated_dir="$5" status module_cache build_cache
+  local spx="$1" project="$2" platform="$3" isolated_dir="$4" status
+  local log_path="$isolated_dir/smoke.log"
   # Only the standalone executable may supply the runtime.
   unset SPX_BIN
-  module_cache="$(go env GOMODCACHE)"
-  build_cache="$(go env GOCACHE)"
-  export GOMODCACHE="$module_cache" GOCACHE="$build_cache"
-  mkdir -p "$isolated_dir/gopath/bin" "$isolated_dir/cache"
-  export GOPATH="$(normalize_windows_path "$isolated_dir/gopath")"
-  export GOBIN="$(normalize_windows_path "$isolated_dir/gopath/bin")"
-  export GOWORK=off
-  export XDG_CACHE_HOME="$isolated_dir/cache"
-  export LOCALAPPDATA="$(normalize_windows_path "$isolated_dir/cache")"
+  GOMODCACHE="$(go env GOMODCACHE)"
+  GOCACHE="$(go env GOCACHE)"
+  XDG_CACHE_HOME="$isolated_dir/cache"
+  mkdir -p "$isolated_dir/gopath/bin" "$XDG_CACHE_HOME"
+  GOPATH="$(normalize_windows_path "$isolated_dir/gopath")"
+  GOBIN="$(normalize_windows_path "$isolated_dir/gopath/bin")"
+  LOCALAPPDATA="$(normalize_windows_path "$XDG_CACHE_HOME")"
+  export GOMODCACHE GOCACHE GOPATH GOBIN XDG_CACHE_HOME LOCALAPPDATA GOWORK=off
   # macOS UserCacheDir uses HOME/Library/Caches. Its embedded cache verifies the
   # binary's own payload and is never searched by a binary without that payload.
   # Leave HOME and the installed Go/XGo toolchain unchanged on every platform.
@@ -48,8 +48,8 @@ run_smoke_test() (
 main() (
   : "${PACKAGE_FILE:?}" "${PLATFORM:?}" "${PACKAGE_ARCH:?}"
   : "${RUNNER_OS_CONTEXT:?}" "${RUNNER_ARCH_CONTEXT:?}"
-  local workspace target_platform target_arch runner_platform runner_arch binary_name package_path verify_dir spx project spx_version source_dir
-  workspace="$(pwd)"
+  local target_platform target_arch runner_platform runner_arch binary_name package_path
+  local verify_dir spx project spx_version source_dir
   target_platform="$(normalize_platform "$PLATFORM")"
   target_arch="$(normalize_arch "$PACKAGE_ARCH")"
   runner_platform="$(normalize_platform "$RUNNER_OS_CONTEXT")"
@@ -85,7 +85,7 @@ main() (
   rm -rf "$project/.godot" "$project/go"
   rm -f "$project/go.mod" "$project/go.sum" "$project/project.godot" "$project/xgo_autogen.go"
   spx_version="$(go run ./.github/cmd/runtime-version --spx-version)"
-  source_dir="$workspace"
+  source_dir="$PWD"
   if command -v cygpath >/dev/null 2>&1; then
     source_dir="$(cygpath -m "$source_dir")"
   fi
@@ -98,7 +98,7 @@ require github.com/goplus/spx/v4 $spx_version //xgo:class
 
 replace github.com/goplus/spx/v4 => "$source_dir"
 EOF
-  run_smoke_test "$spx" "$project" "$verify_dir/smoke.log" "$runner_platform" "$verify_dir/isolated"
+  run_smoke_test "$spx" "$project" "$runner_platform" "$verify_dir/isolated"
   log_success "Release package verification passed"
 )
 

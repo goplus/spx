@@ -118,12 +118,17 @@ class AssemblyTest(unittest.TestCase):
 
     def test_missing_runtime_generates_canonical_manifest_and_product_checksums(self):
         self.stage_runtime()
-        self.env["PACKAGE_PLATFORMS"] = json.dumps(["web", "linux"])
-        products = (*assemble.PLATFORM_ASSETS["web"], *assemble.PLATFORM_ASSETS["linux"])
+        self.env["PACKAGE_PLATFORMS"] = json.dumps(["web", "macos", "windows", "linux"])
+        # Pin published filenames independently from the matrix that produces them.
+        products = (
+            "spx_web.zip", "spx_web_minigame.zip", "spx_web_miniprogram.zip",
+            "spx-standalone-darwin-x64.zip", "spx-standalone-darwin-arm64.zip",
+            "spx-standalone-windows-x64.zip", "spx-standalone-linux-x64.zip",
+        )
         for name in products:
             self.write(f"artifacts/products/{name}", f"contents of {name}")
         self.run_assembly()
-        self.assertEqual(Path("output").read_text(), "product_count=4\n")
+        self.assertEqual(Path("output").read_text(), f"product_count={len(products)}\n")
         self.assertEqual(Path("dist/product/SHA256SUMS").read_text(), self.checksums(Path("dist/product")))
         self.assertEqual(Path("dist/runtime/SHA256SUMS").read_text(), self.checksums(Path("dist/runtime")))
         generation, = [args for args in self.calls if "--output" in args]
@@ -162,7 +167,8 @@ class AssemblyTest(unittest.TestCase):
                 elif scenario == "missing-runtime":
                     Path("artifacts/runtime/engine.zip").unlink()
                 elif scenario == "missing-product":
-                    self.env["PACKAGE_PLATFORMS"] = json.dumps(["linux"])
+                    self.env["PACKAGE_PLATFORMS"] = json.dumps(["macos"])
+                    self.write("artifacts/products/spx-standalone-darwin-x64.zip")
                 elif scenario == "unexpected":
                     self.write("artifacts/runtime/unknown.zip")
                 else:

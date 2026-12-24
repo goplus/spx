@@ -49,7 +49,7 @@ Changes to this path must be coordinated with the Godot consumers.
 `setup-toolchain` installs the Go version in the runtime lock. Builds and
 tests that use XGo request the locked XGo version with `xgo: 'true'`.
 `setup-buildctl` builds the current checkout and returns its executable path.
-`build-web-bundle` and `package-standalone` own their toolchain preparation and
+`build-web-bundle` and `package_native.yml` own their toolchain preparation and
 product commands. Platform workflows own runner selection, OS dependencies,
 and artifact transport. Actions call scripts in the owning domain; setup logic
 lives in `scripts/setup/`, while product logic lives in `scripts/standalone/`
@@ -70,7 +70,8 @@ consumer together when changing them.
   with a shared import environment. Pass
   individual test paths to run a subset. YAML tests parse structure; release
   behavior tests execute the same scripts as CI with fixture tools.
-- Source checks run pinned actionlint and check automation shell syntax.
+- Source checks run pinned actionlint, Bash syntax checks and ShellCheck
+  on scripts under `.github/actions` and `.github/scripts`.
   CI and release both run `bash .github/scripts/ci/check_generated.sh` to regenerate
   bindings and runtime files, including the SPX and Scratch compatibility
   `export.types` snapshots. Run it in a clean worktree because generation can
@@ -117,9 +118,12 @@ consumer together when changing them.
   install tools once, export the template, and export the bundle. Standalone
   `buildctl runtime export-web` still installs its tools. Both paths share the
   same export implementation and keep explicit mode/asset-source inputs.
-- `package-standalone` owns prepare/package/verify/upload; its artifact name
-  determines the ZIP filename. Platform workflows retain runner selection,
-  dependencies, download sources, and their existing matrix failure boundaries.
+- `release/plan.py` selects Linux x64, Windows x64, and both macOS architectures
+  (x64 and arm64) for the `package_native.yml` matrix according to `platforms`.
+  Web-only dry runs and runtime publication skip the native workflow. A failed
+  native target blocks assembly while the other matrix jobs finish independently.
+- Each native job prepares, packages, verifies, and uploads one standalone ZIP.
+  Assembly expects the filenames derived from the same planned artifact names.
   Smoke tests use a fresh GOPATH and executable directory while retaining Go
   compiler caches. ZIP metadata is normalized; this does not promise that an
   entire native build is reproducible.

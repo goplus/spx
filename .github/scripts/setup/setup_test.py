@@ -207,17 +207,19 @@ with open(os.environ["TRACE"], "a") as stream:
 
 class ProductActionsTest(ActionScriptTest):
     def test_products_set_up_their_own_toolchain_and_consume_buildctl_output(self):
-        for product in ("build-web-bundle", "package-standalone"):
+        for product, job in (
+            ("web", load_workflow(ROOT / ".github/actions/build-web-bundle/action.yml")["runs"]),
+            ("native", load_workflow(ROOT / ".github/workflows/package_native.yml")["jobs"]["package-native"]),
+        ):
             with self.subTest(product=product):
-                steps = load_workflow(ROOT / f".github/actions/{product}/action.yml")["runs"]["steps"]
-                toolchains = [i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/setup-toolchain"]
-                builders = [i for i, step in enumerate(steps) if step.get("uses") == "./.github/actions/setup-buildctl"]
-                consumers = [i for i, step in enumerate(steps) if "BUILDCTL" in step.get("env", {})]
-                self.assertEqual((len(toolchains), len(builders), len(consumers)), (1, 1, 1))
-                self.assertEqual(steps[toolchains[0]]["with"]["xgo"], "true")
-                self.assertLess(toolchains[0], builders[0])
-                self.assertLess(builders[0], consumers[0])
-                self.assertEqual(steps[consumers[0]]["env"]["BUILDCTL"], "${{ steps." + steps[builders[0]]["id"] + ".outputs.path }}")
+                steps = job["steps"]
+                toolchain, = action_steps(job, "./.github/actions/setup-toolchain")
+                builder, = action_steps(job, "./.github/actions/setup-buildctl")
+                consumer, = [step for step in steps if "BUILDCTL" in step.get("env", {})]
+                self.assertEqual(toolchain["with"]["xgo"], "true")
+                self.assertLess(steps.index(toolchain), steps.index(builder))
+                self.assertLess(steps.index(builder), steps.index(consumer))
+                self.assertEqual(consumer["env"]["BUILDCTL"], "${{ steps." + builder["id"] + ".outputs.path }}")
 
     def test_web_execution_passes_optional_engine_assets(self):
         action = load_workflow(ROOT / ".github/actions/build-web-bundle/action.yml")

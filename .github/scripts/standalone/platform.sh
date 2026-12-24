@@ -22,58 +22,39 @@ log_error() {
 
 normalize_platform() {
   case "$1" in
-    darwin)
-      printf 'macos\n'
-      ;;
-    *)
-      printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'
-      ;;
+    darwin) printf 'macos\n' ;;
+    *) printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' ;;
   esac
 }
 
 normalize_arch() {
   case "$1" in
-    X64|x64|amd64|x86_64)
-      printf 'x64\n'
-      ;;
-    X86|x86|386|i386|i686)
-      printf 'x86\n'
-      ;;
-    ARM64|arm64|aarch64)
-      printf 'arm64\n'
-      ;;
-    *)
-      printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'
-      ;;
+    X64|x64|amd64|x86_64) printf 'x64\n' ;;
+    X86|x86|386|i386|i686) printf 'x86\n' ;;
+    ARM64|arm64|aarch64) printf 'arm64\n' ;;
+    *) printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]' ;;
   esac
 }
 
 normalize_path() {
-  local raw_path="$1"
   if command -v cygpath >/dev/null 2>&1; then
-    cygpath -u "$raw_path" 2>/dev/null || printf '%s\n' "$raw_path"
-    return
+    cygpath -u "$1" 2>/dev/null && return
   fi
-  printf '%s\n' "$raw_path"
+  printf '%s\n' "$1"
 }
 
 normalize_windows_path() {
-  local raw_path="$1"
   if command -v cygpath >/dev/null 2>&1; then
-    cygpath -w "$raw_path" 2>/dev/null || printf '%s\n' "$raw_path"
-    return
+    cygpath -w "$1"
+  else
+    printf '%s\n' "$1"
   fi
-  printf '%s\n' "$raw_path"
 }
 
 spx_binary_name_for_platform() {
   case "$1" in
-    windows)
-      printf 'spx.exe\n'
-      ;;
-    macos|linux)
-      printf 'spx\n'
-      ;;
+    windows) printf 'spx.exe\n' ;;
+    macos|linux) printf 'spx\n' ;;
     *)
       log_error "Unsupported platform: $1"
       return 1
@@ -82,9 +63,7 @@ spx_binary_name_for_platform() {
 }
 
 assert_macos_binary_arch() {
-  local binary_path="$1"
-  local expected_arch="$2"
-  local actual_archs
+  local binary_path="$1" expected_arch="$2" actual_archs
 
   if ! command -v lipo >/dev/null 2>&1; then
     log_error "Lipo command is required to verify macOS binaries"
@@ -109,11 +88,7 @@ assert_macos_binary_arch() {
 }
 
 assert_binary_arch() {
-  local binary_path="$1"
-  local platform="$2"
-  local arch="$3"
-  local description
-  local expected_pattern
+  local binary_path="$1" platform="$2" arch="$3" description format machine
 
   if ! command -v file >/dev/null 2>&1; then
     log_error "File command is required to verify binary architecture"
@@ -124,21 +99,11 @@ assert_binary_arch() {
   log_info "Binary architecture: $description"
 
   case "$platform/$arch" in
-    linux/x64)
-      expected_pattern='*ELF 64-bit*x86-64*'
-      ;;
-    linux/x86)
-      expected_pattern='*ELF 32-bit*Intel 80386*'
-      ;;
-    linux/arm64)
-      expected_pattern='*ELF 64-bit*ARM aarch64*'
-      ;;
-    windows/x64)
-      expected_pattern='*PE32+ executable*x86-64*'
-      ;;
-    windows/x86)
-      expected_pattern='*PE32 executable*Intel 80386*'
-      ;;
+    linux/x64)     format='ELF 64-bit'; machine=x86-64 ;;
+    linux/x86)     format='ELF 32-bit'; machine='Intel 80386' ;;
+    linux/arm64)   format='ELF 64-bit'; machine='ARM aarch64' ;;
+    windows/x64)   format='PE32+ executable'; machine=x86-64 ;;
+    windows/x86)   format='PE32 executable'; machine='Intel 80386' ;;
     macos/x64)
       assert_macos_binary_arch "$binary_path" "x86_64"
       return
@@ -153,15 +118,7 @@ assert_binary_arch() {
       ;;
   esac
 
-  case "$description" in
-    $expected_pattern) return ;;
-  esac
-
+  [[ $description == *"$format"*"$machine"* ]] && return
   log_error "Binary architecture mismatch for $platform/$arch"
   exit 1
-}
-
-spx_run_reached_success() {
-  local log_path="$1"
-  grep -Fq 'SPX_CI_TEST_OK' "$log_path"
 }
