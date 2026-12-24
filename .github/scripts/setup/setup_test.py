@@ -114,7 +114,7 @@ class ToolchainSetupTest(unittest.TestCase):
             ("build_release.yml", "false", ("plan-release", "reuse-engine", "assemble-release")),
             ("build_runtime_pack.yml", "false", ("build-runtime-pack",)),
             ("release.yml", "false", ("publish-runtime", "validate-dev-npm")),
-            ("build_go.yml", "true", ("build-go",)),
+            ("ci.yml", "true", ("build-go",)),
             ("check_source.yml", "true", ("check-source",)),
         ):
             jobs = load_workflow(ROOT / ".github/workflows" / workflow)["jobs"]

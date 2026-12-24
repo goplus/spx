@@ -37,8 +37,9 @@ Changes to this path must be coordinated with the Godot consumers.
 | --- | --- |
 | `ci.yml` | Select the runtime path, enforce the CI gate, and upload Go/C++ coverage before requesting combined checks |
 | `check_source.yml` | Check generated source, syntax, contracts, and native/Web tests |
-| `build_go.yml` | Build Go on each OS and test platform-specific behavior |
-| `build_web.yml` / `test_godot_module.yml` | Build with a published Web runtime / test the current module against locked Godot and produce the C++ coverage artifact |
+| `ci.yml` → `build-go` | Build Go on Linux, macOS, and Windows and run platform-specific tests |
+| `build_web.yml` | Build the Web bundle with a published runtime or, when `engine_artifacts` is enabled, the editor and Web template from module tests |
+| `test_godot_module.yml` | Test the current module against locked Godot and produce the editor, Web template, and C++ coverage |
 | `run_spxbench_suite.yml` | Check the current Web bundle against recorded spxbench baselines for CI and release dry runs |
 | `spxbench_pr.yml` | Consume completed PR CI artifacts with trusted scripts and report the `spxbench` status on PRs targeting `dev`, including forks |
 | `release.yml` | Order publication, hold the publication concurrency lock, and provide npm's top-level OIDC identity |
@@ -78,28 +79,42 @@ consumer together when changing them.
   untracked files remain anywhere in the repository.
 - `ci/test_go.sh` runs native Go tests in the root module and forwards Go test arguments.
   Its optional leading `--cover` flag uses the selected test packages as the `-coverpkg` list.
-- `ci/test_go_coverage.sh <suite>` runs the `web`, `web-process`, `tools`, `codegen`, `native`, `macos`, or `windows` suite with atomic coverage. Web suites select `js/wasm` and the Go WebAssembly executor automatically. After all tests succeed, `compact-coverage` merges duplicate blocks in each profile, retaining zero-hit blocks and summing execution counts. Only then does the script report the profiles as newline-separated paths through the `coverage` step output when `GITHUB_OUTPUT` is set.
-- `web` includes `cmd/ispx` and `pkg/ispx` in `coverage-web.out`. It also runs
+- `ci/test_go_coverage.sh <suite>` runs `web`, `web-process`, `tools`, `codegen`,
+  `native`, `native-386`, `macos`, or `windows`. Local runs collect atomic
+  coverage by default. If set, `COLLECT_COVERAGE` must be `true` or `false`.
+  Set it to `false` to run the same tests without instrumentation, profile
+  compaction, or coverage outputs.
+  Web suites select `js/wasm` and the Go WebAssembly executor automatically.
+  `native-386` targets Linux with cgo and requires a 32-bit toolchain.
+  After a covered suite passes, `compact-coverage` merges duplicate blocks,
+  retaining zero-hit blocks and summing execution counts. If `GITHUB_OUTPUT` is
+  set, the runner writes newline-separated profile paths to the `coverage` step output.
+- `web` runs the root package, `./fs/...`, the Web bridge and platform tests
+  in `coverage-web.out`. It also runs
   host-independent engine lifecycle tests in `coverage-web-engine.out`,
   including the public Web exit path and repeated resets. Full engine startup tests
   require a Godot JavaScript host and are not part of this Node suite.
-- `native` runs the selected root-module packages with cross-package
-  instrumentation, producing `coverage.out`. Both testing and
-  instrumentation reuse `ci/test_go.sh`'s package selection, which excludes examples,
-  tutorials, and generated interpreter packages. It also runs the root and engine packages
-  with `packmode`, producing `coverage-packmode.out`. Generated files in selected
-  packages remain in the profiles; `.github/codecov.yml` applies file exclusions when reporting.
+- `native` uses `ci/test_go.sh` to select root-module packages, excluding examples,
+  tutorials, and generated interpreter packages. It also runs the root and engine
+  packages with `packmode`. With coverage enabled, these runs produce `coverage.out`
+  and `coverage-packmode.out`, respectively. The first run instruments the same
+  packages it tests. Generated files in selected packages remain in the profiles.
+  `.github/codecov.yml` applies file exclusions when reporting.
 - `macos` and `windows` require their native OS and run targeted platform tests. macOS covers child toolchain environments, local Homebrew JDK/Brotli fixtures, and CLI permission repair; Windows covers command lookup, replacement, tool setup, and process locks. They neither install real tools nor download SDKs.
-- `tools` tests every automation command with `go test ./.github/cmd/...` and
-  produces one `coverage-tools.out`, including `internal/release` calls made by the CLI tests. Root `go test ./...` does not discover
-  `.github` packages.
-- `check_source.yml` owns Linux/Web/tooling suite ordering. `build_go.yml` runs the targeted native suites in its existing macOS/Windows build jobs. Both save profiles as Actions artifacts using the test runner's outputs. Release source checks keep Go coverage collection disabled; release assembly independently downloads only runtime, Web, and standalone artifact namespaces.
+- `tools` tests every automation command with `go test ./.github/cmd/...` because
+  root `go test ./...` skips hidden directories. With coverage enabled,
+  `coverage-tools.out` includes `internal/release` calls made by the CLI tests.
+- `ci.yml` enables Go coverage on upstream pull requests, merge groups, and
+  pushes to upstream `dev`. The Go matrix and `check_source.yml` share that
+  decision across macOS, Windows, Linux, Web and tooling tests.
+  These jobs save profiles only when requested. Release source checks and
+  other pushes run their test suites without collecting Go coverage.
 - `test_godot_module.yml` verifies the locked Godot checks and produces
   `coverage-spx-cpp`. The final `ci.yml` gate validates the selected runtime
-  path, collects all required reports, uploads them under separate `go` and
-  `cpp` flags, and requests combined Codecov checks. Report delivery must
-  succeed. The `cpp` flag carries forward coverage when the published-runtime
-  path skips module tests. See [coverage](../../CONTRIBUTING.md#go-coverage) for
+  path and calls `publish-coverage` on the events above. That action uploads
+  the required reports under separate `go` and `cpp` flags and requests
+  combined Codecov checks. Report delivery must succeed. The `cpp` flag
+  carries forward coverage when the published-runtime path skips module tests. See [coverage](../../CONTRIBUTING.md#go-coverage) for
   report scope, retention, and baseline requirements.
 
 ## Automation boundaries

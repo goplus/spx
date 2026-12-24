@@ -228,10 +228,10 @@ checks must pass before merge.
 
 ### Go coverage
 
-CI collects atomic Go statement coverage from Linux/Web, macOS, and Windows.
-Coverage is published by upstream pull requests, pushes to upstream `dev`, and
-merge-group runs. Other branch and fork pushes run tests without publishing
-duplicate coverage.
+Upstream pull requests, pushes to upstream `dev`, and upstream merge groups
+collect and publish atomic Go statement coverage from Linux/Web, macOS,
+and Windows. Other pushes and release source checks run their Go suites
+without collecting coverage.
 
 After all checks for the selected runtime path pass, the final CI gate collects
 the Go profiles and, when module tests ran, the C++ report. It uploads them to

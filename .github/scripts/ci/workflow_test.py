@@ -12,7 +12,6 @@ from test_support import (SCRIPTS, WORKFLOWS, action_steps, job_condition, job_n
 
 CI_WORKFLOW_PATH = WORKFLOWS / "ci.yml"
 SOURCE_CHECKS_WORKFLOW_PATH = WORKFLOWS / "check_source.yml"
-GO_BUILD_WORKFLOW_PATH = WORKFLOWS / "build_go.yml"
 WEB_BUILD_WORKFLOW_PATH = WORKFLOWS / "build_web.yml"
 NPM_WORKFLOW_PATH = WORKFLOWS / "publish_npm.yml"
 MODULE_WORKFLOW_PATH = WORKFLOWS / "test_godot_module.yml"
@@ -34,19 +33,19 @@ class SourceChecksWorkflowTest(unittest.TestCase):
         self.assertEqual(step.get("continue-on-error", "false"), "false")
 
     def test_suites_forward_coverage_outputs_and_keep_native_platforms(self):
-        suites = {
-            "web": "web-tests", "web-process": "web-process-tests",
-            "tools": "tool-tests", "codegen": "codegen-tests", "native": "go-tests",
-        }
+        suites = ("web", "web-process", "tools", "codegen", "native", "native-386")
         steps = self.job["steps"]
-        artifact = action_steps(self.job, "actions/upload-artifact")[0]
-        for suite, step_id in suites.items():
-            step = next(step for step in steps if step.get("id") == step_id)
+        artifact, = action_steps(self.job, "actions/upload-artifact")
+        producers = {step["id"]: step for step in steps[:steps.index(artifact)] if "id" in step}
+        for suite in suites:
+            step = producers[suite]
             self.assertEqual(step["run"], f"bash .github/scripts/ci/test_go_coverage.sh {suite}")
+            self.assertNotIn("if", step)
             self.assertNotIn("working-directory", step)
-            self.assertFalse({"GOOS", "GOARCH"} & step.get("env", {}).keys())
-            self.assertIn(f"${{{{ steps.{step_id}.outputs.coverage }}}}", artifact["with"]["path"])
-            self.assertLess(steps.index(step), steps.index(artifact))
+            self.assertFalse({"GOOS", "GOARCH", "COLLECT_COVERAGE"} & step.get("env", {}).keys())
+        self.assertCountEqual(artifact["with"]["path"].splitlines(),
+                              [f"${{{{ steps.{suite}.outputs.coverage }}}}" for suite in suites])
+        self.assertEqual(self.job["env"]["COLLECT_COVERAGE"], "${{ inputs.collect_coverage }}")
         self.assertEqual(artifact["if"], "inputs.collect_coverage")
         for key, value in {"name": "coverage-source", "if-no-files-found": "error", "overwrite": "true"}.items():
             self.assertEqual(artifact["with"][key], value)
@@ -54,21 +53,16 @@ class SourceChecksWorkflowTest(unittest.TestCase):
         self.assertEqual(abi["env"]["GDSPX_SANITIZERS"], "address,undefined")
         self.assertIn("bash godot_modules/spx/web/tests/run_string_abi_test.sh", abi["run"])
 
-    def test_native_386_executes_cgo_tests_and_uploads_coverage(self):
+    def test_native_386_installs_multilib_before_testing(self):
         self.assertEqual(self.job["runs-on"], "ubuntu-latest")
         setup = named_step(self.job, "Set up 32-bit native test dependencies")
         self.assertEqual(setup["uses"], "./.github/actions/install-linux-dependencies")
         self.assertEqual(setup["with"], {"profile": "multilib"})
         self.assertEqual(setup["timeout-minutes"], "20")
         test = named_step(self.job, "Test 32-bit native binding")
-        self.assertEqual(test["env"], {"GOOS": "linux", "GOARCH": "386", "CGO_ENABLED": "1"})
-        self.assertEqual(test["run"], "go test -v -coverprofile=coverage-native-386.out "
-                         "-covermode=atomic ./internal/gdengine/binding/native")
-        artifact = action_steps(self.job, "actions/upload-artifact")[0]
-        self.assertIn("coverage-native-386.out", artifact["with"]["path"].splitlines())
+        self.assertEqual(test["id"], "native-386")
         steps = self.job["steps"]
         self.assertLess(steps.index(setup), steps.index(test))
-        self.assertLess(steps.index(test), steps.index(artifact))
         for step in (setup, test):
             self.assertNotIn("if", step)
             self.assertNotIn("continue-on-error", step)
@@ -81,55 +75,61 @@ class CoverageWorkflowTest(unittest.TestCase):
         self.assertEqual(workflow["on"]["push"], {
             "branches-ignore": ["gh-readonly-queue/**"], "tags": ["**"],
         })
-        publish = workflow["jobs"]["ci-gate"]["env"]["PUBLISH_COVERAGE"]
-        self.assertEqual(job_condition({"if": publish}),
+        jobs = workflow["jobs"]
+        policy = jobs["check-source"]["with"]["collect_coverage"]
+        self.assertEqual(job_condition({"if": policy}),
                          "github.repository=='goplus/spx'&&("
                          "github.event_name=='pull_request'||github.event_name=='merge_group'||"
                          "(github.event_name=='push'&&github.ref=='refs/heads/dev'))")
 
+        self.assertEqual(jobs["build-go"]["env"]["COLLECT_COVERAGE"], policy)
+        self.assertEqual(jobs["ci-gate"]["env"]["PUBLISH_COVERAGE"], policy)
+        collect = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["on"]["workflow_call"]["inputs"]["collect_coverage"]
+        self.assertEqual(collect["type"], "boolean")
+        self.assertEqual(collect["default"], "false")
+        release = load_workflow(WORKFLOWS / "build_release.yml")["jobs"]["check-source"]
+        self.assertNotIn("collect_coverage", release.get("with", {}))
+
     def test_coverage_is_uploaded_only_after_the_selected_ci_path_passes(self):
         workflow = load_workflow(CI_WORKFLOW_PATH)
-        jobs = workflow["jobs"]
-        coverage = jobs["ci-gate"]
-        self.assertEqual(workflow["permissions"], {
-            "contents": "read",
-        })
-        self.assertNotIn("permissions", coverage)
-        self.assertEqual(jobs["check-source"]["with"]["collect_coverage"], "true")
+        gate = workflow["jobs"]["ci-gate"]
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        self.assertNotIn("permissions", gate)
+        guard, = (s for s in gate["steps"] if "NEEDS_JSON" in s.get("env", {}))
+        publish, = action_steps(gate, "./.github/actions/publish-coverage")
+        self.assertEqual(job_condition(publish), "env.PUBLISH_COVERAGE=='true'")
+        self.assertLess(gate["steps"].index(guard), gate["steps"].index(publish))
+        self.assertNotIn("if", guard)
+        self.assertNotIn("continue-on-error", guard)
+        self.assertNotIn("continue-on-error", publish)
+        self.assertEqual(publish["with"], {"include-cpp": "${{ needs.test-godot-module.result == 'success' }}"})
+
+    def test_coverage_action_uploads_every_required_report_before_notification(self):
+        coverage = load_workflow(WORKFLOWS.parent / "actions/publish-coverage/action.yml")["runs"]
         go, cpp, finalize = action_steps(coverage, "codecov/codecov-action")
-        for key, value in {"files": "${{ steps.profiles.outputs.coverage }}", "slug": "${{ github.repository }}",
-                           "flags": "go", "disable_search": "true", "fail_ci_if_error": "true"}.items():
-            self.assertEqual(go["with"][key], value)
-        self.assertEqual(cpp["with"], {
-            "slug": "${{ github.repository }}", "files": "coverage/cpp/coverage.xml", "flags": "cpp",
-            "disable_search": "true", "fail_ci_if_error": "true",
-        })
-        self.assertEqual(finalize["with"], {
-            "slug": "${{ github.repository }}", "run_command": "send-notifications", "fail_ci_if_error": "true",
-        })
+        required = {"slug": "${{ github.repository }}", "fail_ci_if_error": "true"}
+        for step, flag, files in ((go, "go", "${{ steps.profiles.outputs.coverage }}"),
+                                  (cpp, "cpp", "coverage/cpp/coverage.xml")):
+            self.assertEqual(step["with"], {**required, "files": files, "flags": flag, "disable_search": "true"})
+        self.assertEqual(finalize["with"], {**required, "run_command": "send-notifications"})
         for path in CI_WORKFLOW_PATH.parent.glob("*.yml"):
-            count = sum(len(action_steps(job, "codecov/codecov-action"))
-                        for job in load_workflow(path)["jobs"].values() if "steps" in job)
-            self.assertEqual(count, 3 if path == CI_WORKFLOW_PATH else 0, path.name)
+            for name, job in load_workflow(path)["jobs"].items():
+                if "steps" not in job:
+                    continue
+                self.assertFalse(action_steps(job, "codecov/codecov-action"), path.name)
+                if (path, name) != (CI_WORKFLOW_PATH, "ci-gate"):
+                    self.assertFalse(action_steps(job, "./.github/actions/publish-coverage"), path.name)
         go_download, cpp_download = action_steps(coverage, "actions/download-artifact")
         self.assertEqual(go_download["with"], {"pattern": "coverage-{source,macos,windows}", "path": "coverage"})
         self.assertEqual(cpp_download["with"], {"name": "coverage-spx-cpp", "path": "coverage/cpp"})
         collector = named_step(coverage, "Collect Go coverage profiles")
         self.assertEqual(collector["run"], 'python3 .github/scripts/ci/collect_coverage.py coverage --github-output "$GITHUB_OUTPUT"')
-        guard = named_step(coverage, "Verify required CI path passed")
-        ordered = (guard, go_download, cpp_download, collector, go, cpp, finalize)
-        indices = [coverage["steps"].index(step) for step in ordered]
-        self.assertEqual(indices, sorted(indices))
+        ordered = [go_download, cpp_download, collector, go, cpp, finalize]
+        self.assertEqual(coverage["steps"], ordered)
         for step in ordered:
             self.assertNotIn("continue-on-error", step)
-            condition = "success()" if step == guard else "env.PUBLISH_COVERAGE == 'true'"
-            if step in (cpp, cpp_download):
-                condition += " && needs.test-godot-module.result == 'success'"
+            condition = "inputs.include-cpp == 'true'" if step in (cpp, cpp_download) else "success()"
             self.assertEqual(step.get("if", "success()"), condition)
-        static = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)
-        self.assertEqual(static["on"]["workflow_call"]["inputs"]["collect_coverage"]["default"], "false")
-
-        self.assertEqual(coverage["steps"][-1], finalize)
 
     def test_module_workflow_keeps_its_gate_without_publishing_partial_coverage(self):
         workflow = load_workflow(MODULE_WORKFLOW_PATH)
@@ -222,19 +222,23 @@ class CoverageWorkflowTest(unittest.TestCase):
 
 
 class GoBuildWorkflowTest(unittest.TestCase):
-    def test_native_coverage_uses_build_runners_and_unique_uploads(self):
-        job = load_workflow(GO_BUILD_WORKFLOW_PATH)["jobs"]["build-go"]
+    def test_native_suites_run_on_matching_hosts_with_optional_uploads(self):
+        job = load_workflow(CI_WORKFLOW_PATH)["jobs"]["build-go"]
+        self.assertEqual(job["strategy"]["fail-fast"], "false")
         targets = job["strategy"]["matrix"]["include"]
-        self.assertEqual({target["coverage-suite"] for target in targets}, {"", "macos", "windows"})
+        self.assertCountEqual(targets, [
+            {"os": "ubuntu-latest"},
+            {"os": "macos-latest", "suite": "macos"},
+            {"os": "windows-latest", "suite": "windows"},
+        ])
         self.assertEqual(job["runs-on"], "${{ matrix.os }}")
-        test = named_step(job, "Test native platform behavior")
-        self.assertEqual(test["id"], "native-tests")
-        self.assertEqual(test["env"]["COVERAGE_SUITE"], "${{ matrix.coverage-suite }}")
-        self.assertEqual(test["run"], 'bash .github/scripts/ci/test_go_coverage.sh "$COVERAGE_SUITE"')
-        upload = named_step(job, "Save native coverage for combined upload")
-        for step in (test, upload):
-            self.assertEqual(step["if"], "matrix.coverage-suite != ''")
-        self.assertEqual(upload["with"]["name"], "coverage-${{ matrix.coverage-suite }}")
+        test, = (step for step in job["steps"] if step.get("id") == "native-tests")
+        self.assertEqual(test["env"]["TEST_SUITE"], "${{ matrix.suite }}")
+        self.assertEqual(test["run"], 'bash .github/scripts/ci/test_go_coverage.sh "$TEST_SUITE"')
+        upload, = action_steps(job, "actions/upload-artifact")
+        self.assertEqual(test["if"], "matrix.suite")
+        self.assertEqual(upload["if"], "matrix.suite && env.COLLECT_COVERAGE == 'true'")
+        self.assertEqual(upload["with"]["name"], "coverage-${{ matrix.suite }}")
         self.assertEqual(upload["with"]["path"], "${{ steps.native-tests.outputs.coverage }}")
         self.assertEqual(upload["with"]["overwrite"], "true")
         self.assertEqual(upload["with"]["if-no-files-found"], "error")
@@ -242,10 +246,11 @@ class GoBuildWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", job)
         for step in job["steps"]:
             self.assertFalse({"GOOS", "GOARCH"} & step.get("env", {}).keys())
-        self.assertEqual(named_step(job, "Build cmd/ispxnative")["run"], "./build.sh")
+        native, = (step for step in job["steps"] if step.get("working-directory") == "cmd/ispxnative")
+        self.assertEqual(native["run"], "./build.sh")
 
     def test_build_discovery_preserves_packages_and_stops_on_failure(self):
-        job = load_workflow(GO_BUILD_WORKFLOW_PATH)["jobs"]["build-go"]
+        job = load_workflow(CI_WORKFLOW_PATH)["jobs"]["build-go"]
         script = step_script(job, "Build Go packages")
         trace = '''go() {
   if [ "$1" = list ]; then
@@ -264,7 +269,7 @@ class GoBuildWorkflowTest(unittest.TestCase):
 
 class ProductBuildWorkflowTest(unittest.TestCase):
     def test_required_checks_disable_go_workspaces(self):
-        for path, name in ((SOURCE_CHECKS_WORKFLOW_PATH, "check-source"), (GO_BUILD_WORKFLOW_PATH, "build-go")):
+        for path, name in ((SOURCE_CHECKS_WORKFLOW_PATH, "check-source"), (CI_WORKFLOW_PATH, "build-go")):
             job = load_workflow(path)["jobs"][name]
             self.assertEqual(job["env"]["GOWORK"], "off")
 
