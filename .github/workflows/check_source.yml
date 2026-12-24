@@ -3,10 +3,6 @@ name: Check Source
 on:
   workflow_call:
     inputs:
-      check_export_types:
-        description: Require the embedded SPX type snapshot to match generated output byte for byte
-        type: boolean
-        default: false
       collect_coverage:
         description: Save coverage for the caller to upload with the other test jobs
         type: boolean
@@ -34,9 +30,7 @@ jobs:
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=
 
       - name: Ensure generated files are up to date
-        env:
-          CHECK_EXPORT_TYPES: ${{ inputs.check_export_types }}
-        run: bash .github/scripts/ci/check_generated.sh --check-export-types "$CHECK_EXPORT_TYPES"
+        run: bash .github/scripts/ci/check_generated.sh
 
       - name: Check shell scripts
         shell: bash

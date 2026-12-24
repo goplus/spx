@@ -23,6 +23,16 @@ class SourceChecksWorkflowTest(unittest.TestCase):
     def setUpClass(cls):
         cls.job = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["jobs"]["check-source"]
 
+    def test_ci_and_release_always_check_generated_files(self):
+        for workflow in (CI_WORKFLOW_PATH, WORKFLOWS / "build_release.yml"):
+            check = load_workflow(workflow)["jobs"]["check-source"]
+            self.assertEqual(check["uses"], "./.github/workflows/check_source.yml")
+            self.assertNotIn("if", check)
+        command = "bash .github/scripts/ci/check_generated.sh"
+        step, = (s for s in self.job["steps"] if s.get("run") == command)
+        self.assertNotIn("if", step)
+        self.assertEqual(step.get("continue-on-error", "false"), "false")
+
     def test_suites_forward_coverage_outputs_and_keep_native_platforms(self):
         suites = {
             "web": "web-tests", "web-process": "web-process-tests",
@@ -258,10 +268,6 @@ class ProductBuildWorkflowTest(unittest.TestCase):
         for path, name in ((SOURCE_CHECKS_WORKFLOW_PATH, "check-source"), (GO_BUILD_WORKFLOW_PATH, "build-go")):
             job = load_workflow(path)["jobs"][name]
             self.assertEqual(job["env"]["GOWORK"], "off")
-        static = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["jobs"]["check-source"]
-        check = named_step(static, "Ensure generated files are up to date")
-        self.assertEqual(check["env"]["CHECK_EXPORT_TYPES"], "${{ inputs.check_export_types }}")
-        self.assertEqual(check["run"], 'bash .github/scripts/ci/check_generated.sh --check-export-types "$CHECK_EXPORT_TYPES"')
 
     def test_web_builds_share_one_action(self):
         for path, job_name in ((WEB_BUILD_WORKFLOW_PATH, "build-web"),

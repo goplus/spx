@@ -2,42 +2,22 @@
 # Generate and check committed bindings before tests create unrelated outputs.
 set -euo pipefail
 
-check_export_types=true
 if [ "$#" -ne 0 ]; then
-  if [ "$#" -ne 2 ] || [ "$1" != --check-export-types ]; then
-    echo "usage: $0 [--check-export-types true|false]" >&2
-    exit 2
-  fi
-  check_export_types="$2"
+  echo "usage: $0" >&2
+  exit 2
 fi
-case "$check_export_types" in
-  true|false) ;;
-  *) echo "check-export-types must be true or false" >&2; exit 2 ;;
-esac
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
-repo_root="$PWD"
-type_snapshots=(
-  pkg/ispx/internal/pkg/github.com/goplus/spx/v4/export.types
-  pkg/ispx/internal/pkg/github.com/goplus/spx/v4/pkg/scratchcompat/export.types
-)
-# Regular CI restores these files after generation because private implementation
-# changes affect them too. Never discard a local edit or a staged snapshot.
-for type_snapshot in "${type_snapshots[@]}"; do
-  if ! git diff --quiet -- "$type_snapshot" || ! git diff --cached --quiet -- "$type_snapshot"; then
-    echo "Commit or stash changes to $type_snapshot before checking generated files" >&2
-    exit 1
-  fi
-done
 
-(
-  cd internal/cmd/codegen
-  SPX_MODULE_SRC="$repo_root/godot_modules/spx" go run .
-)
-go generate ./pkg/ispx
-if [ "$check_export_types" = false ]; then
-  git restore -- "${type_snapshots[@]}"
+# Generation rewrites embedded types. Preserve local and staged edits.
+dirty=$(git status --porcelain --untracked-files=all -- ':(glob)pkg/ispx/internal/pkg/**/export.types')
+if [ -n "$dirty" ]; then
+  printf 'Commit or stash type snapshot changes before generation:\n%s\n' "$dirty" >&2
+  exit 1
 fi
+
+SPX_MODULE_SRC="$PWD/godot_modules/spx" go -C internal/cmd/codegen run .
+go generate ./pkg/ispx
 
 git diff --exit-code
 
