@@ -30,8 +30,10 @@
 #ifndef TEST_SPX_INPUT_PROXY_H
 #define TEST_SPX_INPUT_PROXY_H
 
+#include "../spx_ask_button.h"
 #include "../spx_engine.h"
 #include "../spx_input_mgr.h"
+#include "../spx_list_item.h"
 #include "core/templates/vector.h"
 #include "scene/gui/line_edit.h"
 #include "scene/gui/slider.h"
@@ -98,6 +100,171 @@ static void push_mouse_button(
 	event->set_position(p_position);
 	event->set_global_position(p_position);
 	p_window->push_input(event, true);
+}
+
+TEST_CASE("[SceneTree][SPX] Ask keeps focus only for clicks on its LineEdit and routes Enter by focus") {
+	InputFixture fixture;
+	LineEdit *edit = memnew(LineEdit);
+	edit->set_size(Vector2(200, 40));
+	fixture.root->add_child(edit);
+	SpxAskButton *button = memnew(SpxAskButton);
+	button->set_position(Vector2(160, 0));
+	button->set_size(Vector2(40, 40));
+	edit->add_child(button);
+	button->connect(SNAME("pressed"), callable_mp(edit, &LineEdit::clear));
+	Control *panel = memnew(Control);
+	panel->set_mouse_filter(Control::MOUSE_FILTER_PASS);
+	panel->set_position(Vector2(0, 50));
+	panel->set_size(Vector2(200, 40));
+	fixture.root->add_child(panel);
+
+	auto click = [&](Vector2 p_pos) {
+		push_mouse_button(fixture.window, MouseButton::LEFT, true, MouseButtonMask::LEFT, p_pos);
+		push_mouse_button(fixture.window, MouseButton::LEFT, false, MouseButtonMask::NONE, p_pos);
+	};
+	auto press_key = [&](Key p_key, char32_t p_unicode = 0) {
+		Ref<InputEventKey> key;
+		key.instantiate();
+		key->set_keycode(p_key);
+		key->set_unicode(p_unicode);
+		key->set_pressed(true);
+		fixture.window->push_input(key, true);
+		key->set_pressed(false);
+		fixture.window->push_input(key, true);
+	};
+
+	CHECK(edit->has_focus());
+	edit->set_text("answer");
+	Array once;
+	once.push_back(Array());
+
+	SUBCASE("Text and caret clicks preserve focus") {
+		SIGNAL_WATCH(edit, "focus_exited");
+		click(Vector2(24, 20)); // Inside the text.
+		CHECK(edit->has_focus());
+		edit->set_caret_column(0);
+		click(Vector2(edit->get_theme_stylebox("normal")->get_margin(SIDE_LEFT), 20));
+		CHECK(edit->has_focus());
+		CHECK_EQ(edit->get_caret_column(), 0);
+		SIGNAL_CHECK_FALSE("focus_exited");
+		SIGNAL_UNWATCH(edit, "focus_exited");
+	}
+
+	SUBCASE("Right clicks outside the input preserve focus") {
+		push_mouse_button(fixture.window, MouseButton::RIGHT, true, MouseButtonMask::RIGHT, Vector2(300, 120));
+		CHECK(edit->has_focus());
+		push_mouse_button(fixture.window, MouseButton::RIGHT, false, MouseButtonMask::NONE, Vector2(300, 120));
+		CHECK(edit->has_focus());
+	}
+
+	SUBCASE("Late clicks after focus loss or reparenting leave the current editor alone") {
+		auto *other = memnew(LineEdit);
+		other->set_position(Vector2(220, 0));
+		fixture.root->add_child(other);
+		other->grab_focus();
+		// Focus loss normally disables input. Simulate a press already in dispatch.
+		button->set_process_input(true);
+		click(Vector2(300, 120));
+		CHECK(other->has_focus());
+
+		button->reparent(panel, false);
+		click(Vector2(300, 120));
+		CHECK(other->has_focus());
+	}
+
+	SUBCASE("Panel and stage clicks release focus and route Enter") {
+		// Cover both a passing panel and a GUI control that consumes the press.
+		for (Control::MouseFilter filter : { Control::MOUSE_FILTER_PASS, Control::MOUSE_FILTER_STOP }) {
+			panel->set_mouse_filter(filter);
+			edit->grab_focus();
+			click(Vector2(10, 60));
+			CHECK_FALSE(edit->has_focus());
+			CHECK_FALSE(button->is_processing_input());
+		}
+
+		edit->grab_focus();
+		click(Vector2(300, 120));
+		CHECK_FALSE(edit->has_focus());
+		press_key(Key::X, U'x');
+		press_key(Key::ENTER);
+		CHECK_EQ(edit->get_text(), "answer");
+		CHECK_EQ(key_presses.size(), 2);
+
+		edit->grab_focus();
+		press_key(Key::ENTER);
+		CHECK(edit->get_text().is_empty());
+		CHECK_EQ(key_presses.size(), 2);
+	}
+
+	const Vector2 confirm(180, 10);
+
+	SUBCASE("Confirm submits once on release") {
+		SIGNAL_WATCH(button, "pressed");
+		push_mouse_button(fixture.window, MouseButton::LEFT, true, MouseButtonMask::LEFT, confirm);
+		CHECK_FALSE(edit->has_focus());
+		SIGNAL_CHECK_FALSE("pressed");
+		push_mouse_button(fixture.window, MouseButton::LEFT, false, MouseButtonMask::NONE, confirm);
+		SIGNAL_CHECK("pressed", once);
+		CHECK(edit->get_text().is_empty());
+
+		SIGNAL_UNWATCH(button, "pressed");
+	}
+
+	SUBCASE("Dragging off confirm cancels submission") {
+		SIGNAL_WATCH(button, "pressed");
+		push_mouse_button(fixture.window, MouseButton::LEFT, true, MouseButtonMask::LEFT, confirm);
+		Ref<InputEventMouseMotion> motion;
+		motion.instantiate();
+		motion->set_button_mask(MouseButtonMask::LEFT);
+		motion->set_position(Vector2(120, 10));
+		motion->set_global_position(motion->get_position());
+		fixture.window->push_input(motion, true);
+		push_mouse_button(fixture.window, MouseButton::LEFT, false, MouseButtonMask::NONE, motion->get_position());
+		SIGNAL_CHECK_FALSE("pressed");
+		SIGNAL_UNWATCH(button, "pressed");
+	}
+
+	SUBCASE("List Monitor editor and delete button receive clicks") {
+		auto *row = memnew(SpxListItem);
+		row->set_position(Vector2(0, 100));
+		row->set_size(Vector2(200, SpxListItem::ROW_HEIGHT));
+		fixture.root->add_child(row);
+		row->bind_item(3, "draft");
+		row->set_selected(true);
+		row->begin_edit();
+		auto *editor = Object::cast_to<LineEdit>(fixture.window->gui_get_focus_owner());
+		REQUIRE(editor != nullptr);
+		REQUIRE(row->is_ancestor_of(editor));
+		edit->grab_focus();
+		click(editor->get_global_rect().get_center());
+		CHECK_FALSE(edit->has_focus());
+		CHECK(editor->has_focus());
+
+		edit->grab_focus();
+		SIGNAL_WATCH(row, "delete_requested");
+		auto *remove = Object::cast_to<Button>(row->get_child(1)->get_child(1));
+		REQUIRE(remove != nullptr);
+		click(remove->get_global_rect().get_center());
+		CHECK_FALSE(edit->has_focus());
+		Array args;
+		args.push_back(3);
+		Array deletion;
+		deletion.push_back(args);
+		SIGNAL_CHECK("delete_requested", deletion);
+		SIGNAL_UNWATCH(row, "delete_requested");
+	}
+
+	SUBCASE("Other buttons receive clicks") {
+		auto *other = memnew(Button);
+		other->set_position(Vector2(220, 0));
+		other->set_size(Vector2(60, 40));
+		fixture.root->add_child(other);
+		SIGNAL_WATCH(other, "pressed");
+		click(other->get_global_rect().get_center());
+		CHECK_FALSE(edit->has_focus());
+		SIGNAL_CHECK("pressed", once);
+		SIGNAL_UNWATCH(other, "pressed");
+	}
 }
 
 TEST_CASE("[SceneTree][SPX] Input proxy defers mouse presses and pairs forwarded releases") {

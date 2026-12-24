@@ -26,7 +26,22 @@ texture_margin_bottom = 32.0
 content_margin_left = 20.0
 content_margin_right = 20.0
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_w3b6m"]
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_input_idle"]
+content_margin_left = 42.0
+content_margin_top = 32.0
+content_margin_right = 42.0
+content_margin_bottom = 32.0
+bg_color = Color(0.965, 0.973, 0.98, 1)
+border_width_left = 2
+border_width_top = 2
+border_width_right = 2
+border_width_bottom = 2
+border_color = Color(0.85, 0.88, 0.91, 1)
+corner_radius_top_left = 32
+corner_radius_top_right = 32
+corner_radius_bottom_right = 32
+corner_radius_bottom_left = 32
+corner_detail = 16
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_31enk"]
 
@@ -102,7 +117,7 @@ theme_override_constants/margin_bottom = 20
 [node name="InputBG" type="PanelContainer" parent="M"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_styles/panel = SubResource("StyleBoxTexture_03o2d")
+theme_override_styles/panel = SubResource("StyleBoxFlat_input_idle")
 
 [node name="Input" type="LineEdit" parent="M"]
 layout_mode = 2
@@ -112,7 +127,7 @@ theme_override_colors/font_placeholder_color = Color(0, 0, 0, 0.0705882)
 theme_override_colors/caret_color = Color(0, 0, 0, 1)
 theme_override_font_sizes/font_size = 22
 theme_override_styles/normal = SubResource("StyleBoxEmpty_ct2ti")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_w3b6m")
+theme_override_styles/focus = SubResource("StyleBoxTexture_03o2d")
 theme_override_styles/read_only = SubResource("StyleBoxEmpty_31enk")
 placeholder_text = ""
 caret_blink = true
