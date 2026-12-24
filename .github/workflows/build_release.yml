@@ -164,8 +164,6 @@ jobs:
     name: Check source
     needs: plan-release
     uses: ./.github/workflows/check_source.yml
-    with:
-      check_export_types: true
 
   build-engine:
     name: Build locked Godot engine
