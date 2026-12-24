@@ -56,6 +56,7 @@ func init() {
 			"github.com/goplus/spx/v4/fs/asset":      "asset",
 			"github.com/goplus/spx/v4/fs/zip":        "zip",
 			"github.com/goplus/spx/v4/internal/base": "base",
+			"github.com/goplus/spx/v4/internal/base/assetpath":     "assetpath",
 			"github.com/goplus/spx/v4/internal/base/log":           "log",
 			"github.com/goplus/spx/v4/internal/base/numeric":       "numeric",
 			"github.com/goplus/spx/v4/internal/core/clock":         "clock",
