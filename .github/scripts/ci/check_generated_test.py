@@ -24,7 +24,8 @@ class GeneratedFilesTest(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="spx generated check ")
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name).resolve()
+        workdir = Path(temporary.name).resolve()
+        self.root = workdir / "repo"
         self.script = self.root / ".github/scripts/ci/check_generated.sh"
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(SCRIPT, self.script)
@@ -38,9 +39,9 @@ class GeneratedFilesTest(unittest.TestCase):
         self.git("-c", "user.name=CI", "-c", "user.email=ci@example.com", "-c", "commit.gpgsign=false",
                  "commit", "--no-verify", "-qm", "fixture")
 
-        self.bin = self.root / "bin"
+        self.bin = workdir / "bin"
         self.bin.mkdir()
-        self.trace = self.root / "go-calls"
+        self.trace = workdir / "go-calls"
         self.expected_calls = [f"{self.root}/godot_modules/spx {CODEGEN}", f"external-module {GENERATE}"]
         write_executable(self.bin / "go", '''#!/bin/sh
 set -eu
@@ -79,13 +80,22 @@ if [ "$*" = "$FAIL_COMMAND" ]; then exit 17; fi
                 self.git("restore", "--", name)
         self.assertEqual(self.run_check(change="delete", target=BINDING).returncode, 1)
 
-    def test_only_untracked_generated_outputs_fail(self):
-        for name, expected in (("internal/gdengine/new.gen.go", 1), ("pkg/ispx/private_interface_methods_gen.go", 1),
-                               ("internal/gdengine/coverage.out", 0), ("local-notes.txt", 0)):
-            with self.subTest(name=name):
-                result = self.run_check(change="write", target=name)
-                self.assertEqual(result.returncode, expected, result.stderr + result.stdout)
-                (self.root / name).unlink()
+    def test_untracked_files_anywhere_fail_unless_ignored(self):
+        self.git("config", "status.showUntrackedFiles", "no")
+        result = self.run_check(change="write", target="coverage.out")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.root / "new-output").mkdir()
+        result = self.run_check(change="write", target="new-output/file.gen.go")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("?? new-output/file.gen.go", result.stderr)
+
+    def test_staged_changes_are_reported(self):
+        (self.root / BINDING).write_text("staged\n")
+        self.git("add", BINDING)
+        result = self.run_check()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(BINDING, result.stderr)
+        self.assertIn("+staged", result.stdout)
 
     def test_generator_failure_stops_following_phases(self):
         for index, command in enumerate((CODEGEN, GENERATE), start=1):
