@@ -18,11 +18,10 @@ package asset
 
 import (
 	iofs "io/fs"
-	"path"
 	"path/filepath"
-	"strings"
 
 	"github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 )
 
 type FS struct {
@@ -45,9 +44,9 @@ func init() {
 
 // localResourcePath translates a logical child path for the host asset reader.
 func localResourcePath(name string) (string, error) {
-	clean := path.Clean(name)
+	clean, ok := assetpath.CleanLookup(name)
 	local, err := filepath.Localize(clean)
-	if err != nil || fs.IsAbsResourcePath(name) || fs.IsAbsResourcePath(clean) || strings.IndexByte(name, 0) >= 0 {
+	if !ok || err != nil {
 		return "", &iofs.PathError{Op: "resolve", Path: name, Err: iofs.ErrInvalid}
 	}
 	return local, nil

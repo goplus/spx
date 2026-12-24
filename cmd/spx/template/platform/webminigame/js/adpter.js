@@ -52,7 +52,7 @@ if (!globalThis.TextDecoder) {
             c = (c & 7) << 18 | (bytes[i++] & 63) << 12 | (bytes[i++] & 63) << 6 | bytes[i++] & 63;
           }
         }
-        string += String.fromCharCode(c);
+        string += String.fromCodePoint(c > 0x10ffff ? 0xfffd : c);
       }
       return string;
     }

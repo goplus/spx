@@ -1424,6 +1424,16 @@ func TestEngineAssetsPreserveOptionalReadDir(t *testing.T) {
 	}
 }
 
+func TestEngineLookupStaysUnderSelectedRoot(t *testing.T) {
+	for _, root := range []string{"assets", "res://assets"} {
+		for _, name := range []string{"../escape", "./C:/file", "res://other", `sprites/A\B/icon.png`} {
+			if paths := engineLookupPaths(root, name); len(paths) != 0 {
+				t.Errorf("unexpected lookup for %q under %q: %q", name, root, paths)
+			}
+		}
+	}
+}
+
 func TestEngineAssetsPreserveFileVerifier(t *testing.T) {
 	for _, test := range []struct {
 		name string

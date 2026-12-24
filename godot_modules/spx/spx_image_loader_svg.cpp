@@ -30,7 +30,7 @@
 
 #include "spx_image_loader_svg.h"
 
-#include "core/io/file_access.h"
+#include "spx_asset_fs.h"
 #include "spx_svg_utils.h"
 
 #include <lunasvg.h>
@@ -111,7 +111,7 @@ Error SpxImageLoaderSVG::rasterize(Ref<Image> p_image, const String &p_svg, floa
 }
 
 Error SpxImageLoaderSVG::load_image(const String &p_path, Ref<Image> p_image, float p_raster_scale, Vector2 *r_logical_size) {
-	Ref<FileAccess> file = FileAccess::open(p_path, FileAccess::READ);
+	Ref<FileAccess> file = SpxAssetFS::open(p_path);
 	ERR_FAIL_COND_V_MSG(file.is_null(), ERR_CANT_OPEN, "SpxImageLoaderSVG: Cannot open SVG file: " + p_path);
 	Vector<uint8_t> buffer;
 	buffer.resize(file->get_length());

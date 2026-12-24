@@ -21,12 +21,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
 )
@@ -72,8 +72,7 @@ func (d *engineResourceDir) VerifyFile(name string) error {
 	if err == nil {
 		return file.Close()
 	}
-	// Interpreted Web projects contain source and JSON; their binaries remain
-	// in the engine's mounted project data under the same logical asset path.
+	// Legacy sources may only expose binary assets through the engine.
 	if d.verifyEngineFile(name) == nil {
 		return nil
 	}
@@ -150,14 +149,17 @@ func withEngineAssets(dir spxfs.Dir) spxfs.Dir {
 	return adapted
 }
 
-func engineLookupPaths(assetDir, file string) []string {
-	// Godot treats backslashes as separators. Only the source filesystem
-	// can look up a POSIX resource name containing a literal backslash.
+func engineLookupPaths(assetDir, name string) []string {
 	assetDir = strings.TrimSuffix(filepath.ToSlash(assetDir), "/")
-	if strings.ContainsRune(file, '\\') || strings.ContainsRune(assetDir, '\\') {
+	// Engine URIs and legacy fallback paths treat backslashes as separators.
+	// Mounted projects verify their own files through spxfs.FileVerifier.
+	if strings.ContainsRune(assetDir, '\\') || strings.ContainsRune(name, '\\') {
 		return nil
 	}
-	file = path.Clean(file)
+	file, ok := assetpath.CleanLookup(name)
+	if !ok || file == "." || assetpath.HasDrivePrefix(file) || strings.Contains(name, "://") {
+		return nil
+	}
 	if assetDir == "" {
 		return []string{file}
 	}

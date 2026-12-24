@@ -60,7 +60,7 @@ function newRunner() {
     const runner = new context.GameRunner()
     runner.engine = new context.Engine()
     runner.engine.rtenv = runtime
-    return { runner, files, writes, deleted, fs, runtime }
+    return { runner, files, writes, deleted, fs, runtime, context }
 }
 
 test('syncs changed files, removes old files, and skips unchanged files and directories', () => {
@@ -163,4 +163,31 @@ test('recursive deletion propagates child errors', () => {
     fs.rmdir = () => assert.fail('must stop after the child fails')
 
     assert.throws(() => runner.engine.deleteAssetsData('engine', ['tree']), error)
+})
+
+test('Builder InitGame preserves literal POSIX names across preview updates', async () => {
+    const { runner, files, deleted, context } = newRunner()
+    const dir = 'assets/sprites/Text\\Engine/'
+    const name = 'costume-\\_.png'
+    const image = dir + name
+    const index = dir + 'index.json'
+    const siblings = {
+        [dir + 'costume-%5C_.png']: file(1, 'percent'),
+        [dir + 'costume-/_.png']: file(1, 'nested'),
+    }
+    const config = file(1, JSON.stringify({ costumes: [{ path: name }] }))
+    let source
+    context.ispx_build = files => { source = files }
+
+    await runner.InitGame({ ...siblings, [index]: config, [image]: file(1, 'first') })
+    assert.deepEqual(Object.keys(source), [index])
+    assert.equal(JSON.parse(Buffer.from(source[index]).toString()).costumes[0].path, name)
+    assert.equal(files.get('engine/' + image), 'first')
+
+    await runner.InitGame({ ...siblings, [index]: config, [image]: file(2, 'second') })
+    assert.equal(files.get('engine/' + image), 'second')
+    await runner.InitGame({ ...siblings, [index]: file(2, '{}') })
+    assert.deepEqual(deleted, ['engine/' + image])
+    assert.equal(files.get('engine/' + dir + 'costume-%5C_.png'), 'percent')
+    assert.equal(files.get('engine/' + dir + 'costume-/_.png'), 'nested')
 })

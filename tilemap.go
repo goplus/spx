@@ -18,9 +18,9 @@ package spx
 
 import (
 	"fmt"
-	"path"
 
 	"github.com/goplus/spbase/mathf"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/base/numeric"
 	"github.com/goplus/spx/v4/internal/core/collision"
@@ -134,7 +134,7 @@ func placeDecorators(dir string, decorators []tilemap.DecoratorNode) {
 	const headingOffset = -90.0
 	managers := engine.Managers()
 	for _, item := range decorators {
-		texture := engine.ToAssetPath(path.Join(dir, item.Path))
+		texture := engine.ToAssetPath(assetpath.Join(dir, item.Path))
 		size := managers.ResMgr.GetImageSize(texture)
 		pivot := item.Pivot.ToVec2()
 		colliderPivot := item.ColliderPivot.ToVec2().Add(pivot)

@@ -25,6 +25,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 )
 
@@ -146,7 +147,7 @@ func newZipPath(file *zip.File) (zipPath, error) {
 }
 
 func validZipPath(name string) bool {
-	if strings.ContainsRune(name, '\\') || hasZipDrivePrefix(name) {
+	if strings.ContainsRune(name, '\\') || assetpath.HasDrivePrefix(name) {
 		return false
 	}
 	for part := range strings.SplitSeq(name, "/") {
@@ -155,11 +156,6 @@ func validZipPath(name string) bool {
 		}
 	}
 	return true
-}
-
-func hasZipDrivePrefix(name string) bool {
-	return len(name) >= 2 && name[1] == ':' &&
-		(name[0] >= 'A' && name[0] <= 'Z' || name[0] >= 'a' && name[0] <= 'z')
 }
 
 func validateZipPaths(paths []zipPath) error {

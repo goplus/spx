@@ -21,10 +21,13 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/goplus/spx/v4/internal/core/project"
 )
 
 type testDir map[string]string
@@ -56,11 +59,42 @@ func TestPath(t *testing.T) {
 		{"tilemaps/map1.json", "map1", "tilemaps/map1.json", false},
 		{"tilemaps.json/map1", "map1", "tilemaps.json/map1/tilemap.json", true},
 		{"map.json/", "map.json", "map.json/tilemap.json", true},
+		{`./res:map\one`, `res:map\one`, `./res:map\one/tilemap.json`, true},
 	} {
 		p := test.path
 		if p.Name() != test.name || p.ConfigPath() != test.config || p.IsNative() != test.native {
 			t.Errorf("path %q: name=%q, config=%q, native=%v", p, p.Name(), p.ConfigPath(), p.IsNative())
 		}
+	}
+}
+
+func TestLoadLiteralMapPathsWithPackedIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("backslash separates Windows paths")
+	}
+	dir := testDir{
+		"index.json":              `{}`,
+		"index_pack.json":         `{"sprites":{"Hero":{"name":"hero"}},"fonts":{}}`,
+		`sprites\Hero\index.json`: `{"tilemap":{"format":371}}`,
+		`\map/tilemap.json`:       `{"layers":[]}`,
+		`\map/decorator.json`:     `{"decorators":[]}`,
+	}
+	opened, err := project.OpenBuilderResources(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.FS.Close()
+
+	legacy, err := Load(opened.FS, `sprites\Hero\index.json`)
+	if err != nil || legacy.Legacy == nil || legacy.Legacy.TileMap.Format != 371 {
+		t.Errorf("literal map shadowed by sprite index: %+v, %v", legacy.Legacy, err)
+	}
+	native, err := Load(opened.FS, `\map`)
+	if err != nil || native.DecoratorErr != nil {
+		t.Errorf("native map: %v, decorators: %v", err, native.DecoratorErr)
+	}
+	if _, err := Load(opened.FS, "../outside.json"); err == nil || !strings.Contains(err.Error(), "escapes the asset directory") {
+		t.Errorf("expected path traversal error, got %v", err)
 	}
 }
 

@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 )
 
@@ -51,7 +52,7 @@ func (p Path) Name() string {
 
 func (p Path) ConfigPath() string {
 	if p.IsNative() {
-		return path.Join(string(p), "tilemap.json")
+		return assetpath.Join(string(p), "tilemap.json")
 	}
 	return string(p)
 }
@@ -92,7 +93,7 @@ func Load(fs spxfs.Dir, mapPath string) (LoadResult, error) {
 	}
 	if !loaded.IsNative() {
 		var data LegacyMap
-		if err := coreproject.LoadJSON(&data, fs, mapPath); err != nil {
+		if err := coreproject.LoadAssetJSON(&data, fs, mapPath); err != nil {
 			return LoadResult{}, err
 		}
 		loaded.Legacy = &data
@@ -101,15 +102,15 @@ func Load(fs spxfs.Dir, mapPath string) (LoadResult, error) {
 
 	config := loaded.ConfigPath()
 	var fields map[string]ignoredJSONValue
-	if err := coreproject.LoadJSON(&fields, fs, config); err != nil {
+	if err := coreproject.LoadAssetJSON(&fields, fs, config); err != nil {
 		return LoadResult{}, err
 	}
 	if len(fields) == 0 {
 		return LoadResult{}, fmt.Errorf("%s: expected a non-empty tilemap object", config)
 	}
-	file := path.Join(mapPath, "decorator.json")
+	file := assetpath.Join(mapPath, "decorator.json")
 	var data DecoratorJSON
-	if err := coreproject.LoadJSON(&data, fs, file); err != nil {
+	if err := coreproject.LoadAssetJSON(&data, fs, file); err != nil {
 		loaded.DecoratorErr = fmt.Errorf("%s: %w", file, err)
 	} else {
 		loaded.nativeDecorators = data.Decorators

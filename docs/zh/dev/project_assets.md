@@ -17,11 +17,21 @@ XBuilder、sb2xbp 等项目生成工具须在创建角色、声音或字体族�
 | 环境 | 资源位置和查找规则 |
 | --- | --- |
 | Linux、macOS 桌面 | 源项目从选定的 `assets/` 读取和列举文件。从生成的 `project/` 启动且本地没有 `assets/` 时，使用 `../assets/`。原生 POSIX 源索引可以引用名为 `res:image.png` 的文件。 |
-| Windows 桌面 | 素材根的选择与其他桌面平台相同。项目配置统一用 `/`，运行时在访问磁盘时转换为 Windows 路径。磁盘文件名不能含冒号。 |
+| Windows 桌面 | 素材根的选择与其他桌面平台相同。项目配置统一用 `/`，运行时在访问磁盘时转换为 Windows 路径。磁盘文件名不能含冒号或反斜杠。 |
 | Web 预览和导出（`ispx`） | 解释器从内存读取源码和 JSON，Godot 从已挂载的项目文件读取图片和音频。造型路径 `res:image.png` 指向角色目录下的同名文件。 |
 | Android、iOS | 移动端素材接口以 `assets` 为固定入口。Android 通过 AssetManager 读取应用素材，iOS 从应用包读取；导出的游戏还可通过下述 `packmode` 读取 Godot 资源。 |
 
-桌面直接读取会解析符号链接并校验目标仍在素材根内。桌面解释器逐段拒绝符号链接。导出采用 `packmode` 时，引擎将相对资源路径映射为 `res://assets/…`（默认素材根），项目 JSON 里仍写相对路径。桌面文件名匹配遵循所在卷的规则，SPX 的 ZIP 读取器按条目名精确匹配，因此配置中的大小写应与文件一致。Godot 将反斜杠解释为分隔符，跨平台资源文件名应避开反斜杠和冒号。
+桌面直接读取会解析符号链接并校验目标仍在素材根内。桌面解释器逐段拒绝符号链接。导出采用 `packmode` 时，引擎将相对资源路径映射为 `res://assets/…`（默认素材根），项目 JSON 里仍写相对路径。桌面文件名匹配遵循所在卷的规则，SPX 的 ZIP 读取器按条目名精确匹配，因此配置中的大小写应与文件一致。
+
+### 含反斜杠的资源文件
+
+在 Linux、macOS 的源项目和 Web 预览中，SPX 使用 POSIX 文件名读取素材。配置中的 `"path": "costume-\\_.png"` 指向磁盘上的 `costume-\_.png`。JSON 字符串用两个反斜杠表示一个反斜杠。`costume-%5C_.png` 和 `costume-/_.png` 分别表示含有字面文本 `%5C` 的文件和子目录中的文件。SPX 不会对路径进行 URL 解码。含有 `..\` 等可被其他平台解释为父目录的路径段会被拒绝。
+
+Builder 预览直接调用 `runner.html` 的 `initGame(files)`。文件表的键使用项目内的原始路径，例如 `assets/sprites/TextEngine/costume-\_.png`，与索引中解析出的路径一致。更新文件内容时同步更新 `lastModified`，删除文件时从下一次传入的文件表中移除该键。此入口无需 ZIP 映射。升级时请同步更新 Web 引擎和编译 `ispx.wasm` 使用的 SPX Go 模块。
+
+`spx runweb` 和 `spx exportweb` 打包时会给 `assets/` 下含反斜杠的文件分配编号，并将原名保存在 `game.zip` 的 `.spx-archive/paths.json`。Web 加载器在挂载到内存前恢复原名。项目根目录下的 `.spx-archive` 保留给该格式。普通项目无需映射表。
+
+Windows 文件系统、桌面启动器归档和 Godot 的 `res://` 资源仍有路径限制。需要跨这些环境发布时，请避免在物理文件名中使用反斜杠或冒号，并确保同一目录下的文件名忽略大小写后仍然唯一。
 
 ## 静态 WebP 图片素材
 

@@ -58,6 +58,7 @@
 	<script>var miniEngine = null</script>
 	<script>var isWasmCompressed = false</script>
 	<script src="fflate.js"></script>
+	<script src="project-archive.js"></script>
 	<script src="engine.js"></script>
 	<script src="go.wasm.exec.js"></script>
 	<script src="game.js"></script>
@@ -98,24 +99,6 @@
 			onGameErrorCallback = callback;
 		}
 
-		function buildFilesFromZip(data) {
-			if (globalThis.fflate == null || typeof globalThis.fflate.unzipSync !== "function") {
-				throw new Error("fflate.unzipSync is unavailable");
-			}
-
-			const files = {};
-			const now = Date.now();
-			const unzipped = globalThis.fflate.unzipSync(new Uint8Array(data));
-			Object.entries(unzipped).forEach(([path, entry]) => {
-				if (path.endsWith('/')) return;
-				const content = (entry.byteOffset === 0 && entry.byteLength === entry.buffer.byteLength)
-					? entry.buffer
-					: entry.slice().buffer;
-				files[path] = { lastModified: now, content };
-			});
-			return files;
-		}
-
 		async function startGame(params) {
 			console.log("📁 urlPrefix:", urlPrefix);
 			try {
@@ -149,7 +132,7 @@
 				throw new Error(`Failed to fetch ${zipUrl}: HTTP ${response.status}`);
 			}
 			const buffer = await response.arrayBuffer();
-			const files = buildFilesFromZip(buffer);
+			const files = globalThis.unpackSpxProject(buffer);
 			
 			const config = {
 				'projectName': "spx_game",

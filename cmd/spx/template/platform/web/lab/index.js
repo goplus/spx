@@ -260,40 +260,22 @@ function formatCaptureTimestamp(date = new Date()) {
 	return `${date.getFullYear()}${pad2(date.getMonth() + 1)}${pad2(date.getDate())}-${pad2(date.getHours())}${pad2(date.getMinutes())}${pad2(date.getSeconds())}-${milliseconds}`
 }
 
-function decodeZipText(unzipped, path) {
-	const entry = unzipped[path]
-	if (!entry) {
-		return ''
+function parseCaptureProject(files) {
+	function readJSON(path) {
+		try {
+			const entry = files[path]
+			if (!entry) return null
+			const text = new TextDecoder().decode(entry.content)
+			return text ? JSON.parse(text) : null
+		} catch (error) {
+			console.warn(`Failed to parse ${path} for capture host`, error)
+			return null
+		}
 	}
-	return new TextDecoder('utf-8').decode(entry)
-}
 
-function parseCaptureProject(unzipped) {
-	let builderMeta = null
-	let projectIndex = null
-	try {
-		const builderMetaText = decodeZipText(unzipped, 'builder-meta.json')
-		if (builderMetaText) {
-			builderMeta = JSON.parse(builderMetaText)
-		}
-	} catch (error) {
-		console.warn('Failed to parse builder-meta.json for capture host', error)
-	}
-	try {
-		const projectIndexText = decodeZipText(unzipped, 'assets/index.json')
-		if (projectIndexText) {
-			projectIndex = JSON.parse(projectIndexText)
-		}
-	} catch (error) {
-		console.warn('Failed to parse assets/index.json for capture host', error)
-	}
-	return {
-		projectKey: sanitizeCaptureSegment(
-			(builderMeta && builderMeta.displayName) ||
-			(projectIndex && projectIndex.name) ||
-			'project',
-		),
-	}
+	const builderMeta = readJSON('builder-meta.json')
+	const projectIndex = readJSON('assets/index.json')
+	return { projectKey: sanitizeCaptureSegment(builderMeta?.displayName || projectIndex?.name) }
 }
 
 function beginCaptureSession(project, captureMode = 'auto') {
@@ -1246,7 +1228,7 @@ async function loadProjectArchive(zipUrl) {
 		throw new Error(`failed to load game package: ${response.status}`)
 	}
 	const zipped = await response.arrayBuffer()
-	return fflate.unzipSync(new Uint8Array(zipped))
+	return globalThis.unpackSpxProject(zipped)
 }
 
 async function startProject(zipUrl, startOptions = {}) {
@@ -1261,8 +1243,8 @@ async function startProject(zipUrl, startOptions = {}) {
 	let run = null
 	try {
 		await finalizeActiveCaptureSession()
-		const unzipped = await loadProjectArchive(zipUrl)
-		const project = parseCaptureProject(unzipped)
+		const files = await loadProjectArchive(zipUrl)
+		const project = parseCaptureProject(files)
 		const launch = await createLaunchPlan(startOptions, project)
 		beginCaptureSession(project, launch.captureMode)
 		run = {
@@ -1271,7 +1253,7 @@ async function startProject(zipUrl, startOptions = {}) {
 			captureSession: captureState.session,
 		}
 		runtimeState.activeRun = run
-		await startProjectSession(unzipped, launch.runnerOptions, run.captureSession)
+		await startProjectSession(files, launch.runnerOptions, run.captureSession)
 		if (runtimeState.activeRun === run && runtimeState.phase === 'starting') {
 			runtimeState.phase = 'running'
 			const input = launch.runnerOptions.input
@@ -1299,7 +1281,7 @@ async function startProject(zipUrl, startOptions = {}) {
 	}
 }
 
-async function startProjectSession(unzipped, startOptions, captureSession) {
+async function startProjectSession(files, startOptions, captureSession) {
 	runnerWindow.spxIsForceDebugLog = true
 	await prepareBaselineCaptureTarget(captureState.rootHandle, captureSession)
 	syncCaptureHost()
@@ -1307,12 +1289,6 @@ async function startProjectSession(unzipped, startOptions, captureSession) {
 		updateCaptureStatus(`Output · ${captureState.rootHandle.name} / ${captureSession.projectKey}`)
 	}
 
-	const files = {}
-	for (const [path, data] of Object.entries(unzipped)) {
-		if (!path.endsWith('/')) {
-			files[path] = { lastModified: Date.now(), content: data.buffer }
-		}
-	}
 	await runnerWindow.initGame(files)
 	await runnerWindow.startGame(startOptions)
 }

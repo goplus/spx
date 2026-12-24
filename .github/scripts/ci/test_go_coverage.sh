@@ -69,7 +69,7 @@ case "${1:-}" in
     covered_web_test coverage-web.out -timeout=1m \
       ./internal/core/project ./internal/gdengine/binding/web ./internal/gdengine/impl \
       ./internal/engine/wrap ./internal/engine/coroutine ./pkg/ispx ./cmd/ispx
-    covered_web_test coverage-web-touch.out -run '^TestTouchSubscriptions' .
+    covered_web_test coverage-web-touch.out -run '^Test(TouchSubscriptions|WebLiteralAssetLookup$)' .
     # These engine tests run in Node without a Godot host.
     covered_web_test coverage-web-engine.out \
       -run '^Test(RequestExitStopsManagedCallerOnWeb|ResetWebRuntime.*|DrainAndReleaseGame.*|SetAssetDirSelectsOneRoot)$' \

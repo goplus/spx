@@ -26,6 +26,7 @@ import (
 	"strings"
 
 	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
@@ -41,10 +42,11 @@ func newResourceDir(fsys fs.FS, prefix string) *resourceDir {
 
 // Open implements [spxfs.Dir].
 func (d *resourceDir) Open(file string) (io.ReadCloser, error) {
-	if err := d.ValidateResourcePath(file); err != nil {
+	name, err := d.resolve(file)
+	if err != nil {
 		return nil, err
 	}
-	return d.fsys.Open(d.resolve(file))
+	return d.fsys.Open(name)
 }
 
 // Close implements [spxfs.Dir].
@@ -56,10 +58,11 @@ func (d *resourceDir) Close() error {
 // source and JSON files, but their paths are sufficient to discover resource
 // collection directories such as assets/fonts/*.
 func (d *resourceDir) ReadDir(name string) ([]spxfs.DirEntry, error) {
-	if err := d.ValidateResourcePath(name); err != nil {
+	dir, err := d.resolve(name)
+	if err != nil {
 		return nil, err
 	}
-	entries, err := fs.ReadDir(d.fsys, d.resolve(name))
+	entries, err := fs.ReadDir(d.fsys, dir)
 	if err != nil {
 		return nil, err
 	}
@@ -72,20 +75,26 @@ func (d *resourceDir) GetPath() string {
 	return d.prefix
 }
 
-// ValidateResourcePath prevents physical project symlinks from redirecting a
-// configuration reference outside the asset tree. Web sources omit binaries,
-// so a missing entry is left to the engine's mounted asset filesystem.
+// resolve joins the mount prefix only when a caller needs the full path.
+func (d *resourceDir) resolve(name string) (string, error) {
+	if err := d.ValidateResourcePath(name); err != nil {
+		return "", err
+	}
+	return path.Join(d.prefix, name), nil
+}
+
+// ValidateResourcePath checks the logical name before looking for symlinks
+// in a physical source. The Web interpreter only receives source and JSON.
 func (d *resourceDir) ValidateResourcePath(name string) error {
-	if spxfs.IsAbsResourcePath(name) || strings.ContainsRune(name, 0) || !fs.ValidPath(path.Clean(name)) {
+	clean, ok := assetpath.CleanLookup(name)
+	if !ok {
 		return &fs.PathError{Op: "validate", Path: name, Err: fs.ErrInvalid}
 	}
-	// Memory sources have no symlinks. Mounted Web archives are checked at export.
-	_, memorySource := d.fsys.(memfs.FS)
-	if memorySource || runtime.GOOS == "js" {
+	if _, memory := d.fsys.(memfs.FS); memory || runtime.GOOS == "js" {
 		return nil
 	}
 	current := "."
-	for part := range strings.SplitSeq(d.resolve(name), "/") {
+	for part := range strings.SplitSeq(path.Join(d.prefix, clean), "/") {
 		current = path.Join(current, part)
 		mode, err := d.componentMode(current)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -103,13 +112,6 @@ func (d *resourceDir) ValidateResourcePath(name string) error {
 
 func (d *resourceDir) AllowsLiteralResPrefix() bool {
 	return runtime.GOOS == "js" || spxfs.AllowsLiteralResPrefix(d.fsys)
-}
-
-func (d *resourceDir) resolve(name string) string {
-	if d.prefix == "" {
-		return name
-	}
-	return path.Join(d.prefix, name)
 }
 
 func (d *resourceDir) componentMode(name string) (fs.FileMode, error) {

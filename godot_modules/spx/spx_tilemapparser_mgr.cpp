@@ -34,6 +34,7 @@
 #include "core/io/marshalls.h"
 #include "scene/2d/tile_map_layer.h"
 #include "scene/resources/2d/tile_set.h"
+#include "spx_asset_fs.h"
 #include "spx_engine.h"
 #include "spx_res_mgr.h"
 
@@ -74,8 +75,18 @@ void SpxTilemapparserMgr::_create_atlas_source(Ref<TileSet> tileset, const SpxTi
 		return;
 	}
 
-	// Resolve relative path
-	String full_texture_path = base_path.is_empty() ? data.texture : base_path.path_join(data.texture);
+	// Match the mounted texture's cache key without simplify_path(), which
+	// would turn literal backslashes into separators.
+	String texture_path = data.texture;
+	while (texture_path.begins_with("./")) {
+		texture_path = texture_path.substr(2);
+	}
+	const String full_texture_path = base_path.path_join(texture_path);
+	// Tilemap texture references are read here, outside Go's path resolver.
+	if (data.texture.contains("\\") && !SpxAssetFS::has_literal_backslash(full_texture_path)) {
+		print_error("SpxTilemapparserMgr: Literal backslash unsupported in texture path: " + full_texture_path);
+		return;
+	}
 	Ref<Texture2D> texture = resMgr->load_texture_checked(full_texture_path, true);
 	if (texture.is_null()) {
 		print_error("SpxTilemapparserMgr: Failed to load texture: " + full_texture_path);
@@ -202,9 +213,9 @@ bool SpxTilemapparserMgr::_load_tilemap(GdString json_path, bool replace_all) {
 		return false;
 	}
 
-	String tilemap_name = data.name.is_empty() ? path.get_base_dir().get_file() : data.name;
+	String tilemap_name = data.name.is_empty() ? SpxAssetFS::get_file(SpxAssetFS::get_base_dir(path)) : data.name;
 	if (tilemap_name.is_empty()) {
-		tilemap_name = path.get_file().get_basename();
+		tilemap_name = SpxAssetFS::get_file(path).get_basename();
 	}
 
 	if (!replace_all && tilemap_layers.has(tilemap_name)) {
@@ -215,7 +226,7 @@ bool SpxTilemapparserMgr::_load_tilemap(GdString json_path, bool replace_all) {
 	Node *spx_root = get_spx_root();
 	ERR_FAIL_NULL_V(spx_root, false);
 	// Keep the active layers until all new layers are attached.
-	Ref<TileSet> tileset = _create_tileset(data.tileset, engine_path.get_base_dir());
+	Ref<TileSet> tileset = _create_tileset(data.tileset, SpxAssetFS::get_base_dir(engine_path));
 	Vector<ObjectID> layers;
 	for (const SpxTileMapLayerData &layer_data : data.layers) {
 		TileMapLayer *layer = _create_tilemap_layer(layer_data, tileset, data.node_offset);

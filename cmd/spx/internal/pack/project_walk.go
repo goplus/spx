@@ -81,11 +81,7 @@ func collectProjectEntries(projectDir, destination string) ([]archiveEntry, erro
 				return nil
 			}
 		}
-		zipName := filepath.ToSlash(rel)
-		if strings.Contains(zipName, "\\") {
-			return fmt.Errorf("project entry %s has unsafe zip name %q", name, zipName)
-		}
-		entries = append(entries, archiveEntry{relPath: rel, zipName: zipName, info: info})
+		entries = append(entries, archiveEntry{localPath: rel, projectPath: filepath.ToSlash(rel), info: info})
 		return nil
 	})
 	return entries, err

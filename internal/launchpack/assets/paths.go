@@ -45,6 +45,11 @@ func (v *indexValidator) validateReferences(source, configDir string, config res
 		if v.legacy || name == "" {
 			continue
 		}
+		// A packed entry's logical name may contain a backslash. Only the
+		// resolved physical path needs to fit the portable launcher archive.
+		if strings.ContainsRune(name, '\\') {
+			return fmt.Errorf("projectassets: config %q: unsupported path %q in the launcher asset directory", source, name)
+		}
 		if project, ok := config.(*projectConfig); ok && reference == &project.TilemapPath {
 			name = tilemap.Path(name).ConfigPath()
 		}

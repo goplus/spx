@@ -112,7 +112,7 @@ func ResolveFontFacePath(familyDir, reference string, literalResPrefix bool) (st
 	if err != nil {
 		return "", fmt.Errorf("invalid relative POSIX path for font face: %w", err)
 	}
-	return path.Join(familyDir, name), nil
+	return joinAssetPath(familyDir, name)
 }
 
 func loadProjectFontFamilies(fs spxfs.Dir) ([]ProjectFontFamily, error) {

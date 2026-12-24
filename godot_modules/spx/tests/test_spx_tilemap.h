@@ -372,7 +372,12 @@ TEST_CASE("[SceneTree][SPX] Tilemap loader skips invalid physics layers and pres
 
 TEST_CASE("[SceneTree][SPX] Tilemap names derive from paths and unsupported sources do not create atlases") {
 	TestSpx::TempDirectory files("spx_tilemap_names");
-	const String document = R"({"tileset":{"sources":[{"id":1,"type":"collection"},{"id":2,"type":"atlas","texture":""},{"id":3,"type":"atlas","texture":"missing.png"}]},"layers":[{"name":"empty","tile_map_data":"!!!"}]})";
+	const String document = R"({"tileset":{"sources":[
+		{"id":1,"type":"collection"},
+		{"id":2,"type":"atlas","texture":""},
+		{"id":3,"type":"atlas","texture":"missing.png"},
+		{"id":4,"type":"atlas","texture":"res://sprites/Atlas\\tile.png"}
+	]},"layers":[{"name":"empty","tile_map_data":"!!!"}]})";
 	files.write("map.json", document);
 	files.write("bare.json", document);
 	TestSpx::EngineScene scene;

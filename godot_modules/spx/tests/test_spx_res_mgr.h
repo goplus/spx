@@ -31,15 +31,20 @@
 #define TEST_SPX_RES_MGR_H
 
 #include "../project_font_transaction.h"
+#include "../spx_asset_fs.h"
 #include "../spx_image_loader_svg.h"
 #include "../spx_res_mgr.h"
 #include "../spx_svg_cache.h"
 #include "../spx_svg_utils.h"
 #include "../spx_theme_font.h"
+#include "../spx_tilemapparser_mgr.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
+#include "core/io/file_access_memory.h"
 #include "core/io/json.h"
 #include "core/io/resource_saver.h"
+#include "scene/2d/tile_map_layer.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/resources/audio_stream_wav.h"
 #include "scene/resources/placeholder_textures.h"
 #include "scene/theme/theme_db.h"
@@ -48,6 +53,7 @@
 #include "tests/test_macros.h"
 #include "tests/test_utils.h"
 
+#include <cstdio>
 #include <limits>
 #include <thread>
 
@@ -282,6 +288,104 @@ TEST_CASE("[SceneTree][SPX] Direct texture loader preserves WebP frame size and 
 	image->set_pixel(0, 0, Color(1, 0, 1, 1));
 	CHECK(cached->get_image()->get_pixel(0, 0) == original_pixel);
 }
+
+#ifdef UNIX_ENABLED
+// Use a native rename for the fixture. Godot's normal create and remove
+// helpers would both interpret the backslash as a directory separator.
+struct LiteralAsset {
+	CharString source;
+	CharString target;
+
+	LiteralAsset(const String &p_from, const String &p_to) :
+			source(p_from.utf8()), target(p_to.utf8()) {
+		REQUIRE(std::rename(source.get_data(), target.get_data()) == 0);
+	}
+
+	~LiteralAsset() {
+		CHECK(std::rename(target.get_data(), source.get_data()) == 0);
+	}
+};
+
+TEST_CASE("[SceneTree][SPX] POSIX costume paths keep literal backslashes distinct during loading and reload") {
+	TestSpx::TempDirectory files("spx_posix_costume");
+	REQUIRE(DirAccess::make_dir_absolute(files.file("costume-")) == OK);
+	files.write_png("costume-/_.png", Vector2i(3, 2), Color(1, 0, 0));
+	files.write_png("costume-%5C_.png", Vector2i(5, 2), Color(0, 0, 1));
+	const String literal = files.file("costume-\\_.png");
+	SpxResMgr resources;
+	// A missing file must not fall back to the existing costume-/_.png.
+	CHECK(resources.load_texture_checked(literal).is_null());
+	CHECK_FALSE(resources.has_file(literal.utf8().get_data()));
+	files.write_png("temp.png", Vector2i(7, 2), Color(0, 1, 0));
+	LiteralAsset asset(files.file("temp.png"), literal);
+	const Ref<Texture2D> texture = resources.load_texture_checked(literal);
+	REQUIRE(texture.is_valid());
+	CHECK(texture->get_size() == Vector2(7, 2));
+	CHECK(resources.has_file(literal.utf8().get_data()));
+	CHECK(resources.load_texture(files.file("costume-/_.png"))->get_size() == Vector2(3, 2));
+	CHECK(resources.load_texture(files.file("costume-%5C_.png"))->get_size() == Vector2(5, 2));
+	files.write_png("temp.png", Vector2i(9, 2), Color(0, 1, 0));
+	REQUIRE(std::rename(asset.source.get_data(), asset.target.get_data()) == 0);
+	resources.reload_texture(literal.utf8().get_data());
+	CHECK(texture->get_size() == Vector2(9, 2));
+	resources.update_caches({ literal });
+	CHECK(resources.load_texture_checked(literal) != texture);
+}
+
+TEST_CASE("[SceneTree][SPX] POSIX resource directories preserve backslashes across loaders") {
+	TestSpx::TempDirectory files("spx_posix_assets");
+	TestSpx::EngineScene scene;
+	REQUIRE(DirAccess::make_dir_recursive_absolute(files.file("temp/subdir")) == OK);
+	files.write("temp/text.txt", "literal");
+	files.write_png("temp/tile.png", Vector2i(16, 16), Color(1, 0, 0));
+	LiteralAsset tile(files.file("temp/tile.png"), files.file("temp/tile\\1.png"));
+	files.write("temp/map.json", R"({"tileset":{"sources":[{"id":1,"texture":"./tile\\1.png"}]},"layers":[{"name":"ground"}]})");
+	files.write("temp/icon.svg", R"(<svg xmlns="http://www.w3.org/2000/svg" width="7" height="3"><rect width="7" height="3"/></svg>)");
+	const String font = TestSpxData::get_path("fonts/noto_sans_clusters/NotoSans-Medium.ttf");
+	REQUIRE(DirAccess::copy_absolute(font, files.file("temp/font.ttf")) == OK);
+	Ref<AudioStreamWAV> wave;
+	wave.instantiate();
+	wave->set_data(PackedByteArray{ 0, 1, 2, 3 });
+	REQUIRE(wave->save_to_wav(files.file("temp/tone.wav")) == OK);
+	LiteralAsset asset(files.file("temp"), files.file("A\\B"));
+	SpxResMgr *resources = scene.engine->get_res();
+	resources->set_game_datas(files.path, {});
+	CHECK(TestSpx::take_string(resources->read_all_text("A\\B/text.txt")) == "literal\n");
+	CHECK(TestSpx::take_string(resources->list_directories("A\\B")) == R"(["subdir"])");
+	const Ref<Texture2D> icon = resources->load_texture_checked("A\\B/icon.svg");
+	REQUIRE(icon.is_valid());
+	CHECK(icon->get_size() == Vector2(7, 3));
+	resources->create_animation("Sprite", "walk", R"({"frames":[{"path":"A\\B/icon.svg","bitmap":1}],"max_bitmap":1})", 12, false);
+	CHECK(resources->has_animation(resources->get_anim_key_name("Sprite", "walk")));
+	CHECK(resources->load_audio("A\\B/tone.wav").is_valid());
+	Vector<uint8_t> data;
+	Ref<FontFile> display;
+	String error;
+	CHECK(ProjectFonts::prepare_font("A\\B/font.ttf", *resources, data, display, error));
+	CHECK(data == FileAccess::get_file_as_bytes(font));
+	auto *tilemaps = scene.engine->get_tilemapparser();
+	REQUIRE(tilemaps->replace_tilemap("A\\B/map.json"));
+	auto *layer = Object::cast_to<TileMapLayer>(scene.root->get_child(-1));
+	REQUIRE(layer);
+	Ref<TileSetAtlasSource> atlas = layer->get_tile_set()->get_source(1);
+	REQUIRE(atlas.is_valid());
+	// Reloads invalidate the texture by its mounted path, without "./".
+	CHECK(atlas->get_texture() == resources->load_texture_checked("A\\B/tile\\1.png"));
+	ERR_PRINT_OFF;
+	CHECK_FALSE(tilemaps->replace_tilemap("A\\B/missing.json"));
+	ERR_PRINT_ON;
+	CHECK(tilemaps->get_tilemap_layer_count("A\\B") == 1);
+	CHECK(SpxAssetFS::get_base_dir("A\\B/map\\1.json") == "A\\B");
+	CHECK(SpxAssetFS::get_base_dir("map\\1.json").is_empty());
+	CHECK(SpxAssetFS::get_base_dir("/map.json") == "/");
+	CHECK(SpxAssetFS::get_base_dir("tilemaps/Area:/tilemap.json") == "tilemaps/Area:");
+	CHECK(SpxAssetFS::get_base_dir("res://map.json") == "res://");
+	CHECK(SpxAssetFS::get_file("assets/A\\B") == "A\\B");
+	CHECK(SpxAssetFS::get_file("res://map.json") == "map.json");
+	CHECK_FALSE(SpxAssetFS::has_literal_backslash("res://sprites/A\\B/hero.png"));
+	CHECK_FALSE(SpxAssetFS::has_literal_backslash("user://sprites/A\\B/hero.png"));
+}
+#endif
 
 TEST_CASE("[SceneTree][SPX] Direct bitmap failures preserve checked loading and retry") {
 	SpxResMgr resources;
@@ -680,6 +784,23 @@ TEST_CASE("[SceneTree][SPX] Animation metadata rejects malformed schemas before 
 	CHECK(resources.get_animation_frame_offset("missing", -1) == Vector2());
 }
 
+TEST_CASE("[SPX] Asset reads reject oversized files and short reads before decoding") {
+	struct ReportedLengthFile : FileAccessMemory {
+		uint64_t length = 0;
+		uint64_t get_length() const override { return length; }
+	};
+	Ref<ReportedLengthFile> file;
+	file.instantiate();
+	const uint8_t bytes[] = { 1, 2 };
+	REQUIRE(file->open_custom(bytes, sizeof(bytes)) == OK);
+	ERR_PRINT_OFF;
+	file->length = uint64_t(INT32_MAX) + 1;
+	CHECK(SpxAssetFS::read_bytes(file).is_empty());
+	file->length = sizeof(bytes) + 1;
+	CHECK(SpxAssetFS::read_bytes(file).is_empty());
+	ERR_PRINT_ON;
+}
+
 #ifdef MODULE_MINIMP3_ENABLED
 TEST_CASE("[SceneTree][SPX] Direct MP3 audio loads playable data and invalidates its cache") {
 	SpxResMgr resources;
@@ -732,12 +853,22 @@ TEST_CASE("[SceneTree][SPX] Resource manager resolves project paths and invalida
 	resources->update_caches(Vector<String>({ "tone.wav" }));
 	CHECK(resources->load_audio("tone.wav") != loaded);
 	CHECK(resources->load_audio("missing.wav").is_null());
+	files.write("empty.wav", "");
+	files.write("truncated.wav", "RIFF");
+	files.write("empty.mp3", "");
 	files.write("invalid.mp3", "invalid");
 	files.write("unsupported.bin", "bytes");
 	ERR_PRINT_OFF;
+	CHECK(resources->load_audio("empty.wav").is_null());
+	CHECK(resources->load_audio("truncated.wav").is_null());
+	CHECK(resources->load_audio("empty.mp3").is_null());
 	CHECK(resources->load_audio("invalid.mp3").is_null());
 	CHECK(resources->load_audio("unsupported.bin").is_null());
 	ERR_PRINT_ON;
+#ifdef MODULE_MINIMP3_ENABLED
+	REQUIRE(DirAccess::copy_absolute(TestSpxData::get_path("audio/tone.mp3"), files.file("invalid.mp3")) == OK);
+	CHECK(resources->load_audio("invalid.mp3").is_valid());
+#endif
 }
 
 TEST_CASE("[SceneTree][SPX] Atlas animation metadata selects exact frame regions and rejects invalid rectangles") {

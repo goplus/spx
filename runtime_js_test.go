@@ -26,6 +26,18 @@ import (
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
+func TestWebLiteralAssetLookup(t *testing.T) {
+	if !testFilesystemMode {
+		t.Skip("Web previews use the mounted filesystem")
+	}
+	for _, name := range []string{`sprites/TextEngine/costume-\_.png`, `fonts/字\体/font\1.ttf`} {
+		want := "assets/" + name
+		if got := engine.ToAssetPath(name); got != want {
+			t.Errorf("ToAssetPath(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestParseCaptureBridgeResultError(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
