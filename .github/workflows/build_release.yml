@@ -37,7 +37,7 @@ on:
         description: 'Runtime manifest asset name'
         value: ${{ jobs.plan-release.outputs.runtime_manifest }}
       runtime_state:
-        description: 'Verified runtime source: ready or missing'
+        description: 'Published runtime status: ready or missing'
         value: ${{ jobs.plan-release.outputs.runtime_state }}
       release_repository:
         description: 'Canonical release repository'
@@ -45,6 +45,10 @@ on:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   plan-release:
@@ -61,16 +65,17 @@ jobs:
       godot_repository: ${{ steps.release.outputs.godot_repository }}
       godot_commit: ${{ steps.release.outputs.godot_commit }}
       runtime_state: ${{ steps.runtime.outputs.runtime_state }}
-      engine_state: ${{ steps.runtime.outputs.engine_state }}
+      runtime_source: ${{ steps.source.outputs.runtime_source }}
       engine_tag: ${{ steps.runtime.outputs.engine_tag }}
       engine_manifest: ${{ steps.runtime.outputs.engine_manifest }}
       package_platforms: ${{ steps.plan.outputs.package_platforms }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Validate current runtime lock snapshot
-        shell: bash
         run: python3 .github/scripts/runtime/lock_snapshot.py check
 
       - name: Set up locked Go
@@ -78,12 +83,10 @@ jobs:
 
       - name: Describe release and runtime lock
         id: release
-        shell: bash
         run: go run ./.github/cmd/runtime-version --github-output "$GITHUB_OUTPUT"
 
       - name: Validate release inputs
         id: plan
-        shell: bash
         env:
           CURRENT_REPOSITORY: ${{ github.repository }}
           OPERATION_INPUT: ${{ inputs.operation }}
@@ -97,46 +100,29 @@ jobs:
       # downloads and checksum-verifies every published asset before reuse.
       - name: Resolve locked runtime release
         id: runtime
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REUSE_ENGINE_VERSION: ${{ inputs.reuse_engine_version }}
         run: go run ./.github/cmd/runtime-resolution --reuse-engine-version "$REUSE_ENGINE_VERSION" --github-output "$GITHUB_OUTPUT"
 
       - name: Enforce runtime reuse policy
-        shell: bash
+        id: source
         env:
+          ENGINE_STATE: ${{ steps.runtime.outputs.engine_state }}
           RUNTIME_REASON: ${{ steps.runtime.outputs.runtime_reason }}
           RUNTIME_STATE: ${{ steps.runtime.outputs.runtime_state }}
         run: python3 .github/scripts/release/plan.py runtime-policy
 
       - name: Verify locked Godot source ancestry
         id: godot-ancestry
-        if: steps.runtime.outputs.runtime_state == 'missing'
-        shell: bash
-        env:
-          OPERATION_INPUT: ${{ inputs.operation }}
-        run: |
-          set -euo pipefail
-
-          ancestry_args=(
-            verify-godot
-            --lock internal/release/runtime.lock.json
-            --github-output "$GITHUB_OUTPUT"
-          )
-          if [ "$OPERATION_INPUT" = dry-run ]; then
-            ancestry_args+=(--allow-premerge-candidate)
-          fi
-          python3 .github/scripts/runtime/lock_snapshot.py "${ancestry_args[@]}"
+        if: steps.source.outputs.runtime_source != 'published'
+        run: >-
+          python3 .github/scripts/runtime/lock_snapshot.py verify-godot
+          --github-output "$GITHUB_OUTPUT"
+          ${{ inputs.operation == 'dry-run' && '--allow-premerge-candidate' || '' }}
 
       - name: Summarize locked Godot source ancestry
-        if: >-
-          ${{
-            always() &&
-            steps.runtime.outcome == 'success' &&
-            steps.runtime.outputs.runtime_state != 'incompatible'
-          }}
-        shell: bash
+        if: always() && steps.source.outcome == 'success'
         env:
           ANCESTRY_STATUS: ${{ steps.godot-ancestry.outputs.godot_ancestry_status }}
           GODOT_COMMIT: ${{ steps.release.outputs.godot_commit }}
@@ -144,13 +130,12 @@ jobs:
           GODOT_REF: ${{ steps.godot-ancestry.outputs.godot_ref }}
           GODOT_REF_COMMIT: ${{ steps.godot-ancestry.outputs.godot_ref_commit }}
           OPERATION_INPUT: ${{ inputs.operation }}
-          RUNTIME_STATE: ${{ steps.runtime.outputs.runtime_state }}
+          RUNTIME_SOURCE: ${{ steps.source.outputs.runtime_source }}
           RUNTIME_REASON: ${{ steps.runtime.outputs.runtime_reason }}
         run: python3 .github/scripts/release/plan.py ancestry-summary
 
       - name: Validate immutable publish targets
         if: inputs.operation != 'dry-run'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.release.outputs.release_tag }}
@@ -168,7 +153,7 @@ jobs:
   build-engine:
     name: Build locked Godot engine
     needs: [plan-release, check-source]
-    if: needs.plan-release.outputs.runtime_state == 'missing' && needs.plan-release.outputs.engine_state == 'build'
+    if: needs.plan-release.outputs.runtime_source == 'build-engine'
     # Pin the canonical workflow implementation independently from the Godot
     # source identity supplied by runtime.lock through godot_ref below.
     uses: goplus/godot/.github/workflows/release_builds.yml@169e8dcd149f3188cef2e194e4a5d3d279777495
@@ -184,11 +169,13 @@ jobs:
   reuse-engine:
     name: Reuse verified Godot engine
     needs: [plan-release, check-source]
-    if: needs.plan-release.outputs.runtime_state == 'missing' && needs.plan-release.outputs.engine_state == 'reuse'
+    if: needs.plan-release.outputs.runtime_source == 'reuse-engine'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up locked Go
         uses: ./.github/actions/setup-toolchain
@@ -203,92 +190,98 @@ jobs:
 
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: android}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: editor-linux-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: editor-macos-arm64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: editor-macos-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: editor-web}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: editor-windows-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: ios}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: linux-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: macos-arm64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: macos-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: macos-universal, file: macos.zip}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: web-minigame}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: web-miniprogram}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: web-threads}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: web}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: windows-x86_64}
-
       - uses: ./.github/actions/upload-reused-engine
         with: {artifact: engine-provenance, file: engine-source-manifest.json}
 
-  build-runtime-pack:
-    name: Build runtime pack
-    needs: [plan-release, build-engine, reuse-engine]
-    if: >-
-      ${{
-        !cancelled() && needs.plan-release.outputs.runtime_state == 'missing' &&
-        (needs.build-engine.result == 'success' || needs.reuse-engine.result == 'success')
-      }}
-    uses: ./.github/workflows/build_runtime_pack.yml
-
   runtime-prerequisites:
-    name: Verify runtime prerequisites
-    needs: [plan-release, check-source, build-engine, reuse-engine, build-runtime-pack]
-    if: >-
-      ${{
-        !cancelled() &&
-        needs.plan-release.result == 'success' &&
-        needs.check-source.result == 'success' &&
-        (
-          (needs.plan-release.outputs.runtime_state == 'ready' && needs.build-engine.result == 'skipped' && needs.reuse-engine.result == 'skipped' && needs.build-runtime-pack.result == 'skipped') ||
-          (needs.plan-release.outputs.runtime_state == 'missing' && needs.build-runtime-pack.result == 'success' &&
-            ((needs.build-engine.result == 'success' && needs.reuse-engine.result == 'skipped') ||
-             (needs.build-engine.result == 'skipped' && needs.reuse-engine.result == 'success')))
-        )
-      }}
+    name: Check engine jobs and prepare the runtime pack
+    needs: [plan-release, check-source, build-engine, reuse-engine]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     steps:
-      - name: Confirm runtime bundle source
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          # Both engine jobs require successful planning and source checks.
+          # Without a host editor only the guard needs to run.
+          sparse-checkout: >-
+            ${{ needs.build-engine.result != 'success' && needs.reuse-engine.result != 'success'
+                && '/.github/scripts/release/plan.py' || '' }}
+          sparse-checkout-cone-mode: false
+
+      - name: Check engine jobs against the release plan
         env:
-          RUNTIME_STATE: ${{ needs.plan-release.outputs.runtime_state }}
-          RUNTIME_TAG: ${{ needs.plan-release.outputs.runtime_tag }}
-        run: |
-          if [ "$RUNTIME_STATE" = ready ]; then
-            echo "[info] Products will consume published $RUNTIME_TAG"
-          else
-            echo "[info] Products will consume current-run runtime artifacts"
-          fi
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/release/plan.py runtime-prerequisites
+
+      - name: Download current-run host editor
+        if: &build-pack needs.plan-release.outputs.runtime_source != 'published'
+        uses: actions/download-artifact@v8
+        with:
+          name: runtime-editor-linux-x86_64
+          path: runtime-assets
+
+      - name: Install Linux dependencies
+        if: *build-pack
+        uses: ./.github/actions/install-linux-dependencies
+        timeout-minutes: 20
+        with:
+          profile: native
+
+      - name: Set up locked Go
+        if: *build-pack
+        uses: ./.github/actions/setup-toolchain
+
+      - name: Build local buildctl
+        id: buildctl
+        if: *build-pack
+        uses: ./.github/actions/setup-buildctl
+
+      - name: Build runtime asset bundle
+        if: *build-pack
+        env:
+          BUILDCTL: ${{ steps.buildctl.outputs.path }}
+        run: bash .github/scripts/runtime/build_pack.sh runtime-assets dist/spx-runtime-assets.zip
+
+      - name: Upload runtime asset bundle
+        if: *build-pack
+        uses: actions/upload-artifact@v7
+        with:
+          name: runtime-spx-assets
+          path: dist/spx-runtime-assets.zip
+          if-no-files-found: error
+          retention-days: 14
 
   package-web:
     name: Package Web
@@ -361,12 +354,14 @@ jobs:
 
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up locked Go
         uses: ./.github/actions/setup-toolchain
 
       - name: Download release build artifacts
-        if: needs.plan-release.outputs.runtime_state == 'missing' || inputs.operation != 'publish-runtime'
+        if: needs.plan-release.outputs.runtime_source != 'published' || inputs.operation != 'publish-runtime'
         uses: actions/download-artifact@v8
         with:
           # Select only the Web templates in the lock from the upstream Godot build.
@@ -375,18 +370,16 @@ jobs:
 
       - name: Assemble immutable asset sets
         id: assemble
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ needs.plan-release.outputs.release_repository }}
-          RUNTIME_STATE: ${{ needs.plan-release.outputs.runtime_state }}
-          ENGINE_STATE: ${{ needs.plan-release.outputs.engine_state }}
+          RUNTIME_SOURCE: ${{ needs.plan-release.outputs.runtime_source }}
           RUNTIME_TAG: ${{ needs.plan-release.outputs.runtime_tag }}
           RUNTIME_MANIFEST: ${{ needs.plan-release.outputs.runtime_manifest }}
         run: python3 .github/scripts/release/assemble.py
 
       - name: Upload assembled runtime release
-        if: needs.plan-release.outputs.runtime_state == 'missing' || inputs.operation == 'dry-run'
+        if: needs.plan-release.outputs.runtime_source != 'published' || inputs.operation == 'dry-run'
         uses: actions/upload-artifact@v7
         with:
           name: spx-runtime-release-${{ needs.plan-release.outputs.runtime_version }}

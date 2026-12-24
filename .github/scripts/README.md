@@ -43,7 +43,7 @@ Changes to this path must be coordinated with the Godot consumers.
 | `spxbench_pr.yml` | Consume completed PR CI artifacts with trusted scripts and report the `spxbench` status on PRs targeting `dev`, including forks |
 | `release.yml` | Order publication, hold the publication concurrency lock, and provide npm's top-level OIDC identity |
 | `build_release.yml` | Plan the selected packages, build runtime artifacts, and require all selected jobs to succeed before assembly |
-| `build_runtime_pack.yml` / `package_*.yml` | Build the runtime pack / package selected products |
+| `package_*.yml` | Package selected products |
 | `publish_npm.yml` | Publish a verified release bundle or build and publish the requested development commit |
 
 `setup-toolchain` installs the Go version in the runtime lock. Builds and
@@ -113,6 +113,11 @@ consumer together when changing them.
   before runtime resolution. The npm publisher derives its version and dist-tag
   from `RELEASE_VERSION`: an empty value selects the development version policy.
   CI gates read GitHub's `needs` JSON directly, without separate result aliases.
+- The release plan selects `published`, `build-engine`, or `reuse-engine`.
+  The `runtime-prerequisites` job checks the selected engine job succeeded
+  and the other was skipped. A published runtime skips both engine jobs.
+  For either engine path, this same job builds and uploads `runtime-spx-assets`
+  before product packaging starts.
 - `build-web-bundle` uses `buildctl setup web --export-bundle` to prepare assets,
   install tools once, export the template, and export the bundle. Standalone
   `buildctl runtime export-web` still installs its tools. Both paths share the

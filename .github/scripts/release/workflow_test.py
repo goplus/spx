@@ -112,18 +112,6 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Reusing verified public runtime release", result.stdout)
 
-    def test_runtime_pack_consumes_the_explicit_buildctl_output(self):
-        job = load_workflow(WORKFLOWS / "build_runtime_pack.yml")["jobs"]["build-runtime-pack"]
-        download, = action_steps(job, "actions/download-artifact")
-        self.assertEqual(download["with"], {
-            "name": "runtime-editor-linux-x86_64",
-            "path": "runtime-assets",
-        })
-        buildctl, = action_steps(job, "./.github/actions/setup-buildctl")
-        pack = named_step(job, "Build runtime asset bundle")
-        self.assertEqual(pack["env"]["BUILDCTL"], f"${{{{ steps.{buildctl['id']}.outputs.path }}}}")
-        self.assertLess(job["steps"].index(buildctl), job["steps"].index(pack))
-
     def test_artifacts_cross_the_build_boundary_without_renaming(self):
         job = self.build_jobs["assemble-release"]
         download, = action_steps(job, "actions/download-artifact")
@@ -232,12 +220,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "plan-release": (), "check-source": ("plan-release",),
             "build-engine": ("plan-release", "check-source"),
             "reuse-engine": ("plan-release", "check-source"),
-            "build-runtime-pack": ("plan-release", "build-engine", "reuse-engine"),
-            "runtime-prerequisites": ("plan-release", "check-source", "build-engine", "reuse-engine", "build-runtime-pack"),
+            "runtime-prerequisites": ("plan-release", "check-source", "build-engine", "reuse-engine"),
             "assemble-release": ("plan-release", "runtime-prerequisites", "package-web", "package-macos", "package-windows", "package-linux"),
         }
         godot = self.build_jobs["build-engine"]
-        self.assertEqual(job_condition(godot), "needs.plan-release.outputs.runtime_state=='missing'&&needs.plan-release.outputs.engine_state=='build'")
+        self.assertEqual(job_condition(godot), "needs.plan-release.outputs.runtime_source=='build-engine'")
         self.assertRegex(godot["uses"], r"^goplus/godot/\.github/workflows/release_builds\.yml@[0-9a-f]{40}$")
         for platform in ("web", "macos", "windows", "linux"):
             name = f"package-{platform}"
@@ -254,12 +241,12 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_engine_reuse_keeps_existing_artifact_names_and_provenance(self):
         job = self.build_jobs["reuse-engine"]
         self.assertEqual(job_condition(job),
-                         "needs.plan-release.outputs.runtime_state=='missing'&&needs.plan-release.outputs.engine_state=='reuse'")
+                         "needs.plan-release.outputs.runtime_source=='reuse-engine'")
         verify = named_step(job, "Download and verify source engine")
         self.assertEqual(verify["run"], "python3 .github/scripts/release/reuse_engine.py")
         self.assertEqual(verify["env"]["RUNTIME_MANIFEST"], "${{ needs.plan-release.outputs.engine_manifest }}")
         assemble = named_step(self.build_jobs["assemble-release"], "Assemble immutable asset sets")
-        self.assertEqual(assemble["env"]["ENGINE_STATE"], "${{ needs.plan-release.outputs.engine_state }}")
+        self.assertEqual(assemble["env"]["RUNTIME_SOURCE"], "${{ needs.plan-release.outputs.runtime_source }}")
         root = WORKFLOWS.parent.parent
         action = ".github/actions/upload-reused-engine"
         upload, = action_steps(load_workflow(root / action / "action.yml")["runs"], "actions/upload-artifact")
@@ -279,34 +266,91 @@ class ReleaseWorkflowTest(unittest.TestCase):
             actual.append((artifact, step["with"].get("file", artifact + ".zip")))
             self.assertLess(job["steps"].index(verify), job["steps"].index(step))
         self.assertCountEqual(actual, expected)
-        pack = self.build_jobs["build-runtime-pack"]
-        self.assertEqual(job_condition(pack),
-                         "!cancelled()&&needs.plan-release.outputs.runtime_state=='missing'&&"
-                         "(needs.build-engine.result=='success'||needs.reuse-engine.result=='success')")
         resolve = named_step(self.build_jobs["plan-release"], "Resolve locked runtime release")
         self.assertEqual(resolve["env"]["REUSE_ENGINE_VERSION"], "${{ inputs.reuse_engine_version }}")
         self.assertIn('--reuse-engine-version "$REUSE_ENGINE_VERSION"', resolve["run"])
 
-    def test_runtime_gate_requires_one_complete_engine_path(self):
-        condition = job_condition(self.build_jobs["runtime-prerequisites"])
-        statuses = ("success", "failure", "skipped", "cancelled")
-        for state, plan, check, build, reuse, pack, cancelled in itertools.product(
-                ("ready", "missing", "incompatible"), statuses, statuses,
-                statuses, statuses, statuses, (True, False)):
-            expression = condition.replace("!cancelled()", str(not cancelled))
-            values = {"plan-release.outputs.runtime_state": state,
-                      "plan-release.result": plan, "check-source.result": check,
-                      "build-engine.result": build, "reuse-engine.result": reuse,
-                      "build-runtime-pack.result": pack}
-            for key, value in values.items():
-                expression = expression.replace("needs." + key, repr(value))
-            expression = expression.replace("&&", " and ").replace("||", " or ")
-            expected = ((state == "ready" and build == reuse == pack == "skipped") or
-                        (state == "missing" and pack == "success" and
-                         (build, reuse) in (("success", "skipped"), ("skipped", "success"))))
-            expected = expected and not cancelled and plan == check == "success"
-            with self.subTest(inputs=values, cancelled=cancelled):
-                self.assertEqual(eval(expression, {"__builtins__": {}}), expected)
+    def test_runtime_source_controls_the_ancestry_check(self):
+        plan = self.build_jobs["plan-release"]
+        source = named_step(plan, "Enforce runtime reuse policy")
+        for state in ("runtime_state", "engine_state"):
+            self.assertEqual(source["env"][state.upper()], "${{ steps.runtime.outputs." + state + " }}")
+        output = f"steps.{source['id']}.outputs.runtime_source"
+        self.assertEqual(plan["outputs"]["runtime_source"], "${{ " + output + " }}")
+        summary = named_step(plan, "Summarize locked Godot source ancestry")
+        self.assertEqual(summary["env"]["RUNTIME_SOURCE"], plan["outputs"]["runtime_source"])
+        ancestry = named_step(plan, "Verify locked Godot source ancestry")
+        self.assertEqual(job_condition(ancestry), f"{output}!='published'")
+        self.assertIn("${{ inputs.operation == 'dry-run' && '--allow-premerge-candidate' || '' }}", ancestry["run"])
+
+    def test_build_checkout_does_not_persist_credentials(self):
+        for name, job in self.build_jobs.items():
+            if "steps" in job:
+                checkout, = action_steps(job, "actions/checkout")
+                self.assertEqual(checkout["with"]["persist-credentials"], "false", name)
+
+    def runtime_guard(self):
+        job = self.build_jobs["runtime-prerequisites"]
+        command = "python3 .github/scripts/release/plan.py runtime-prerequisites"
+        guard, = (step for step in job["steps"] if step.get("run") == command)
+        return job, guard
+
+    def test_runtime_pack_requires_the_planned_engine_jobs(self):
+        job, guard = self.runtime_guard()
+        self.assertEqual(job_condition(job), "!cancelled()")
+        self.assertNotIn("continue-on-error", job)
+        pack_steps = job["steps"][job["steps"].index(guard) + 1:]
+        self.assertEqual(guard["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})
+        self.assertNotIn("if", guard)
+        self.assertNotIn("continue-on-error", guard)
+        for step in pack_steps:
+            self.assertNotIn("continue-on-error", step)
+            self.assertEqual(job_condition(step), "needs.plan-release.outputs.runtime_source!='published'")
+
+        download, = action_steps(job, "actions/download-artifact")
+        install, = action_steps(job, "./.github/actions/install-linux-dependencies")
+        toolchain, = action_steps(job, "./.github/actions/setup-toolchain")
+        buildctl, = action_steps(job, "./.github/actions/setup-buildctl")
+        pack = named_step(job, "Build runtime asset bundle")
+        upload, = action_steps(job, "actions/upload-artifact")
+        order = [pack_steps.index(step) for step in (download, install, toolchain, buildctl, pack, upload)]
+        self.assertEqual(order, sorted(order))
+        self.assertIs(pack_steps[-1], upload)
+        self.assertEqual(download["with"], {"name": "runtime-editor-linux-x86_64", "path": "runtime-assets"})
+        self.assertEqual(pack["env"]["BUILDCTL"], f"${{{{ steps.{buildctl['id']}.outputs.path }}}}")
+        self.assertEqual(upload["with"]["name"], "runtime-spx-assets")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
+    def test_runtime_guard_runs_with_only_the_plan_script(self):
+        job, guard = self.runtime_guard()
+        checkout, = action_steps(job, "actions/checkout")
+        self.assertLess(job["steps"].index(checkout), job["steps"].index(guard))
+        self.assertNotIn("if", checkout)
+        self.assertEqual(checkout["with"]["sparse-checkout-cone-mode"], "false")
+        self.assertEqual(" ".join(checkout["with"]["sparse-checkout"].split()),
+                         "${{ needs.build-engine.result != 'success' && needs.reuse-engine.result != 'success' "
+                         "&& '/.github/scripts/release/plan.py' || '' }}")
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / ".github/scripts/release/plan.py"
+            script.parent.mkdir(parents=True)
+            script.write_bytes(Path(__file__).with_name("plan.py").read_bytes())
+
+            def run_guard(source, **results):
+                states = {"plan-release": "success", "check-source": "success",
+                          "build-engine": "skipped", "reuse-engine": "skipped", **results}
+                needs = {name: {"result": status} for name, status in states.items()}
+                needs["plan-release"]["outputs"] = {"runtime_source": source}
+                return run_shell(guard["run"], cwd=directory, env={"NEEDS_JSON": json.dumps(needs), "PYTHONPATH": ""})
+
+            published = run_guard("published")
+            self.assertEqual(published.returncode, 0, published.stderr)
+            # A failed guard must prevent every subsequent pack step.
+            for name, status in itertools.product(job_needs(job), ("failure", "skipped", "cancelled")):
+                with self.subTest(job=name, status=status):
+                    source = name if name.endswith("-engine") else "published"
+                    result = run_guard(source, **{name: status})
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(f"{name}: expected success, got {status}", result.stderr)
 
     def test_publication_scheduling_and_development_isolation(self):
         contract = {

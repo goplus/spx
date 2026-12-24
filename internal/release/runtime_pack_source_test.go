@@ -233,7 +233,7 @@ func TestRuntimeBuildRecipePathSeparatesRecipeFromSources(t *testing.T) {
 		{".github/scripts/release/assemble.py", false},
 		{".github/cmd/runtime-manifest/main.go", false},
 		{".github/cmd/runtime-digest/main.go", false},
-		{".github/workflows/build_runtime_pack.yml", false},
+		{".github/workflows/build_release.yml", false},
 		{".github/workflows/release.yml", false},
 		{"internal/cmd/buildctl/main.go", false},
 		{"internal/cmd/buildctl/root.go", false},
@@ -362,7 +362,7 @@ func TestRuntimePackWorkflowDelegatesSemanticBuild(t *testing.T) {
 		t.Fatal("cannot locate runtime_pack_source_test.go")
 	}
 	repoRoot := filepath.Clean(filepath.Join(filepath.Dir(testFile), "../.."))
-	workflow, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/build_runtime_pack.yml"))
+	workflow, err := os.ReadFile(filepath.Join(repoRoot, ".github/workflows/build_release.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,12 +410,12 @@ func TestRuntimeBuildRecipeIgnoresCITransport(t *testing.T) {
 	before := gitTreeFixture(
 		semanticEntry,
 		"100644 blob 2222222222222222222222222222222222222222\t.github/actions/setup-toolchain/action.yml",
-		"100644 blob 3333333333333333333333333333333333333333\t.github/workflows/build_runtime_pack.yml",
+		"100644 blob 3333333333333333333333333333333333333333\t.github/workflows/build_release.yml",
 	)
 	after := gitTreeFixture(
 		semanticEntry,
 		"100644 blob 4444444444444444444444444444444444444444\t.github/actions/setup-toolchain/action.yml",
-		"100644 blob 5555555555555555555555555555555555555555\t.github/workflows/build_runtime_pack.yml",
+		"100644 blob 5555555555555555555555555555555555555555\t.github/workflows/build_release.yml",
 	)
 
 	beforeDigest, err := runtimeBuildRecipeTreeSHA256(before)

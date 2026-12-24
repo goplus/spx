@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 
+import itertools
 import json
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
+import plan
 from test_support import REPO_ROOT, SCRIPTS, run_command
 
 VALID_INPUTS = {
@@ -69,40 +71,88 @@ class ReleasePlanTest(unittest.TestCase):
                     expected += f"package_platforms={json.dumps(platforms)}\n"
                 self.assertEqual(output.read_text(), expected)
 
-    def test_release_and_development_runtime_policies(self):
-        for command in ("runtime-policy", "dev-runtime-policy"):
-            for state in ("ready", "missing", "incompatible", "unknown", ""):
-                with self.subTest(command=command, state=state):
-                    result = run_plan(command, env={
-                        "RUNTIME_STATE": state, "RUNTIME_REASON": "runtime input identity changed",
-                    })
-                    succeeds = state == "ready" or (state == "missing" and command == "runtime-policy")
-                    self.assertEqual(result.returncode == 0, succeeds, result.stderr)
-                    if state == "incompatible":
-                        self.assertIn("Runtime version bump required", result.stdout)
-                        self.assertIn("make bump-release", result.stderr)
-                    if state == "missing" and command == "dev-runtime-policy":
-                        self.assertIn("Published runtime required", result.stdout)
+    def test_only_release_planning_writes_a_runtime_source(self):
+        sources = {("ready", ""): "published", ("missing", "build"): "build-engine", ("missing", "reuse"): "reuse-engine"}
+        states = ("ready", "missing", "incompatible", "unknown", "")
+        # Development npm does not receive an engine decision.
+        for state, engine in itertools.product(states, (None, "", "build", "reuse", "other")):
+            dev_npm = engine is None
+            command = "dev-runtime-policy" if dev_npm else "runtime-policy"
+            with self.subTest(command=command, state=state, engine=engine), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "output"
+                env = {"RUNTIME_STATE": state, "RUNTIME_REASON": "identity changed", "GITHUB_OUTPUT": str(output)}
+                if not dev_npm:
+                    env["ENGINE_STATE"] = engine
+                result = run_plan(command, env=env)
+                source = sources.get((state, engine))
+                allowed = state == "ready" if dev_npm else source is not None
+                self.assertEqual(result.returncode == 0, allowed, result.stderr)
+                if source:
+                    self.assertEqual(output.read_text(), f"runtime_source={source}\n")
+                else:
+                    self.assertFalse(output.exists())
+                if state == "incompatible":
+                    self.assertIn("Runtime version bump required", result.stdout)
+                    self.assertIn("make bump-release", result.stderr)
+                if dev_npm and state == "missing":
+                    self.assertIn("Published runtime required", result.stdout)
+
+    def test_runtime_policy_requires_both_resolver_outputs(self):
+        for missing, env in (("ENGINE_STATE", {"RUNTIME_STATE": "ready"}), ("RUNTIME_STATE", {"ENGINE_STATE": "build"})):
+            with self.subTest(env=env), self.assertRaisesRegex(KeyError, missing):
+                plan.select_runtime_source(env)
+
+    def test_runtime_jobs_must_match_the_planned_source(self):
+        jobs = ("plan-release", "check-source", "build-engine", "reuse-engine")
+        statuses = ("success", "failure", "skipped", "cancelled", None)
+        for source, expected in (
+            ("published", ("success", "success", "skipped", "skipped")),
+            ("build-engine", ("success", "success", "success", "skipped")),
+            ("reuse-engine", ("success", "success", "skipped", "success")),
+            ("unknown", None), (None, None),
+        ):
+            for results in itertools.product(statuses, repeat=len(jobs)):
+                needs = {job: {"result": result} for job, result in zip(jobs, results) if result is not None}
+                if source and "plan-release" in needs:
+                    needs["plan-release"]["outputs"] = {"runtime_source": source}
+                with self.subTest(source=source, results=results):
+                    env = {"NEEDS_JSON": json.dumps(needs)}
+                    if results == expected:
+                        result = run_plan("runtime-prerequisites", env=env)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn(source, result.stdout)
+                    else:
+                        self.assertRaises(ValueError, plan.verify_runtime_prerequisites, env)
+
+    def test_failed_plan_is_reported_before_missing_outputs(self):
+        needs = {"plan-release": {"result": "failure"}}
+        result = run_plan("runtime-prerequisites", env={"NEEDS_JSON": json.dumps(needs)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("plan-release: expected success, got failure", result.stderr)
 
     def test_ancestry_summary_distinguishes_reuse_candidate_and_failures(self):
-        for state, ancestry, ref_commit, succeeds, message in (
-            ("ready", "", "", True, "immutable runtime reuse"),
-            ("missing", "ancestor", "b" * 40, True, "eligible for publication"),
-            ("missing", "premerge", "b" * 40, True, "publication is blocked"),
-            ("missing", "failure", "b" * 40, False, "verification failed"),
-            ("missing", "ancestor", "", False, "incomplete identity outputs"),
+        for source, ancestry, ref, ref_commit, succeeds, message in (
+            ("published", "", "", "", True, "immutable runtime reuse"),
+            ("build-engine", "ancestor", "canonical", "b" * 40, True, "eligible for publication"),
+            ("reuse-engine", "premerge", "canonical", "b" * 40, True, "publication is blocked"),
+            ("build-engine", "failure", "canonical", "b" * 40, False, "verification failed"),
+            ("build-engine", "ancestor", "canonical", "", False, "incomplete identity outputs"),
+            ("reuse-engine", "ancestor", "", "b" * 40, False, "incomplete identity outputs"),
         ):
-            with self.subTest(state=state, ancestry=ancestry, complete=bool(ref_commit)), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(source=source, ancestry=ancestry, ref=ref, commit=ref_commit), tempfile.TemporaryDirectory() as directory:
                 summary = Path(directory) / "summary"
                 result = run_plan("ancestry-summary", env={
-                    "RUNTIME_STATE": state, "RUNTIME_REASON": "identity matches",
+                    "RUNTIME_SOURCE": source, "RUNTIME_REASON": "identity matches",
                     "ANCESTRY_STATUS": ancestry, "GODOT_COMMIT": "a" * 40,
                     "GODOT_REPOSITORY": "https://github.com/goplus/godot.git",
-                    "GODOT_REF": "canonical", "GODOT_REF_COMMIT": ref_commit,
+                    "GODOT_REF": ref, "GODOT_REF_COMMIT": ref_commit,
                     "OPERATION_INPUT": "dry-run", "GITHUB_STEP_SUMMARY": str(summary),
                 })
                 self.assertEqual(result.returncode == 0, succeeds, result.stderr)
                 self.assertIn(message, summary.read_text())
+                if not ref:
+                    lock = json.loads((REPO_ROOT / "internal/release/runtime.lock.json").read_text())
+                    self.assertIn(f"| Canonical ref | `{lock['godot']['ref']}` |", summary.read_text())
 
     def test_release_platform_selection_preserves_output_order_and_validation(self):
         cases = (

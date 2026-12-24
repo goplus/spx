@@ -26,7 +26,7 @@ class AssemblyTest(unittest.TestCase):
         os.chdir(self.root)
         self.addCleanup(os.chdir, original_directory)
         self.env = {
-            "RUNTIME_STATE": "missing", "RUNTIME_TAG": "runtime-v4.0.0",
+            "RUNTIME_SOURCE": "build-engine", "RUNTIME_TAG": "runtime-v4.0.0",
             "RUNTIME_MANIFEST": "runtime-manifest.json", "REPOSITORY": "fixture/spx",
             "GITHUB_OUTPUT": str(self.root / "output"),
             "PACKAGE_PLATFORMS": "[]",
@@ -38,7 +38,7 @@ class AssemblyTest(unittest.TestCase):
         self.fail_command = ""
         for patch in (
             mock.patch.object(assemble, "run", side_effect=self.run_external),
-            mock.patch.object(download, "run", side_effect=lambda args, **kwargs: self.run_external(*args)),
+            mock.patch.object(download, "run", side_effect=self.run_external),
             mock.patch.object(download.time, "sleep"),
         ):
             patch.start()
@@ -63,7 +63,8 @@ class AssemblyTest(unittest.TestCase):
             self.write(f"published/{name}")
         Path("published/SHA256SUMS").write_text(self.checksums(Path("published")))
 
-    def run_external(self, *args, cwd=None):
+    def run_external(self, args, *, check, cwd=None):
+        self.assertTrue(check)
         self.calls.append(args)
         if args[0] == "gh":
             operation = "download"
@@ -97,24 +98,26 @@ class AssemblyTest(unittest.TestCase):
 
     def test_reused_engine_requires_and_preserves_source_manifest(self):
         self.stage_runtime()
-        self.env["ENGINE_STATE"] = "reuse"
+        self.env["RUNTIME_SOURCE"] = "reuse-engine"
         with self.assertRaisesRegex(ValueError, "provenance"):
             self.run_assembly()
         self.assert_no_output()
-        # Re-stage inputs consumed by the rejected assembly.
-        self.stage_runtime()
         source = self.write("artifacts/runtime-engine-provenance/engine-source-manifest.json", "{}")
         self.run_assembly()
         generation, = [args for args in self.calls if "--output" in args]
         self.assertEqual(generation[generation.index("--engine-manifest") + 1], str(source))
         self.assertFalse(Path("dist/runtime/engine-source-manifest.json").exists())
 
-    def test_source_manifest_rejected_for_fresh_engine_build(self):
+    def test_only_engine_reuse_accepts_a_source_manifest(self):
         self.stage_runtime()
         self.write("artifacts/runtime-engine-provenance/engine-source-manifest.json", "{}")
-        with self.assertRaisesRegex(ValueError, "provenance"):
-            self.run_assembly()
-        self.assert_no_output()
+        for source in ("build-engine", "published"):
+            with self.subTest(source=source):
+                self.env["RUNTIME_SOURCE"] = source
+                with self.assertRaisesRegex(ValueError, "provenance"):
+                    self.run_assembly()
+                self.assertFalse(self.calls)
+                self.assert_no_output()
 
     def test_missing_runtime_generates_canonical_manifest_and_product_checksums(self):
         self.stage_runtime()
@@ -134,7 +137,7 @@ class AssemblyTest(unittest.TestCase):
         self.assertEqual(len(self.calls), 2)
 
     def test_ready_runtime_reuses_all_verified_assets_without_rebuilding(self):
-        self.env["RUNTIME_STATE"] = "ready"
+        self.env["RUNTIME_SOURCE"] = "published"
         self.stage_published_runtime()
         self.run_assembly()
         self.assertEqual(Path("output").read_text(), "product_count=0\n")
@@ -172,7 +175,7 @@ class AssemblyTest(unittest.TestCase):
                 self.assert_no_output()
 
     def test_reused_runtime_requires_exact_asset_set(self):
-        self.env["RUNTIME_STATE"] = "ready"
+        self.env["RUNTIME_SOURCE"] = "published"
         for extra in (True, False):
             with self.subTest(extra=extra):
                 shutil.rmtree("published", ignore_errors=True)
@@ -188,42 +191,40 @@ class AssemblyTest(unittest.TestCase):
                 self.assert_no_output()
 
     def test_external_failures_never_publish_product_count(self):
-        for state, failures in (("missing", ("generate", "verify")),
-                                 ("ready", ("download", "checksums", "verify"))):
+        for source, failures in (("build-engine", ("generate", "verify")),
+                                 ("published", ("download", "checksums", "verify"))):
             for failure in failures:
-                with self.subTest(state=state, failure=failure):
+                with self.subTest(source=source, failure=failure):
                     shutil.rmtree("artifacts", ignore_errors=True)
                     shutil.rmtree("dist", ignore_errors=True)
-                    self.stage_runtime()
-                    if state == "ready":
-                        shutil.rmtree("artifacts")
+                    if source == "published":
                         self.stage_published_runtime()
-                    self.env["RUNTIME_STATE"] = state
+                    else:
+                        self.stage_runtime()
+                    self.env["RUNTIME_SOURCE"] = source
                     self.fail_command = failure
                     self.calls.clear()
-                    with self.assertRaises(subprocess.CalledProcessError):
+                    with self.assertRaises(subprocess.CalledProcessError) as failed:
                         self.run_assembly()
                     self.assert_no_output()
-                    if state == "ready":
-                        self.assertEqual(sum(args[0] == "gh" for args in self.calls), 3 if failure == "download" else 1)
-                    if failure == "checksums":
-                        self.assertEqual(sum(args[0] == "sha256sum" for args in self.calls), 1)
-                    if failure == "verify":
-                        self.assertEqual(sum("--verify-manifest" in args for args in self.calls), 1)
+                    attempts = 3 if failure == "download" else 1
+                    self.assertEqual(self.calls.count(failed.exception.cmd), attempts)
+                    if source == "published":
+                        self.assertEqual(sum(args[0] == "gh" for args in self.calls), attempts)
 
     def test_corrupt_published_bytes_fail_real_checksum_verification(self):
-        self.env["RUNTIME_STATE"] = "ready"
+        self.env["RUNTIME_SOURCE"] = "published"
         self.stage_published_runtime()
         self.write("published/engine.zip", "corrupted after checksums")
         with self.assertRaises(subprocess.CalledProcessError):
             self.run_assembly()
         self.assert_no_output()
 
-    def test_invalid_state_fails_at_cli_boundary(self):
-        env = {**os.environ, **self.env, "RUNTIME_STATE": "incompatible"}
+    def test_invalid_source_fails_at_cli_boundary(self):
+        env = {**os.environ, **self.env, "RUNTIME_SOURCE": "incompatible"}
         result = subprocess.run([sys.executable, assemble.__file__], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("Invalid runtime release state", result.stderr)
+        self.assertIn("Invalid runtime source", result.stderr)
         self.assert_no_output()
 
 

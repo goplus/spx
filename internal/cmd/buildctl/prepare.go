@@ -60,9 +60,8 @@ func setupAssets(cfg setupConfig, runner shared.ScriptRunner) error {
 }
 
 func prepareRuntimeAssets(runner shared.ScriptRunner, assetDir string, publishedRuntime bool) error {
-	// A same-run release directory contains the canonical runtime pack built by
-	// build_runtime_pack.yml. Install that exact pack so every standalone
-	// product consumes the bytes that will be published in runtime-v*.
+	// Install the release workflow's pack so every standalone product
+	// consumes the exact bytes that will be published in runtime-v*.
 	useLockedRuntimePack := assetDir != "" || publishedRuntime
 	if err := engine.DownloadEngineAssets(engine.DownloadConfig{
 		Runtime:          true,

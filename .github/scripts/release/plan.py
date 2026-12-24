@@ -58,9 +58,28 @@ def plan_inputs(env):
         output.write(f"package_platforms={json.dumps(platforms)}\n")
 
 
-def enforce_runtime_policy(env, development=False):
+RUNTIME_SOURCES = {
+    ("ready", ""): "published",
+    ("missing", "build"): "build-engine",
+    ("missing", "reuse"): "reuse-engine",
+}
+
+
+def select_runtime_source(env):
     state = env["RUNTIME_STATE"]
-    if state == "ready" or (state == "missing" and not development):
+    if state == "incompatible":
+        require_published_runtime(env, operation="releasing")
+    engine = env["ENGINE_STATE"]
+    source = RUNTIME_SOURCES.get((state, engine))
+    if source is None:
+        raise ValueError(f"Invalid runtime and engine states: {state!r}, {engine!r}")
+    with Path(env["GITHUB_OUTPUT"]).open("a") as output:
+        output.write(f"runtime_source={source}\n")
+
+
+def require_published_runtime(env, *, operation="publishing"):
+    state = env["RUNTIME_STATE"]
+    if state == "ready":
         return
     if state not in ("missing", "incompatible"):
         raise ValueError(f"Unknown runtime state: {state or '<empty>'}")
@@ -70,14 +89,36 @@ def enforce_runtime_policy(env, development=False):
     print(f"[error] {reason}", file=sys.stderr)
     if state == "missing":
         raise ValueError("Publish the declared runtime before publishing a development npm package.")
-    operation = "publishing" if development else "releasing"
     raise ValueError(f"Run make bump-release SPX_VERSION=v4.x.y RUNTIME_VERSION=x.y.z before {operation}.")
 
 
+def require_runtime_source(source):
+    if source not in RUNTIME_SOURCES.values():
+        raise ValueError(f"Invalid runtime source: {source!r}")
+    return source
+
+
+def verify_runtime_prerequisites(env):
+    needs = json.loads(env["NEEDS_JSON"])
+
+    def require_result(job, expected="success"):
+        result = needs.get(job, {}).get("result", "missing")
+        if result != expected:
+            raise ValueError(f"{job}: expected {expected}, got {result}")
+
+    require_result("plan-release")
+    require_result("check-source")
+    source = require_runtime_source(needs["plan-release"].get("outputs", {}).get("runtime_source"))
+    for job in ("build-engine", "reuse-engine"):
+        require_result(job, "success" if job == source else "skipped")
+    print(f"[info] Verified runtime source: {source}")
+
+
 def summarize_ancestry(env):
+    source = require_runtime_source(env["RUNTIME_SOURCE"])
     valid = True
     godot_ref = env["GODOT_REF"]
-    if env["RUNTIME_STATE"] == "ready":
+    if source == "published":
         status = f"not required — {env['RUNTIME_REASON']}"
         ref_commit = "not checked (immutable runtime reuse)"
     else:
@@ -87,8 +128,8 @@ def summarize_ancestry(env):
         }
         valid = env["ANCESTRY_STATUS"] in statuses
         status = statuses.get(env["ANCESTRY_STATUS"], "verification failed — see the ancestry step log")
-        ref_commit = env.get("GODOT_REF_COMMIT") or "not resolved"
-        if not godot_ref or not env["GODOT_REF_COMMIT"]:
+        ref_commit = env["GODOT_REF_COMMIT"]
+        if not godot_ref or not ref_commit:
             status = "verification failed — verifier returned incomplete identity outputs"
             valid = False
     if not godot_ref:
@@ -96,7 +137,7 @@ def summarize_ancestry(env):
     rows = (
         ("Operation", env["OPERATION_INPUT"]), ("Locked candidate", env["GODOT_COMMIT"]),
         ("Godot repository", env["GODOT_REPOSITORY"]), ("Canonical ref", godot_ref),
-        ("Canonical ref commit", ref_commit),
+        ("Canonical ref commit", ref_commit or "not resolved"),
     )
     summary = ["### Godot source ancestry", "", "| Field | Value |", "| --- | --- |"]
     summary.extend(f"| {name} | `{value}` |" for name, value in rows)
@@ -120,9 +161,11 @@ def validate_dev_target(env):
 def main():
     commands = {
         "inputs": plan_inputs,
-        "runtime-policy": enforce_runtime_policy, "ancestry-summary": summarize_ancestry,
+        "runtime-policy": select_runtime_source,
+        "runtime-prerequisites": verify_runtime_prerequisites,
+        "ancestry-summary": summarize_ancestry,
         "dev-target": validate_dev_target,
-        "dev-runtime-policy": lambda env: enforce_runtime_policy(env, development=True),
+        "dev-runtime-policy": require_published_runtime,
     }
     command = commands.get(sys.argv[1] if len(sys.argv) > 1 else "")
     if command is None:
