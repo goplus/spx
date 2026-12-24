@@ -266,22 +266,39 @@ func TestLoadGameValidatesProjectSettings(t *testing.T) {
 	}
 }
 
-func TestLoadGameFontFailureDoesNotStartScripts(t *testing.T) {
-	files := gameTestFS{"index.json": `{}`}
-	game := setupStageLoadTestGame(t, files)
-	pkgengine.ResMgr = &loadGameResMgr{fontError: "font unavailable"}
-	setupLoadGameFlags(t)
-	resource := &loadGameFS{gameTestFS: files}
-	pending := &inputFrame{events: []event{&eventKeyDown{Key: KeySpace}}}
-	game.inputMgr.frame.pending = pending
-	if err := game.loadGame(resource, game.lifecycle.generation()); err == nil || !strings.Contains(err.Error(), "font unavailable") {
-		t.Fatalf("loadGame error = %v", err)
-	}
-	if resource.closeCalls != 1 {
-		t.Fatalf("resource close calls = %d, want 1", resource.closeCalls)
-	}
-	if game.inputMgr.frame.pending != pending || scheduler.LastThreadID() != 0 {
-		t.Fatal("font failure changed pending input or the game loops")
+func TestLoadGameFailureBeforeStartingScripts(t *testing.T) {
+	for _, test := range []struct{ name, fontError, want, wantPath string }{
+		{"fonts", "font unavailable", "font unavailable", ""},
+		{"native map", "", "next/tilemap.json", engine.ToAssetPath("next/tilemap.json")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := gameTestFS{
+				"index.json":        `{"tilemapPath":"next"}`,
+				"next/tilemap.json": `{"layers":[]}`,
+			}
+			game := setupStageLoadTestGame(t, files)
+			pkgengine.ResMgr = &loadGameResMgr{fontError: test.fontError}
+			scene, parser := setupTilemapScene(t), setupTilemapParser(t)
+			parser.reject = true
+			setupLoadGameFlags(t)
+			resource := &loadGameFS{gameTestFS: files}
+			pending := &inputFrame{events: []event{&eventKeyDown{Key: KeySpace}}}
+			game.inputMgr.frame.pending = pending
+			game.activeTilemap = "active"
+			game.displayState.WindowWidth = 123
+			if err := game.loadGame(resource, game.lifecycle.generation()); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("loadGame error = %v, want %q", err, test.want)
+			}
+			if resource.closeCalls != 1 || parser.loadedPath != test.wantPath {
+				t.Fatalf("resource closes = %d, native path = %q", resource.closeCalls, parser.loadedPath)
+			}
+			if game.activeTilemap != "active" || parser.destroyCalls != 0 || scene.clearCalls != 0 {
+				t.Fatal("failed load replaced the active map or removed its layers or decorators")
+			}
+			if game.displayState.WindowWidth != 123 || game.inputMgr.frame.pending != pending || scheduler.LastThreadID() != 0 {
+				t.Fatal("failed load changed the window, pending input or game loops")
+			}
+		})
 	}
 }
 
@@ -359,7 +376,7 @@ func TestLoadGameSpriteFailureClosesResources(t *testing.T) {
 			pkgengine.PlatformMgr = platform
 			setupLoadGameFlags(t)
 			base.lifecycle.loaded.Store(false)
-			base.tilemapMgr = tilemapManager{}
+			previousTilemap := base.activeTilemap
 			previousFS := &loadGameFS{}
 			base.fs = previousFS
 			resource := &loadGameFS{
@@ -380,7 +397,7 @@ func TestLoadGameSpriteFailureClosesResources(t *testing.T) {
 			if base.fs != previousFS || previousFS.closeCalls != 0 {
 				t.Fatal("failed load did not preserve the previous resource directory")
 			}
-			if base.tilemapMgr.g != nil || len(base.lifecycle.tasks) != 0 || scheduler.LastThreadID() != 0 {
+			if base.activeTilemap != previousTilemap || len(base.lifecycle.tasks) != 0 || scheduler.LastThreadID() != 0 {
 				t.Fatal("sprite load failure continued into tilemap, bootstrap, or script initialization")
 			}
 			if platform.title != "unchanged" {
@@ -413,9 +430,8 @@ func TestLoadGameStageFailureClosesResources(t *testing.T) {
 			game.lifecycle.loaded.Store(false)
 			previousFS := &loadGameFS{}
 			game.fs = previousFS
-			game.tilemapMgr.fs = previousFS
-			game.tilemapMgr.currentMap = "previous"
-			previousTilemap := game.tilemapMgr
+			game.activeTilemap = "previous.json"
+			previousTilemap := game.activeTilemap
 			closeErr := errors.New("close failed")
 			resource := &loadGameFS{gameTestFS: files, closeErr: closeErr}
 
@@ -429,7 +445,7 @@ func TestLoadGameStageFailureClosesResources(t *testing.T) {
 			if !errors.Is(err, closeErr) || resource.closeCalls != 1 {
 				t.Fatalf("failed load did not close resources once and preserve close error: err=%v closes=%d", err, resource.closeCalls)
 			}
-			if game.fs != previousFS || previousFS.closeCalls != 0 || game.tilemapMgr != previousTilemap {
+			if game.fs != previousFS || previousFS.closeCalls != 0 || game.activeTilemap != previousTilemap {
 				t.Fatal("failed stage load did not restore resource ownership")
 			}
 			if len(game.lifecycle.tasks) != 0 || scheduler.LastThreadID() != 0 || platform.title != "unchanged" {
@@ -477,7 +493,8 @@ func TestLoadGameRejectsLateConfigurationBeforeEngineChanges(t *testing.T) {
 		{"late sprite", `{}`, `{"costumes":[null]}`, `load sprite "Second"`},
 		{"late stage", `{"zorder":["First",{}]}`, valid, `zorder[1]: invalid stage shape type`},
 		{"lazy sprite", `{"zorder":["First","Missing"]}`, valid, `zorder[1]: sprite "Missing" is not defined`},
-		{"tilemap", `{"tilemapPath":"broken.json"}`, valid, `load tilemap`},
+		{"legacy tilemap", `{"tilemapPath":"broken.json"}`, valid, `load tilemap`},
+		{"native tilemap", `{"tilemapPath":"empty"}`, valid, `empty/tilemap.json`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			files := gameTestFS{
@@ -485,6 +502,7 @@ func TestLoadGameRejectsLateConfigurationBeforeEngineChanges(t *testing.T) {
 				"sprites/First/index.json":  valid,
 				"sprites/Second/index.json": test.second,
 				"broken.json":               `{`,
+				"empty/tilemap.json":        `{}`,
 			}
 			game := &preflightLoadGame{}
 			base := setupGameTestRuntime(t, files, game, nil, false)
@@ -495,8 +513,7 @@ func TestLoadGameRejectsLateConfigurationBeforeEngineChanges(t *testing.T) {
 			pkgengine.ResMgr = fonts
 			mgr := pkgengine.SpriteMgr.(*gameTestSpriteMgr)
 			base.fs = &loadGameFS{gameTestFS: files}
-			base.tilemapMgr.fs = base.fs
-			beforeID, beforeFS, beforeTilemap := mgr.nextID, base.fs, base.tilemapMgr
+			beforeID, beforeFS, beforeTilemap := mgr.nextID, base.fs, base.activeTilemap
 			setupLoadGameFlags(t)
 			resource := &loadGameFS{gameTestFS: files}
 
@@ -510,7 +527,7 @@ func TestLoadGameRejectsLateConfigurationBeforeEngineChanges(t *testing.T) {
 			if game.First != first || game.Second != second || len(base.spritePrototypes) != 0 || len(base.getAllShapes()) != 0 {
 				t.Fatal("preparation published sprite fields, prototypes, or shapes")
 			}
-			if base.fs != beforeFS || base.tilemapMgr != beforeTilemap || resource.closeCalls != 1 {
+			if base.fs != beforeFS || base.activeTilemap != beforeTilemap || resource.closeCalls != 1 {
 				t.Fatal("preparation changed resource ownership")
 			}
 			if len(base.lifecycle.tasks) != 0 || scheduler.LastThreadID() != 0 {
@@ -537,7 +554,7 @@ func TestLoadGameAppliesPreparedMetadataToLiveFields(t *testing.T) {
 		"sprites/Dynamic/index.json":           testSpriteConfig,
 		"sprites/Value/index.json":             testSpriteConfig,
 		"sprites/Lazy/index.json":              testSpriteConfig,
-		"tilemaps/map/tilemap.json":            `{}`,
+		"tilemaps/map/tilemap.json":            `{"layers":[]}`,
 		"tilemaps/map/decorator.json":          `{"decorators":[]}`,
 	}
 	game := &projectTestGame{}
@@ -547,13 +564,10 @@ func TestLoadGameAppliesPreparedMetadataToLiveFields(t *testing.T) {
 	}
 	pkgengine.PlatformMgr = &loadGamePlatformMgr{}
 	pkgengine.ResMgr = &loadGameResMgr{}
-	previousAudio, previousParser := pkgengine.AudioMgr, pkgengine.TilemapparserMgr
+	previousAudio := pkgengine.AudioMgr
 	pkgengine.AudioMgr = &loadGameAudioMgr{}
-	parser := &gameTestTilemapparserMgr{}
-	pkgengine.TilemapparserMgr = parser
-	t.Cleanup(func() {
-		pkgengine.AudioMgr, pkgengine.TilemapparserMgr = previousAudio, previousParser
-	})
+	t.Cleanup(func() { pkgengine.AudioMgr = previousAudio })
+	parser := setupTilemapParser(t)
 	setupLoadGameFlags(t)
 	resource := &singleReadProjectFS{
 		loadGameFS: loadGameFS{gameTestFS: files},

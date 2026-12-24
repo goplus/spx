@@ -58,6 +58,7 @@ func (p *Game) reset() {
 
 	p.scriptEvents.manager.Reset()
 	p.scene.reset()
+	p.activeTilemap = "" // Godot resets the layers and decorators.
 
 	p.debugState.DebugPanel = nil
 	p.dialogState.AskPanel = nil

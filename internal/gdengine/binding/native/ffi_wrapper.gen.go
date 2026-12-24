@@ -341,6 +341,7 @@ type GDExtensionSpxTilemapGetTileWithLayer C.GDExtensionSpxTilemapGetTileWithLay
 type GDExtensionSpxTilemapCloseDrawTiles C.GDExtensionSpxTilemapCloseDrawTiles
 type GDExtensionSpxTilemapExitTilemapEditorMode C.GDExtensionSpxTilemapExitTilemapEditorMode
 type GDExtensionSpxTilemapparserLoadTilemap C.GDExtensionSpxTilemapparserLoadTilemap
+type GDExtensionSpxTilemapparserReplaceTilemap C.GDExtensionSpxTilemapparserReplaceTilemap
 type GDExtensionSpxTilemapparserUnloadTilemap C.GDExtensionSpxTilemapparserUnloadTilemap
 type GDExtensionSpxTilemapparserDestroyAllTilemaps C.GDExtensionSpxTilemapparserDestroyAllTilemaps
 type GDExtensionSpxTilemapparserHasTilemap C.GDExtensionSpxTilemapparserHasTilemap
@@ -3421,6 +3422,16 @@ func CallTilemapparserLoadTilemap(
 
 	C.cgo_callfn_GDExtensionSpxTilemapparserLoadTilemap(arg0, arg1)
 
+}
+func CallTilemapparserReplaceTilemap(
+	json_path GdString,
+) GdBool {
+	arg0 := (C.GDExtensionSpxTilemapparserReplaceTilemap)(api.SpxTilemapparserReplaceTilemap)
+	arg1 := (C.GdString)(json_path)
+	var ret_val C.GdBool
+	C.cgo_callfn_GDExtensionSpxTilemapparserReplaceTilemap(arg0, arg1, &ret_val)
+
+	return (GdBool)(ret_val)
 }
 func CallTilemapparserUnloadTilemap(
 	name GdString,

@@ -17,6 +17,7 @@
 package tilemap
 
 import (
+	"cmp"
 	"path"
 	"slices"
 	"strings"
@@ -44,7 +45,6 @@ type tileSize struct {
 // physicsData represents physics properties of a tile
 type physicsData struct {
 	CollisionPoints []Vec2 `json:"collision_points,omitempty"`
-	// other properties
 }
 
 // tileInfo represents information about a single tile in the tileset
@@ -63,13 +63,11 @@ type tileSource struct {
 // tileSet represents the complete tileset information
 type tileSet struct {
 	Sources []tileSource `json:"sources"`
-	// Other properties
 }
 
-// tileInstance represents a placed tile in the map
 type tileInstance struct {
-	TileCoords vec2i
-	SourceID   int32
+	SourceID int32
+	X, Y     int32
 }
 
 // tilemapLayer represents a tilemap layer with compact tile data format
@@ -78,6 +76,18 @@ type tilemapLayer struct {
 	Name     string  `json:"name"`
 	ZIndex   int     `json:"z_index"`
 	TileData []int32 `json:"tile_data"`
+}
+
+const tileRecordSize = 5
+
+// tiles skips incomplete records and the two atlas coordinates at the end of each record.
+func (l tilemapLayer) tiles(yield func(tileInstance) bool) {
+	for i := range len(l.TileData) / tileRecordSize {
+		record := l.TileData[i*tileRecordSize:]
+		if !yield(tileInstance{SourceID: record[0], X: record[1], Y: record[2]}) {
+			return
+		}
+	}
 }
 
 // tileMapData represents the complete tilemap data
@@ -95,7 +105,7 @@ type DecoratorNode struct {
 	Parent         string    `json:"parent"`
 	Position       Vec2      `json:"position"`
 	Scale          Vec2      `json:"scale,omitempty"`
-	Ratation       float64   `json:"rotation,omitempty"`
+	Ratation       float64   `json:"rotation,omitempty"` // Keep the Go field spelling exposed through spx.DecoratorJSON.
 	Pivot          Vec2      `json:"pivot,omitempty"`
 	ZIndex         int32     `json:"z_index,omitempty"`
 	ColliderType   string    `json:"collider_type,omitempty"` //"none","auto","circle","rect","capsule","polygon",
@@ -103,24 +113,14 @@ type DecoratorNode struct {
 	ColliderParams []float64 `json:"collider_params,omitempty"`
 }
 
-// spriteNode represents an instantiated prefab node in the scene
+// Prefab sprites share the same transform and collider fields as decorators.
 type spriteNode struct {
-	Name           string                 `json:"name"`
-	Path           string                 `json:"path"`
-	Parent         string                 `json:"parent"`
-	Position       Vec2                   `json:"position"`
-	Scale          Vec2                   `json:"scale,omitempty"`
-	Ratation       float64                `json:"rotation,omitempty"`
-	ZIndex         int32                  `json:"z_index,omitempty"`
-	Pivot          Vec2                   `json:"pivot,omitempty"`
-	ColliderType   string                 `json:"collider_type,omitempty"` //"none","auto","circle","rect","capsule","polygon",
-	ColliderPivot  Vec2                   `json:"collider_pivot,omitempty"`
-	ColliderParams []float64              `json:"collider_params,omitempty"`
-	Properties     map[string]interface{} `json:"properties,omitempty"`
+	DecoratorNode
+	Properties map[string]any `json:"properties,omitempty"`
 }
 
-// TscnMapData represents the root structure for JSON output
-type TscnMapData struct {
+// LegacyMap is the single-file JSON format exported from a TSCN scene.
+type LegacyMap struct {
 	TileMap    tileMapData     `json:"tilemap"`
 	Decorators []DecoratorNode `json:"decorators"`
 	Sprites    []spriteNode    `json:"sprites"`
@@ -128,46 +128,49 @@ type TscnMapData struct {
 
 const tilemapRelDir = "tilemaps"
 
-func LoadTilemaps(datas *TscnMapData, funcSetTile func(texturePath string, points []float64), funcSetLayer func(layerIndex int64),
-	funcPlaceTiles func(positions []float64, texturePath string, layerIndex int64)) {
-	paths := make(map[int32]string)
-	for _, item := range datas.TileMap.TileSet.Sources {
-		paths[item.ID] = toTilemapPath(item.TexturePath)
+// PlaceTiles registers textures and emits one batch per source in each layer.
+func (m *LegacyMap) PlaceTiles(
+	setTile func(texture string, points []float64),
+	setLayer func(index int64),
+	place func(positions []float64, texture string, layer int64),
+) {
+	sources := m.TileMap.TileSet.Sources
+	textures := make(map[int32]string, len(sources))
+	for _, source := range sources {
+		texture := toTilemapPath(source.TexturePath)
+		textures[source.ID] = texture
 		points := make([]float64, 0)
-		for _, tile := range item.Tiles {
-			pts := tile.Physics.CollisionPoints
-			for _, p := range pts {
-				points = append(points, p.X, p.Y)
+		for _, tile := range source.Tiles {
+			for _, point := range tile.Physics.CollisionPoints {
+				points = append(points, point.X, point.Y)
 			}
 		}
-		funcSetTile(paths[item.ID], points)
+		setTile(texture, points)
 	}
-	for _, layer := range datas.TileMap.Layers {
-		layerId := int64(layer.ZIndex)
-		funcSetLayer(layerId)
-		tileData := layer.TileData
-		tileSizeX, tileSizeY := int64(datas.TileMap.TileSize.Width), int64(datas.TileMap.TileSize.Height)
-		tiles := parseTileData(tileData)
+
+	width, height := int64(m.TileMap.TileSize.Width), int64(m.TileMap.TileSize.Height)
+	for _, layer := range m.TileMap.Layers {
+		index := int64(layer.ZIndex)
+		setLayer(index)
+		tiles := slices.AppendSeq(make([]tileInstance, 0, len(layer.TileData)/tileRecordSize), layer.tiles)
 		slices.SortFunc(tiles, func(a, b tileInstance) int {
-			return int(a.SourceID - b.SourceID)
+			return cmp.Compare(a.SourceID, b.SourceID)
 		})
-		lastId := int32(-1)
-		path := ""
+
 		positions := make([]float64, 0, len(tiles)*2)
-		for _, tile := range tiles {
-			if lastId != tile.SourceID {
-				if len(positions) > 0 {
-					funcPlaceTiles(positions, path, layerId)
-				}
-				positions = positions[:0]
-				lastId = tile.SourceID
-				path = paths[tile.SourceID]
-			}
-			x, y := int64(tile.TileCoords.X)*tileSizeX, int64(tile.TileCoords.Y)*tileSizeY
+		for i, tile := range tiles {
+			x, y := int64(tile.X)*width, int64(tile.Y)*height
 			positions = append(positions, float64(x), float64(y))
-		}
-		if len(positions) > 0 {
-			funcPlaceTiles(positions, path, layerId)
+			if i+1 < len(tiles) && tiles[i+1].SourceID == tile.SourceID {
+				continue
+			}
+			texture := textures[tile.SourceID]
+			// Only a leading -1 source uses the legacy empty texture.
+			if tile.SourceID == -1 && tiles[0].SourceID == -1 {
+				texture = ""
+			}
+			place(positions, texture, index)
+			positions = positions[:0]
 		}
 	}
 }
@@ -189,17 +192,4 @@ func toTilemapPath(p string) string {
 		return p
 	}
 	return path.Join(tilemapRelDir, p)
-}
-
-// parseTileData reads complete [source_id, tile_x, tile_y, atlas_x, atlas_y]
-// records. Placement uses the source and map coordinates only.
-func parseTileData(tileData []int32) []tileInstance {
-	tiles := make([]tileInstance, 0, len(tileData)/5)
-	for i := 0; i+4 < len(tileData); i += 5 {
-		tiles = append(tiles, tileInstance{
-			TileCoords: vec2i{X: tileData[i+1], Y: tileData[i+2]},
-			SourceID:   tileData[i],
-		})
-	}
-	return tiles
 }

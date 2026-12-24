@@ -1746,6 +1746,12 @@ void cgo_callfn_GDExtensionSpxTilemapparserLoadTilemap(const GDExtensionSpxTilem
 	}
 	fn(json_path);
 }
+void cgo_callfn_GDExtensionSpxTilemapparserReplaceTilemap(const GDExtensionSpxTilemapparserReplaceTilemap fn, GdString json_path, GdBool* ret_val) {
+	if (!fn) {
+		return;
+	}
+	fn(json_path, ret_val);
+}
 void cgo_callfn_GDExtensionSpxTilemapparserUnloadTilemap(const GDExtensionSpxTilemapparserUnloadTilemap fn, GdString name) {
 	if (!fn) {
 		return;

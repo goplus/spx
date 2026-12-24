@@ -1531,6 +1531,11 @@ func (t *tilemapparserMgr) LoadTilemap(json_path string) {
 	arg0 := JSFromGdString(json_path)
 	API.SpxTilemapparserLoadTilemap.Invoke(arg0)
 }
+func (t *tilemapparserMgr) ReplaceTilemap(json_path string) bool {
+	arg0 := JSFromGdString(json_path)
+	_result := API.SpxTilemapparserReplaceTilemap.Invoke(arg0)
+	return JSToGdBool(_result)
+}
 func (t *tilemapparserMgr) UnloadTilemap(name string) {
 	arg0 := JSFromGdString(name)
 	API.SpxTilemapparserUnloadTilemap.Invoke(arg0)

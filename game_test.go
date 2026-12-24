@@ -38,7 +38,7 @@ import (
 	"github.com/goplus/spx/v4/internal/core/clock"
 	"github.com/goplus/spx/v4/internal/core/collision"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
-	tm "github.com/goplus/spx/v4/internal/core/tilemap"
+	"github.com/goplus/spx/v4/internal/core/tilemap"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/ui"
@@ -628,7 +628,7 @@ func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) 
 
 func TestSetupWorldAndWindowUsesTilemapDefaults(t *testing.T) {
 	var game Game
-	game.tilemapMgr.usesNativeParser = true
+	game.activeTilemap = "map"
 	var proj coreproject.ProjectConfig
 	game.setupWorldAndWindow(&proj)
 
@@ -1999,15 +1999,12 @@ func TestLoadStageWithNativeTilemapSkipsBackdrops(t *testing.T) {
 		{"empty decorators", `{"decorators":[]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			files := gameTestFS{"tilemaps/map/tilemap.json": `{}`}
+			files := gameTestFS{"tilemaps/map/tilemap.json": `{"layers":[]}`}
 			if test.decorators != "" {
 				files["tilemaps/map/decorator.json"] = test.decorators
 			}
 			game := setupStageLoadTestGame(t, files)
-			previousParser := pkgengine.TilemapparserMgr
-			parser := &gameTestTilemapparserMgr{}
-			pkgengine.TilemapparserMgr = parser
-			t.Cleanup(func() { pkgengine.TilemapparserMgr = previousParser })
+			parser := setupTilemapParser(t)
 			project := &coreproject.ProjectConfig{
 				TilemapPath: "tilemaps/map",
 				Map:         coreproject.MapConfig{Width: 640, Height: 480},
@@ -2020,7 +2017,9 @@ func TestLoadStageWithNativeTilemapSkipsBackdrops(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			game.tilemapMgr.applyLoadedMap(plan.tilemap)
+			if err := game.installTilemap(plan.tilemap); err != nil {
+				t.Fatal(err)
+			}
 			game.applyPreparedStage(gamer, project, game.lifecycle.generation(), &plan)
 			if game.TilemapName() != "map" || parser.loadedPath != engine.ToAssetPath("tilemaps/map/tilemap.json") {
 				t.Fatalf("native tilemap name/path = %q/%q", game.TilemapName(), parser.loadedPath)
@@ -2036,57 +2035,77 @@ func TestLoadStageWithNativeTilemapSkipsBackdrops(t *testing.T) {
 	}
 }
 
-func TestLoadTilemapPreservesActiveMapOnReadFailure(t *testing.T) {
-	pen := setupSpyPenMgr(t)
-	previousScene, previousParser := pkgengine.SceneMgr, pkgengine.TilemapparserMgr
-	scene, parser := &tilemapUnloadSceneMgr{}, &gameTestTilemapparserMgr{}
-	pkgengine.SceneMgr, pkgengine.TilemapparserMgr = scene, parser
-	t.Cleanup(func() { pkgengine.SceneMgr, pkgengine.TilemapparserMgr = previousScene, previousParser })
+func setupTilemapScene(t *testing.T) *tilemapUnloadSceneMgr {
+	t.Helper()
+	previous := pkgengine.SceneMgr
+	scene := &tilemapUnloadSceneMgr{}
+	pkgengine.SceneMgr = scene
+	t.Cleanup(func() { pkgengine.SceneMgr = previous })
+	return scene
+}
 
+func TestLoadTilemapReplacesActiveMapOnlyOnSuccess(t *testing.T) {
+	pen := setupSpyPenMgr(t)
+	scene, parser := setupTilemapScene(t), setupTilemapParser(t)
 	var game Game
-	game.tilemapMgr.g = &game
-	game.tilemapMgr.fs = gameTestFS{
-		"active/tilemap.json":   "{}",
-		"active/decorator.json": "{}",
+	game.fs = gameTestFS{
+		"active/tilemap.json":   `{"name":"same"}`,
+		"active/decorator.json": `{"decorators":[]}`,
 		"broken.json":           "{",
 		"broken/tilemap.json":   "{",
+		"empty/tilemap.json":    "{}",
+		"next/tilemap.json":     `{"name":"same"}`,
 		"replacement.json":      "{}",
 	}
 	game.LoadTilemap("active")
-	for _, path := range []string{"missing.json", "broken.json", "missing", "broken"} {
+	active := game.activeTilemap
+	parser.reject = true
+	for _, path := range []string{"missing.json", "broken.json", "missing", "broken", "empty", "next"} {
 		t.Run(path, func(t *testing.T) {
+			parser.loadedPath = ""
+			want, nativePath := "Failed to load tilemap JSON file "+path, ""
+			if path == "next" {
+				want, nativePath = "next/tilemap.json", engine.ToAssetPath("next/tilemap.json")
+			}
 			defer func() {
-				if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), "Failed to load tilemap JSON file "+path) {
-					t.Fatalf("unexpected load result: %v", got)
+				if got := recover(); got == nil || !strings.Contains(fmt.Sprint(got), want) {
+					t.Fatalf("load failure = %v, want %q", got, want)
 				}
-				if game.TilemapName() != "active" || parser.destroyCalls != 0 || scene.clearCalls != 0 || pen.canvasCalls != 1 {
-					t.Fatalf("failed replacement left map %q, native destroys %d, scene clears %d, canvas updates %d", game.TilemapName(), parser.destroyCalls, scene.clearCalls, pen.canvasCalls)
+				if parser.loadedPath != nativePath {
+					t.Fatalf("native load = %q, want %q", parser.loadedPath, nativePath)
+				}
+				if game.activeTilemap != active || parser.destroyCalls != 0 || scene.clearCalls != 0 || pen.canvasCalls != 1 {
+					t.Fatal("failed replacement changed the active map, decorators or canvas")
 				}
 			}()
 			game.LoadTilemap(path)
 		})
 	}
+	parser.reject = false
+	game.LoadTilemap("next")
+	if game.TilemapName() != "next" || !game.activeTilemap.IsNative() ||
+		parser.destroyCalls != 0 || scene.clearCalls != 1 || pen.canvasCalls != 2 {
+		t.Fatal("native replacement must retire only the previous decorators and refresh the canvas")
+	}
 	game.LoadTilemap("replacement.json")
-	if game.TilemapName() != "replacement" || parser.destroyCalls != 1 || scene.clearCalls != 1 || pen.canvasCalls != 2 {
-		t.Fatal("valid replacement did not unload the native map once and apply the new map")
+	if game.TilemapName() != "replacement" || parser.destroyCalls != 1 || scene.clearCalls != 2 || pen.canvasCalls != 3 {
+		t.Fatal("legacy replacement did not unload the native map once and apply the new map")
 	}
 	game.LoadTilemap("")
-	if game.TilemapName() != "" || parser.destroyCalls != 1 || scene.clearCalls != 2 || pen.canvasCalls != 3 {
+	if game.TilemapName() != "" || parser.destroyCalls != 1 || scene.clearCalls != 3 || pen.canvasCalls != 4 {
 		t.Fatal("empty path did not unload the legacy map and refresh the canvas")
 	}
 }
 
 func TestEmptyTilemapBoundsPreserveWorldSize(t *testing.T) {
 	var game Game
-	game.tilemapMgr.g = &game
 	game.displayState.WorldWidth, game.displayState.WorldHeight = 480, 360
 	for _, raw := range []string{`{}`, `{"tilemap":{"layers":[{"tile_data":[]}]}}`, `null`} {
-		var data *tm.TscnMapData
+		var data *tilemap.LegacyMap
 		if err := json.Unmarshal([]byte(raw), &data); err != nil {
 			t.Fatal(err)
 		}
-		game.tilemapMgr.mapData = data
-		game.tilemapMgr.calcWorldSize()
+		game.updateTilemapBounds(data)
 		if game.displayState.WorldWidth != 480 || game.displayState.WorldHeight != 360 {
 			t.Fatal("empty bounds changed world")
 		}
@@ -2099,9 +2118,11 @@ func TestTilemapDecoratorCoordinates(t *testing.T) {
 	scene := &decoratorSceneMgr{}
 	pkgengine.SceneMgr, pkgengine.ResMgr = scene, &decoratorResMgr{}
 	t.Cleanup(func() { pkgengine.SceneMgr, pkgengine.ResMgr = previousScene, previousRes })
-	var game Game
-	game.tilemapMgr = tilemapManager{g: &game, usesNativeParser: true, tilemapDir: "tilemaps/map", decoratorData: &DecoratorJSON{Decorators: []tm.DecoratorNode{{Path: "tree.png", Position: tm.Vec2{X: 3, Y: 4}, Pivot: tm.Vec2{X: 12, Y: 8}, Scale: tm.Vec2{X: 2, Y: 3}, Ratation: 120, ZIndex: 7, ColliderType: "rect", ColliderPivot: tm.Vec2{X: 1, Y: 2}, ColliderParams: []float64{4, 5}}}}}
-	game.tilemapMgr.applyMapContents()
+	placeDecorators("tilemaps/map", []tilemap.DecoratorNode{{
+		Path: "tree.png", Position: tilemap.Vec2{X: 3, Y: 4}, Pivot: tilemap.Vec2{X: 12, Y: 8},
+		Scale: tilemap.Vec2{X: 2, Y: 3}, Ratation: 120, ZIndex: 7,
+		ColliderType: "rect", ColliderPivot: tilemap.Vec2{X: 1, Y: 2}, ColliderParams: []float64{4, 5},
+	}})
 	if scene.path != engine.ToAssetPath("tilemaps/map/tree.png") || scene.position != mathf.NewVec2(3, 4) || scene.pivot != mathf.NewVec2(2, 3) || scene.rotation != 30 || scene.scale != mathf.NewVec2(2, 3) || scene.layer != 7 || scene.collider != collision.ColliderRect || scene.colliderPivot != mathf.NewVec2(13, 10) || !reflect.DeepEqual(scene.params, []float64{4, 5}) {
 		t.Fatalf("decorator=%+v", scene)
 	}
@@ -2134,7 +2155,7 @@ func TestGameTilePlacementAndQueries(t *testing.T) {
 	if game.GetTile__1(4, 5, 2) != "" {
 		t.Fatal("erased layer tile still present")
 	}
-	game.setTileInfo("tile.png", []float64{0, 0, 1, 0, 1, 1})
+	setTileInfo("tile.png", []float64{0, 0, 1, 0, 1, 1})
 	if !reflect.DeepEqual(manager.collision, []float32{0, 0, 1, 0, 1, 1}) {
 		t.Fatalf("collision points=%v", manager.collision)
 	}
@@ -2144,26 +2165,21 @@ func TestUnloadTilemapClearsStateOnce(t *testing.T) {
 	setupImmediateEngineCalls(t)
 	for _, tt := range []struct {
 		name        string
-		newLoader   bool
+		current     tilemap.Path
 		wantDestroy int
 	}{
-		{"legacy", false, 0},
-		{"native", true, 1},
+		{"legacy", "tilemaps/map1.json", 0},
+		{"empty basename", "tilemaps/.json", 0},
+		{"native", "tilemaps/map1", 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			previousScene, previousParser := pkgengine.SceneMgr, pkgengine.TilemapparserMgr
-			scene := &tilemapUnloadSceneMgr{}
-			parser := &gameTestTilemapparserMgr{}
-			pkgengine.SceneMgr, pkgengine.TilemapparserMgr = scene, parser
-			t.Cleanup(func() { pkgengine.SceneMgr, pkgengine.TilemapparserMgr = previousScene, previousParser })
+			scene, parser := setupTilemapScene(t), setupTilemapParser(t)
 			var game Game
-			game.tilemapMgr.currentMap = "map1"
-			game.tilemapMgr.tilemapDir = "tilemaps/map1"
-			game.tilemapMgr.usesNativeParser = tt.newLoader
+			game.activeTilemap = tt.current
 			game.UnloadTilemap()
 			game.UnloadTilemap()
-			if game.TilemapName() != "" || game.tilemapMgr.tilemapDir != "" || game.tilemapMgr.usesNativeParser || game.tilemapMgr.hasData() {
-				t.Fatalf("unloaded map retained state: %+v", game.tilemapMgr)
+			if game.activeTilemap != "" {
+				t.Fatalf("unloaded map retained state: %+v", game.activeTilemap)
 			}
 			if scene.clearCalls != 1 || parser.destroyCalls != tt.wantDestroy {
 				t.Fatalf("cleanup calls: scene=%d, native=%d; want 1, %d", scene.clearCalls, parser.destroyCalls, tt.wantDestroy)

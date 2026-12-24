@@ -17,51 +17,40 @@
 package spx
 
 import (
+	"fmt"
 	"path"
 
 	"github.com/goplus/spbase/mathf"
-	spxfs "github.com/goplus/spx/v4/fs"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	"github.com/goplus/spx/v4/internal/base/numeric"
 	"github.com/goplus/spx/v4/internal/core/collision"
-	tm "github.com/goplus/spx/v4/internal/core/tilemap"
+	"github.com/goplus/spx/v4/internal/core/tilemap"
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
-// Types.
-type DecoratorJSON = tm.DecoratorJSON
+type DecoratorJSON = tilemap.DecoratorJSON
 
-type tilemapManager struct {
-	g                *Game
-	fs               spxfs.Dir       // filesystem for loading tilemap files
-	mapData          *tm.TscnMapData // Legacy map data.
-	decoratorData    *DecoratorJSON  // Native map decorators.
-	usesNativeParser bool
-	tilemapDir       string // current tilemap directory (e.g., "tilemaps/map1")
-	currentMap       string // current loaded map name (e.g., "map1")
-}
-
-// Dynamic Loading.
-// LoadTilemap dynamically loads a tilemap from the specified path.
-// mapDir can be either:
-//   - A directory path (new format): "tilemaps/map1" -> uses C++ TileMapParser
-//   - A file path (old format): "tilemaps/map1.json" -> uses Go loader
-//
-// The required JSON is read and decoded before unloading the current map.
-// An empty path unloads it without selecting a replacement.
-func (p *Game) LoadTilemap(mapDir string) {
-	loaded, err := tm.Load(p.tilemapMgr.fs, mapDir)
+// LoadTilemap loads a directory map (e.g. "tilemaps/map1") or a legacy JSON file.
+// An empty path unloads the map. A failed read or native replacement leaves it in place.
+func (p *Game) LoadTilemap(mapPath string) {
+	loaded, err := tilemap.Load(p.fs, mapPath)
 	if err != nil {
-		spxlog.Panicf("Failed to load tilemap JSON file %s: %v", mapDir, err)
+		spxlog.Panicf("Failed to load tilemap JSON file %s: %v", mapPath, err)
 	}
-	p.tilemapMgr.unloadMap()
-	p.tilemapMgr.applyLoadedMap(loaded)
-	p.applyTilemap()
+	if err := p.installTilemap(loaded); err != nil {
+		spxlog.Panicf("Failed to load tilemap %s: %v", mapPath, err)
+	}
+	p.applyTilemap(loaded)
 }
 
-// UnloadTilemap unloads the currently loaded tilemap and cleans up resources.
+// UnloadTilemap unloads the active map and its decorators.
 func (p *Game) UnloadTilemap() {
-	p.tilemapMgr.unloadMap()
+	p.setActiveTilemap("")
+}
+
+// TilemapName returns the active map name, or an empty string if no map is loaded.
+func (p *Game) TilemapName() string {
+	return p.activeTilemap.Name()
 }
 
 // Tile Placement.
@@ -98,105 +87,71 @@ func (p *Game) GetTile__1(x, y float64, layerIndex int64) string {
 	return engine.Managers().TilemapMgr.GetTileWithLayer(mathf.NewVec2(x, y), layerIndex)
 }
 
-// TilemapName returns the name of the currently loaded tilemap.
-func (p *Game) TilemapName() string {
-	return p.tilemapMgr.currentMap
+func setTileInfo(texturePath string, collisionPoints []float64) {
+	engine.Managers().TilemapMgr.SetTileWithCollisionInfo(engine.ToAssetPath(texturePath), numeric.ConvertFloatSlice[float32](collisionPoints))
 }
 
-// Engine Bridge.
-func (p *Game) setTileMapLayerIndex(index int64) {
-	engine.Managers().TilemapMgr.SetLayerIndex(index)
-}
-
-func (p *Game) setTileInfo(texturePath string, collisionPoints []float64) {
-	path := engine.ToAssetPath(texturePath)
-	engine.Managers().TilemapMgr.SetTileWithCollisionInfo(path, numeric.ConvertFloatSlice[float32](collisionPoints))
-}
-
-func (p *Game) createStaticSprite(texturePath string, pos mathf.Vec2, rot float64, scale mathf.Vec2, zindex int64, pivot mathf.Vec2, colliderType string, colliderPivot mathf.Vec2, colliderParams []float64) {
-	colliderTypeInt := collision.ParseColliderShapeType(colliderType, 0)
-	engine.Managers().SceneMgr.CreateStaticSprite(engine.ToAssetPath(texturePath), pos, rot, scale, zindex, pivot, colliderTypeInt, colliderPivot, colliderParams)
-}
-
-// Loading.
-func (p *tilemapManager) applyLoadedMap(loaded tm.LoadResult) {
-	p.mapData = loaded.Data
-	p.decoratorData = loaded.DecoratorData
-	p.usesNativeParser = loaded.UseNewLoader
-	p.tilemapDir = loaded.TilemapDir
-	p.currentMap = loaded.CurrentMap
-
-	if p.usesNativeParser {
-		engine.Managers().TilemapparserMgr.LoadTilemap(engine.ToAssetPath(loaded.TilemapPath))
-		if loaded.DecoratorErr != nil {
-			spxlog.Info("Tilemap: no decorator.json found at %s (this is OK if no decorators)", loaded.DecoratorPath)
+// installTilemap selects the map before display setup decides whether to use backdrops.
+func (p *Game) installTilemap(loaded tilemap.LoadResult) error {
+	if loaded.IsNative() {
+		config := loaded.ConfigPath()
+		if !engine.Managers().TilemapparserMgr.ReplaceTilemap(engine.ToAssetPath(config)) {
+			return fmt.Errorf("native tilemap loader rejected %q", config)
 		}
 	}
+	if loaded.DecoratorErr != nil {
+		spxlog.Info("Tilemap: skipping optional decorators: %v", loaded.DecoratorErr)
+	}
+	p.setActiveTilemap(loaded.Path)
+	return nil
 }
 
-// unloadMap unloads the current tilemap and cleans up resources.
-func (p *tilemapManager) unloadMap() {
-	if p.currentMap == "" {
-		return
-	}
-	if p.usesNativeParser {
+func (p *Game) setActiveTilemap(next tilemap.Path) {
+	// ReplaceTilemap retires the old layers when switching to a native map.
+	if p.activeTilemap.IsNative() && !next.IsNative() {
 		engine.Managers().TilemapparserMgr.DestroyAllTilemaps()
 	}
-	engine.Managers().SceneMgr.ClearPureSprites()
-	p.mapData = nil
-	p.decoratorData = nil
-	p.currentMap = ""
-	p.tilemapDir = ""
-	p.usesNativeParser = false
+	if p.activeTilemap != "" {
+		engine.Managers().SceneMgr.ClearPureSprites()
+	}
+	p.activeTilemap = next
 }
 
-func (p *tilemapManager) applyMapContents() {
-	if p.usesNativeParser {
-		if p.decoratorData != nil {
-			p.loadDecoratorNodes(p.decoratorData.Decorators, p.tilemapDir)
-		}
-		return
+// applyTilemap places content after display setup and synchronizes the camera and pen.
+func (p *Game) applyTilemap(loaded tilemap.LoadResult) {
+	if legacy := loaded.Legacy; legacy != nil {
+		legacy.PlaceTiles(setTileInfo, engine.Managers().TilemapMgr.SetLayerIndex, p.PlaceTiles__1)
+		p.updateTilemapBounds(legacy)
 	}
-	if p.mapData == nil {
-		return
+	placeDecorators(loaded.Decorators())
+	if p.camera != nil {
+		p.camera.setLimits()
 	}
-	tm.LoadTilemaps(p.mapData, p.g.setTileInfo, p.g.setTileMapLayerIndex, p.g.PlaceTiles__1)
-	p.loadDecoratorNodes(p.mapData.Decorators, "tilemaps")
-	p.calcWorldSize()
+	p.syncPenCanvasToWorld()
 }
 
-func (p *tilemapManager) loadDecoratorNodes(decorators []tm.DecoratorNode, tilemapDir string) {
+func placeDecorators(dir string, decorators []tilemap.DecoratorNode) {
 	const headingOffset = -90.0
+	managers := engine.Managers()
 	for _, item := range decorators {
-		position := item.Position.ToVec2()
+		texture := engine.ToAssetPath(path.Join(dir, item.Path))
+		size := managers.ResMgr.GetImageSize(texture)
 		pivot := item.Pivot.ToVec2()
-		relativePath := path.Join(tilemapDir, item.Path)
-		assetPath := engine.ToAssetPath(relativePath)
-		texSize := engine.Managers().ResMgr.GetImageSize(assetPath)
 		colliderPivot := item.ColliderPivot.ToVec2().Add(pivot)
-		pivot = pivot.Sub(texSize.Divf(2))
-		p.g.createStaticSprite(relativePath, position, item.Ratation+headingOffset,
-			item.Scale.ToVec2(), int64(item.ZIndex), pivot, item.ColliderType, colliderPivot, item.ColliderParams)
+		managers.SceneMgr.CreateStaticSprite(texture, item.Position.ToVec2(), item.Ratation+headingOffset,
+			item.Scale.ToVec2(), int64(item.ZIndex), pivot.Sub(size.Divf(2)),
+			collision.ParseColliderShapeType(item.ColliderType, 0), colliderPivot, item.ColliderParams)
 	}
 }
 
-// calcWorldSize calculates and updates world size based on actual tile distribution in tilemap.
-func (p *tilemapManager) calcWorldSize() {
-	if p.mapData == nil || len(p.mapData.TileMap.Layers) == 0 {
-		spxlog.Debug("Tilemap: no tilemap data or layers, skipping world size update")
-		return
-	}
-	bounds, ok := tm.CalcWorldBounds(p.mapData)
+func (p *Game) updateTilemapBounds(legacy *tilemap.LegacyMap) {
+	bounds, ok := legacy.WorldBounds()
 	if !ok {
 		spxlog.Debug("Tilemap: no representable tile bounds")
 		return
 	}
-	p.g.displayState.MinWorldX = bounds.MinWorldX
-	p.g.displayState.MinWorldY = bounds.MinWorldY
-	p.g.displayState.WorldWidth = bounds.WorldWidth
-	p.g.displayState.WorldHeight = bounds.WorldHeight
-}
-
-func (p *tilemapManager) hasData() bool {
-	return p.mapData != nil || p.usesNativeParser
+	p.displayState.MinWorldX = bounds.MinWorldX
+	p.displayState.MinWorldY = bounds.MinWorldY
+	p.displayState.WorldWidth = bounds.WorldWidth
+	p.displayState.WorldHeight = bounds.WorldHeight
 }

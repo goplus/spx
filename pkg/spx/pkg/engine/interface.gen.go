@@ -377,6 +377,7 @@ type ITilemapMgr interface {
 
 type ITilemapparserMgr interface {
 	LoadTilemap(json_path string)
+	ReplaceTilemap(json_path string) bool
 	UnloadTilemap(name string)
 	DestroyAllTilemaps()
 	HasTilemap(name string) bool
