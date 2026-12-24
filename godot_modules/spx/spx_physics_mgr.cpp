@@ -185,6 +185,10 @@ static GdInt bounce_boundary(const Rect2 &bounds, const Rect2 &limits) {
 GdInt SpxPhysicsMgr::_query_boundaries(GdObj obj, BoundaryArea area, BoundaryQuery query) {
 	SpxSprite *sprite = spriteMgr->get_sprite(obj);
 	ERR_FAIL_NULL_V_MSG(sprite, 0, "try to get property of a null sprite gid=" + itos(obj));
+	// Empty camera bounds during handoff must not trigger edge collisions.
+	if (!cameraMgr->is_camera_available()) {
+		return 0;
+	}
 	const Rect2 limits = area == BoundaryArea::STAGE ? cameraMgr->get_stage_limits_rect() : cameraMgr->get_global_camera_rect();
 
 	if (is_collision_by_pixel) {

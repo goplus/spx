@@ -35,17 +35,22 @@
 #include "spx_manager.h"
 
 class Camera2D;
+class Node;
 
 class SpxCameraMgr : public SpxManager {
 private:
 	Camera2D *camera = nullptr;
 	bool owns_camera = false;
+	bool camera_available = true;
 
 public:
 	void on_awake() override;
 	void on_destroy() override;
 	void on_reset(int reset_code) override;
-	Camera2D *get_camera() { return camera; }
+	void on_scene_changed(Node *scene);
+	bool is_camera_available() const { return camera_available; }
+	void set_camera_available(bool available) { camera_available = available; }
+	Camera2D *get_camera();
 	Vector2 get_global_mouse_position();
 
 public:

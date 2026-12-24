@@ -45,6 +45,7 @@ private:
 	const String DEFAULT_SAVE_PATH = "user://exported_scene.png";
 	double elapsed = 0.0;
 	ObjectID viewport_to_export;
+	Node *last_current_scene = nullptr;
 
 	void _request_export(SubViewport *viewport);
 	void _cancel_export();
