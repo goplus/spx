@@ -31,17 +31,24 @@
 #include "spx_camera_mgr.h"
 
 #include "scene/2d/camera_2d.h"
+#include "scene/main/scene_tree.h"
 #include "scene/main/window.h"
 
 #include "spx_coordinate.h"
 
 void SpxCameraMgr::on_awake() {
+	camera_available = true;
 	camera = nullptr;
 	owns_camera = false;
-	auto nodes = get_root()->find_children("*", "Camera2D", true, false);
+	Node *current_scene = get_tree()->get_current_scene();
+	TypedArray<Node> nodes;
+	if (current_scene != nullptr) {
+		nodes = current_scene->find_children("*", "Camera2D", true, false);
+	}
 	for (int i = 0; i < nodes.size(); i++) {
-		camera = Object::cast_to<Camera2D>(nodes[i]);
-		if (camera != nullptr) {
+		Camera2D *found_camera = Object::cast_to<Camera2D>(nodes[i]);
+		if (found_camera != nullptr) {
+			camera = found_camera;
 			break;
 		}
 	}
@@ -54,6 +61,33 @@ void SpxCameraMgr::on_awake() {
 	}
 }
 
+void SpxCameraMgr::on_scene_changed(Node *scene) {
+	Camera2D *next_camera = nullptr;
+	if (scene != nullptr) {
+		auto nodes = scene->find_children("*", "Camera2D", true, false);
+		for (int i = 0; i < nodes.size(); i++) {
+			next_camera = Object::cast_to<Camera2D>(nodes[i]);
+			if (next_camera != nullptr) {
+				break;
+			}
+		}
+	}
+
+	if (next_camera) {
+		if (owns_camera && camera != next_camera) {
+			camera->queue_free();
+		}
+		camera = next_camera;
+		owns_camera = false;
+	} else if (!owns_camera) {
+		camera = memnew(Camera2D);
+		camera->set_name("SpxCamera2D");
+		owns_camera = true;
+		get_spx_root()->add_child(camera);
+	}
+	camera_available = true;
+}
+
 void SpxCameraMgr::on_destroy() {
 	if (owns_camera && camera != nullptr) {
 		camera->queue_free();
@@ -63,37 +97,53 @@ void SpxCameraMgr::on_destroy() {
 }
 
 void SpxCameraMgr::on_reset(int reset_code) {
-	if (camera) {
-		camera->set_position(Point2(0.0, 0.0));
+	if (Camera2D *resolved = get_camera()) {
+		resolved->set_position(Point2(0.0, 0.0));
 	}
 }
 
+Camera2D *SpxCameraMgr::get_camera() {
+	return camera_available ? camera : nullptr;
+}
+
 Vector2 SpxCameraMgr::get_global_mouse_position() {
-	return camera->get_global_mouse_position();
+	Camera2D *resolved = get_camera();
+	return resolved && resolved->is_inside_tree() ? resolved->get_global_mouse_position() : Vector2();
 }
 
 GdVec2 SpxCameraMgr::get_camera_position() {
-	return godot_to_spx_vec2(camera->get_position());
+	Camera2D *resolved = get_camera();
+	return resolved != nullptr ? godot_to_spx_vec2(resolved->get_position()) : GdVec2();
 }
 
 void SpxCameraMgr::set_camera_position(GdVec2 position) {
-	camera->set_position(spx_to_godot_vec2(position));
+	if (Camera2D *resolved = get_camera()) {
+		resolved->set_position(spx_to_godot_vec2(position));
+	}
 }
 
 GdVec2 SpxCameraMgr::get_camera_zoom() {
-	return camera->get_zoom();
+	Camera2D *resolved = get_camera();
+	return resolved != nullptr ? resolved->get_zoom() : GdVec2(1.0, 1.0);
 }
 
 void SpxCameraMgr::set_camera_zoom(GdVec2 size) {
-	camera->set_zoom(size);
+	if (Camera2D *resolved = get_camera()) {
+		resolved->set_zoom(size);
+	}
 }
 
 GdRect2 SpxCameraMgr::get_viewport_rect() {
-	return camera->get_viewport_rect();
+	Camera2D *resolved = get_camera();
+	return resolved && resolved->is_inside_tree() ? resolved->get_viewport_rect() : GdRect2();
 }
 
 GdRect2 SpxCameraMgr::get_global_camera_rect() {
-	Viewport *vp = camera->get_viewport();
+	Camera2D *resolved = get_camera();
+	if (!resolved || !resolved->is_inside_tree()) {
+		return GdRect2();
+	}
+	Viewport *vp = resolved->get_viewport();
 	Transform2D screen_to_world = vp->get_canvas_transform().affine_inverse();
 
 	Vector2 vp_size = vp->get_visible_rect().size;
@@ -104,22 +154,27 @@ GdRect2 SpxCameraMgr::get_global_camera_rect() {
 }
 
 GdRect2 SpxCameraMgr::get_stage_limits_rect() {
-	if (!camera) {
+	Camera2D *resolved = get_camera();
+	if (resolved == nullptr) {
 		return Rect2();
 	}
 
-	real_t left = camera->get_limit(SIDE_LEFT);
-	real_t top = camera->get_limit(SIDE_TOP);
-	real_t right = camera->get_limit(SIDE_RIGHT);
-	real_t bottom = camera->get_limit(SIDE_BOTTOM);
+	real_t left = resolved->get_limit(SIDE_LEFT);
+	real_t top = resolved->get_limit(SIDE_TOP);
+	real_t right = resolved->get_limit(SIDE_RIGHT);
+	real_t bottom = resolved->get_limit(SIDE_BOTTOM);
 
 	return Rect2(left, top, right - left, bottom - top);
 }
 
 void SpxCameraMgr::set_camera_limit(GdInt side, GdInt limit) {
-	camera->set_limit((Side)side, limit);
+	if (Camera2D *resolved = get_camera()) {
+		resolved->set_limit((Side)side, limit);
+	}
 }
 
 void SpxCameraMgr::set_camera_smoothing(GdBool enabled) {
-	camera->set_position_smoothing_enabled(enabled);
+	if (Camera2D *resolved = get_camera()) {
+		resolved->set_position_smoothing_enabled(enabled);
+	}
 }

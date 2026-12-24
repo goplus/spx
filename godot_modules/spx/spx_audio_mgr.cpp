@@ -187,7 +187,10 @@ GdInt SpxAudioMgr::play_with_attenuation(GdObj obj, GdString path, GdObj owner_i
 	}
 	Node *audio_owner = nullptr;
 	if (owner_id == -1) {
-		audio_owner = static_cast<Node *>(cameraMgr->get_camera());
+		Camera2D *camera = cameraMgr->get_camera();
+		if (camera != nullptr && camera->is_inside_tree() && !camera->is_queued_for_deletion()) {
+			audio_owner = camera;
+		}
 	} else {
 		audio_owner = static_cast<Node *>(spriteMgr->get_sprite(owner_id));
 	}

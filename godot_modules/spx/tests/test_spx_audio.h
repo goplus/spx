@@ -36,6 +36,7 @@
 #include "../spx_res_mgr.h"
 #include "../spx_camera_mgr.h"
 #include "scene/2d/audio_stream_player_2d.h"
+#include "scene/2d/camera_2d.h"
 #include "scene/main/window.h"
 #include "scene/resources/audio_stream_wav.h"
 #include "servers/audio_server.h"
@@ -319,6 +320,30 @@ TEST_CASE("[SceneTree][SPX] Audio effects preserve playback lifetimes") {
 		CHECK_FALSE(audio->restart(playback));
 		CHECK(player->is_queued_for_deletion());
 		CHECK_FALSE(audio->get_object(object)->has_audio(playback));
+	}
+	SUBCASE("Camera sounds fall back to the audio root when the camera is unavailable") {
+		auto *manager = engine->get_camera();
+		auto *camera = manager->get_camera();
+		REQUIRE(camera);
+		SUBCASE("Scene transition") {
+			manager->set_camera_available(false);
+		}
+		SUBCASE("Detached camera") {
+			root->remove_child(camera);
+		}
+		SUBCASE("Camera queued for deletion") {
+			camera->queue_free();
+		}
+		Node *audio_root = player->get_parent();
+		const int before = audio_root->get_child_count();
+		const GdInt voice = audio->play_with_attenuation(object, "res://spx_paused_audio_test.wav", -1, 0, 100);
+		if (!camera->is_inside_tree()) {
+			root->add_child(camera);
+		}
+		REQUIRE(voice != 0);
+		REQUIRE(audio_root->get_child_count() == before + 1);
+		CHECK(Object::cast_to<AudioStreamPlayer2D>(audio_root->get_child(before)) != nullptr);
+		audio->stop_all();
 	}
 	SUBCASE("Camera-owned sounds follow camera lifetime") {
 		GdInt camera_voice = audio->play_with_attenuation(object, "res://spx_paused_audio_test.wav", -1, 0, 100);

@@ -82,10 +82,12 @@ struct SorterFixture {
 		Camera2D *camera = memnew(Camera2D);
 		camera->set_enabled(false);
 		viewport->add_child(camera);
+		tree->set_current_scene(viewport);
 
 		SpxEngine::register_callbacks(nullptr);
 		SpxEngine::get_singleton()->set_root_node(tree, viewport);
 		SpxEngine::get_singleton()->get_camera()->on_awake();
+		CHECK(SpxEngine::get_singleton()->get_camera()->get_camera() == camera);
 		sorter.reset();
 		sorter.set_mode(LayerSortMode::VERTICAL);
 	}
@@ -95,6 +97,7 @@ struct SorterFixture {
 		sorter.set_mode(LayerSortMode::NONE);
 		SpxEngine::get_singleton()->get_camera()->on_destroy();
 		SpxEngine::shutdown();
+		SceneTree::get_singleton()->set_current_scene(nullptr);
 		memdelete(viewport);
 		Spx::set_debug_mode(debug_mode);
 	}

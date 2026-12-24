@@ -40,6 +40,7 @@
 
 #include "spx_abi.h"
 #include "spx_coordinate.h"
+#include "spx_camera_mgr.h"
 #include "spx_draw_tiles.h"
 #include "spx_engine.h"
 #include "spx_layer_sorter.h"
@@ -86,12 +87,20 @@ void SpxSceneMgr::_clear_pure_sprites() {
 }
 
 void SpxSceneMgr::on_awake() {
+	last_current_scene = get_tree()->get_current_scene();
 	pure_sprite_root = memnew(Node2D);
 	pure_sprite_root->set_name("pure_sprite_root");
 	get_spx_root()->add_child(pure_sprite_root);
 }
 
 void SpxSceneMgr::on_update(float delta) {
+	Node *current_scene = get_tree()->get_current_scene();
+	auto *camera = cameraMgr;
+	// An accepted change/reload has no current scene until Godot flushes it.
+	if (camera->is_camera_available() ? current_scene != last_current_scene : current_scene != nullptr) {
+		last_current_scene = current_scene;
+		camera->on_scene_changed(current_scene);
+	}
 	if (viewport_to_export.is_valid()) {
 		elapsed += delta;
 		if (elapsed >= 1.0) {
@@ -105,6 +114,7 @@ void SpxSceneMgr::on_update(float delta) {
 }
 
 void SpxSceneMgr::on_destroy() {
+	last_current_scene = nullptr;
 	_cancel_export();
 	// Clear pure sprites without recreating the root node (we're destroying)
 	_clear_pure_sprites();
@@ -217,7 +227,13 @@ void SpxSceneMgr::export_scene_as_png(Node *root) {
 }
 
 void SpxSceneMgr::change_scene_to_file(GdString path) {
-	get_tree()->change_scene_to_file(SpxStr(path));
+	auto *camera = cameraMgr;
+	const bool was_available = camera->is_camera_available();
+	camera->set_camera_available(false);
+	const Error result = get_tree()->change_scene_to_file(SpxStr(path));
+	if (result != OK) {
+		camera->set_camera_available(was_available);
+	}
 }
 
 void SpxSceneMgr::destroy_all_sprites() {
@@ -225,11 +241,26 @@ void SpxSceneMgr::destroy_all_sprites() {
 }
 
 GdInt SpxSceneMgr::reload_current_scene() {
-	return get_tree()->reload_current_scene();
+	auto *camera = cameraMgr;
+	const bool was_available = camera->is_camera_available();
+	camera->set_camera_available(false);
+	const Error result = get_tree()->reload_current_scene();
+	if (result != OK) {
+		camera->set_camera_available(was_available);
+	}
+	return result;
 }
 
 void SpxSceneMgr::unload_current_scene() {
+	// Unloading an empty tree does not cancel an already pending change.
+	if (!get_tree()->get_current_scene()) {
+		return;
+	}
+	auto *camera = cameraMgr;
+	camera->set_camera_available(false);
 	get_tree()->unload_current_scene();
+	last_current_scene = get_tree()->get_current_scene();
+	camera->on_scene_changed(last_current_scene);
 }
 
 void SpxSceneMgr::clear_pure_sprites() {
