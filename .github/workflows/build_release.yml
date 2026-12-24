@@ -65,6 +65,7 @@ jobs:
       engine_tag: ${{ steps.runtime.outputs.engine_tag }}
       engine_manifest: ${{ steps.runtime.outputs.engine_manifest }}
       package_platforms: ${{ steps.plan.outputs.package_platforms }}
+      native_targets: ${{ steps.plan.outputs.native_targets }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7
@@ -298,28 +299,13 @@ jobs:
     with:
       engine_artifacts: ${{ needs.plan-release.outputs.runtime_state == 'missing' }}
 
-  package-macos:
-    name: Package macOS
+  package-native:
+    name: Package standalone binaries
     needs: [plan-release, runtime-prerequisites]
-    if: ${{ !cancelled() && needs.runtime-prerequisites.result == 'success' && contains(fromJSON(needs.plan-release.outputs.package_platforms), 'macos') }}
-    uses: ./.github/workflows/package_macos.yml
+    if: ${{ !cancelled() && needs.runtime-prerequisites.result == 'success' && needs.plan-release.outputs.native_targets != '[]' }}
+    uses: ./.github/workflows/package_native.yml
     with:
-      engine_artifacts: ${{ needs.plan-release.outputs.runtime_state == 'missing' }}
-
-  package-windows:
-    name: Package Windows
-    needs: [plan-release, runtime-prerequisites]
-    if: ${{ !cancelled() && needs.runtime-prerequisites.result == 'success' && contains(fromJSON(needs.plan-release.outputs.package_platforms), 'windows') }}
-    uses: ./.github/workflows/package_windows.yml
-    with:
-      engine_artifacts: ${{ needs.plan-release.outputs.runtime_state == 'missing' }}
-
-  package-linux:
-    name: Package Linux
-    needs: [plan-release, runtime-prerequisites]
-    if: ${{ !cancelled() && needs.runtime-prerequisites.result == 'success' && contains(fromJSON(needs.plan-release.outputs.package_platforms), 'linux') }}
-    uses: ./.github/workflows/package_linux.yml
-    with:
+      targets: ${{ needs.plan-release.outputs.native_targets }}
       engine_artifacts: ${{ needs.plan-release.outputs.runtime_state == 'missing' }}
 
   assemble-release:
@@ -328,9 +314,7 @@ jobs:
       - plan-release
       - runtime-prerequisites
       - package-web
-      - package-macos
-      - package-windows
-      - package-linux
+      - package-native
     if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     env:
@@ -346,18 +330,18 @@ jobs:
 
           needs = json.loads(os.environ["NEEDS_JSON"])
 
-          def require_success(job):
+          def require_result(job, expected):
               result = needs.get(job, {}).get("result", "missing")
-              if result != "success":
-                  raise SystemExit(f"{job}: expected success, got {result}")
+              if result != expected:
+                  raise SystemExit(f"{job}: expected {expected}, got {result}")
 
-          require_success("plan-release")
-          require_success("runtime-prerequisites")
+          require_result("plan-release", "success")
+          require_result("runtime-prerequisites", "success")
           platforms = json.loads(os.environ["PACKAGE_PLATFORMS"])
-          if not isinstance(platforms, list):
-              raise SystemExit("Expected a list of package platforms")
-          for platform in platforms:
-              require_success(f"package-{platform}")
+          if not isinstance(platforms, list) or set(platforms) - {"web", "macos", "windows", "linux"}:
+              raise SystemExit("Expected a list of supported package platforms")
+          require_result("package-web", "success" if "web" in platforms else "skipped")
+          require_result("package-native", "success" if set(platforms) - {"web"} else "skipped")
 
       - name: Check out code
         uses: actions/checkout@v7

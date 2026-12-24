@@ -7,12 +7,30 @@ from pathlib import Path
 import string
 import sys
 
-PLATFORM_ASSETS = {
-    "web": ("spx_web.zip", "spx_web_minigame.zip", "spx_web_miniprogram.zip"),
-    "macos": ("spx-standalone-darwin-x64.zip", "spx-standalone-darwin-arm64.zip"),
-    "windows": ("spx-standalone-windows-x64.zip",),
-    "linux": ("spx-standalone-linux-x64.zip",),
-}
+
+def package_targets_and_assets():
+    targets = {}
+    for platform, arch, runner in (
+        ("macos", "x64", "macos-15-intel"),
+        ("macos", "arm64", "macos-15"),
+        ("windows", "x64", "windows-latest"),
+        ("linux", "x64", "ubuntu-latest"),
+    ):
+        # Standalone ZIPs use Go OS names. Godot uses macos and x86_64.
+        package_os = "darwin" if platform == "macos" else platform
+        runtime_arch = "x86_64" if arch == "x64" else arch
+        targets.setdefault(platform, []).append({
+            "platform": package_os, "arch": arch, "runner": runner,
+            "runtime_target": f"{platform}-{runtime_arch}",
+            "artifact_name": f"spx-standalone-{package_os}-{arch}",
+        })
+    assets = {"web": ("spx_web.zip", "spx_web_minigame.zip", "spx_web_miniprogram.zip")}
+    for platform, rows in targets.items():
+        assets[platform] = tuple(row["artifact_name"] + ".zip" for row in rows)
+    return targets, assets
+
+
+NATIVE_TARGETS, PLATFORM_ASSETS = package_targets_and_assets()
 NORMALIZE_PLATFORMS = str.maketrans(string.ascii_uppercase, string.ascii_lowercase, string.whitespace)
 LOCK = Path("internal/release/runtime.lock.json")
 
@@ -54,8 +72,10 @@ def resolve_platforms(env):
 def plan_inputs(env):
     validate_inputs(env)
     platforms = resolve_platforms(env)
+    targets = [target for platform in platforms for target in NATIVE_TARGETS.get(platform, ())]
     with Path(env["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"package_platforms={json.dumps(platforms)}\n")
+        output.write(f"native_targets={json.dumps(targets)}\n")
 
 
 def enforce_runtime_policy(env, development=False):

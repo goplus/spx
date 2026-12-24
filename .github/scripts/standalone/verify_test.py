@@ -110,6 +110,19 @@ exit "$SMOKE_EXIT"
         self.assertFalse(isolated_gopath.exists(), "temporary verification state leaked")
         self.assertTrue((self.original_gopath / "bin/external-runtime").exists())
 
+    def test_windows_path_conversion_failure_stops_before_smoke(self):
+        self.package(self.successful_binary(), "spx.exe")
+        self.write_tool("cygpath", """#!/bin/bash
+if [[ $1 == -w && $2 == */"$FAIL_PATH" ]]; then exit 17; fi
+printf '%s\\n' "$2"
+""")
+        for path in ("gopath", "gopath/bin", "cache"):
+            with self.subTest(path=path):
+                result = self.verify(PLATFORM="windows", RUNNER_OS_CONTEXT="Windows",
+                                     BINARY_DESCRIPTION="PE32+ executable x86-64", FAIL_PATH=path)
+                self.assertEqual(result.returncode, 17, result.stderr + result.stdout)
+                self.assertFalse(self.trace.exists())
+
     def test_binary_without_embedded_runtime_cannot_use_installed_or_sibling_assets(self):
         self.package("""#!/bin/bash
 for directory in "$GOPATH/bin" "$(dirname "$0")"; do
@@ -158,6 +171,18 @@ exit 19
 
 
 class BinaryArchitectureTest(unittest.TestCase):
+    def assert_architecture(self, platform, arch, matches, *, description="Mach-O", archs=""):
+        script = r"""
+source "$1"
+file() { printf '%s\n' "$DESCRIPTION"; }
+lipo() { printf '%s\n' "$ARCHS"; }
+assert_binary_arch binary "$2" "$3"
+"""
+        result = subprocess.run(["bash", "-c", script, "test", str(PLATFORM), platform, arch],
+                                env={**os.environ, "DESCRIPTION": description, "ARCHS": archs},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode == 0, matches, result.stderr)
+
     def test_linux_and_windows_architecture_patterns(self):
         targets = (
             ("linux", "x64", "ELF 64-bit LSB executable, x86-64"),
@@ -166,25 +191,16 @@ class BinaryArchitectureTest(unittest.TestCase):
             ("windows", "x64", "PE32+ executable (console) x86-64"),
             ("windows", "x86", "PE32 executable (console) Intel 80386"),
         )
-        script = 'source "$LIBRARY"\nfile() { printf "%s\\n" "$DESCRIPTION"; }\nassert_binary_arch binary "$PLATFORM" "$ARCH"'
         for platform, arch, expected in targets:
             for description in [*(target[2] for target in targets), "data"]:
                 with self.subTest(platform=platform, arch=arch, description=description):
-                    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
-                        **os.environ, "LIBRARY": str(PLATFORM), "PLATFORM": platform,
-                        "ARCH": arch, "DESCRIPTION": description,
-                    })
-                    self.assertEqual(result.returncode == 0, description == expected, result.stderr)
+                    self.assert_architecture(platform, arch, description == expected, description=description)
 
     def test_macos_requires_the_requested_architecture(self):
-        script = 'source "$LIBRARY"\nfile() { echo Mach-O; }\nlipo() { echo "$ARCHS"; }\nassert_binary_arch binary macos "$ARCH"'
         for arch, archs, success in (("x64", "x86_64", True), ("arm64", "arm64", True),
                                       ("arm64", "x86_64 arm64", True), ("x64", "arm64", False)):
             with self.subTest(arch=arch, archs=archs):
-                result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, env={
-                    **os.environ, "LIBRARY": str(PLATFORM), "ARCH": arch, "ARCHS": archs,
-                })
-                self.assertEqual(result.returncode == 0, success, result.stderr)
+                self.assert_architecture("macos", arch, success, archs=archs)
 
 
 if __name__ == "__main__":

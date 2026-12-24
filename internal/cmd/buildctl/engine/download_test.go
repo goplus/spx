@@ -1043,14 +1043,15 @@ func TestEngineAssetEntryPointsUseLocalReleaseArtifacts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for archive, files := range map[string]map[string]string{
+			archives := map[string]map[string]string{
 				"linux-" + env.arch + ".zip": {
 					"godot.linuxbsd.template_release." + env.arch: "runtime",
 					"godot.linuxbsd.template_debug." + env.arch:   "debug",
 				},
 				"editor-linux-" + env.arch + ".zip": {"godot.linuxbsd.editor." + env.arch: "editor"},
 				release.RuntimeAssetZipName:         {"gdspxrt.pck": "pack", "runtime.gdextension": "extension"},
-			} {
+			}
+			for archive, files := range archives {
 				if operation == "linux pack" && !strings.HasPrefix(archive, "editor-") {
 					continue
 				}
@@ -1060,6 +1061,7 @@ func TestEngineAssetEntryPointsUseLocalReleaseArtifacts(t *testing.T) {
 			}
 			mustWriteFile(t, filepath.Join(assets, "ios.zip"), []byte("ios"))
 			want := map[string]string{}
+			cfg := DownloadConfig{Runtime: true, AssetDir: "assets", SameRunArtifacts: true}
 			switch operation {
 			case "editor":
 				err = PrepareHostEditorAsset(root, "assets")
@@ -1070,7 +1072,8 @@ func TestEngineAssetEntryPointsUseLocalReleaseArtifacts(t *testing.T) {
 				err = Run([]string{"download", "--platform", "ios", "--asset-dir", "assets", "--same-run-artifacts"})
 				want[filepath.Join(env.templateDir, "ios.zip")] = "ios"
 			default:
-				err = DownloadEngineAssets(DownloadConfig{Runtime: true, SkipRuntimePack: operation == "skip runtime pack", AssetDir: "assets", SameRunArtifacts: true}, root)
+				cfg.SkipRuntimePack = operation == "skip runtime pack"
+				err = DownloadEngineAssets(cfg, root)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1089,6 +1092,25 @@ func TestEngineAssetEntryPointsUseLocalReleaseArtifacts(t *testing.T) {
 				want[filepath.Join(env.binDir, "runtime.gdextension")] = "extension"
 			}
 			assertEngineDownloadFiles(t, env, want)
+			if operation != "runtime" {
+				return
+			}
+
+			// A partial artifact download must fail even with a complete prior installation.
+			t.Setenv("SPX_PREPARE_FORCE_REFRESH", "true")
+			for archive, files := range archives {
+				path := filepath.Join(assets, archive)
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+				err := DownloadEngineAssets(cfg, root)
+				if !errors.Is(err, os.ErrNotExist) || !strings.Contains(err.Error(), archive) {
+					t.Fatalf("missing %s: got %v, want local file not found", archive, err)
+				}
+				if err := writeZipFixture(path, files); err != nil {
+					t.Fatal(err)
+				}
+			}
 		})
 	}
 }

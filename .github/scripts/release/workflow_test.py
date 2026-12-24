@@ -9,8 +9,9 @@ import sys
 import tempfile
 import unittest
 
+from plan import NATIVE_TARGETS
 from plan import PLATFORM_ASSETS
-from test_support import (WORKFLOWS, action_steps, job_condition, job_needs,
+from test_support import (WORKFLOWS, action_steps, assert_gate_results, job_condition, job_needs,
                           load_workflow, named_step, run_command, run_shell, step_script,
                           write_executable)
 
@@ -239,17 +240,31 @@ class ReleaseWorkflowTest(unittest.TestCase):
         godot = self.build_jobs["build-engine"]
         self.assertEqual(job_condition(godot), "needs.plan-release.outputs.runtime_state=='missing'&&needs.plan-release.outputs.engine_state=='build'")
         self.assertRegex(godot["uses"], r"^goplus/godot/\.github/workflows/release_builds\.yml@[0-9a-f]{40}$")
-        for platform in ("web", "macos", "windows", "linux"):
-            name = f"package-{platform}"
+        self.assertEqual(self.build_jobs["plan-release"]["outputs"]["native_targets"],
+                         "${{ steps.plan.outputs.native_targets }}")
+        self.assertEqual(self.build_jobs["package-native"]["with"]["targets"],
+                         "${{ needs.plan-release.outputs.native_targets }}")
+        for product, selected in (
+            ("web", "contains(fromJSON(needs.plan-release.outputs.package_platforms),'web')"),
+            ("native", "needs.plan-release.outputs.native_targets!='[]'"),
+        ):
+            name = f"package-{product}"
             dependencies[name] = ("plan-release", "runtime-prerequisites")
-            self.assertEqual(job_condition(self.build_jobs[name]),
-                             "!cancelled()&&needs.runtime-prerequisites.result=='success'&&"
-                             f"contains(fromJSON(needs.plan-release.outputs.package_platforms),'{platform}')")
-            self.assertEqual(self.build_jobs[name]["with"]["engine_artifacts"],
+            job = self.build_jobs[name]
+            self.assertEqual(job["uses"], f"./.github/workflows/package_{product}.yml")
+            self.assertEqual(job_condition(job),
+                             "!cancelled()&&needs.runtime-prerequisites.result=='success'&&" + selected)
+            self.assertEqual(job["with"]["engine_artifacts"],
                              "${{ needs.plan-release.outputs.runtime_state == 'missing' }}")
         self.assertEqual(set(self.build_jobs), set(dependencies))
         for name, needs in dependencies.items():
-            self.assertEqual(job_needs(self.build_jobs[name]), needs, name)
+            actual = list(job_needs(self.build_jobs[name]))
+            if name == "assemble-release":
+                # Compare the matrix with the individual platforms required for assembly.
+                self.assertIn("package-native", actual)
+                actual.remove("package-native")
+                actual.extend(f"package-{platform}" for platform in NATIVE_TARGETS)
+            self.assertCountEqual(actual, needs, name)
 
     def test_engine_reuse_keeps_existing_artifact_names_and_provenance(self):
         job = self.build_jobs["reuse-engine"]
@@ -330,33 +345,27 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(job["env"]["PACKAGE_PLATFORMS"], "${{ needs.plan-release.outputs.package_platforms }}")
         guard = job["steps"][0]
         self.assertNotIn("if", guard)
-        self.assertEqual(guard["shell"], "python")
         self.assertEqual(guard["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})
 
-        def run_guard(needs, platforms):
-            return run_command([sys.executable, "-c", guard["run"]], env={
-                "NEEDS_JSON": json.dumps(needs), "PACKAGE_PLATFORMS": json.dumps(platforms),
-            })
+        for selected, packages in (
+            ((), ()),
+            (("web",), ("package-web",)),
+            (("linux",), ("package-native",)),
+            (("web", "macos"), ("package-web", "package-native")),
+            (tuple(PLATFORM_ASSETS), ("package-web", "package-native")),
+        ):
+            required = ("plan-release", "runtime-prerequisites", *packages)
+            expected = {name: "success" if name in required else "skipped" for name in job_needs(job)}
+            assert_gate_results(self, guard, expected, PACKAGE_PLATFORMS=json.dumps(selected))
 
-        platforms = ("web", "macos", "windows", "linux")
-        for selected in ((), ("linux",), platforms):
-            required = ("plan-release", "runtime-prerequisites", *(f"package-{p}" for p in selected))
-            needs = {name: {"result": "success" if name in required else "skipped"} for name in job_needs(job)}
-            self.assertEqual(run_guard(needs, selected).returncode, 0)
-            for name, result in itertools.product(required, ("failure", "skipped", "cancelled", None)):
-                with self.subTest(selected=selected, job=name, result=result):
-                    failed = needs.copy()
-                    if result is None:
-                        del failed[name]
-                    else:
-                        failed[name] = {"result": result}
-                    completed = run_guard(failed, selected)
-                    self.assertNotEqual(completed.returncode, 0)
-                    self.assertIn(name, completed.stderr)
+        all_passed = {name: {"result": "success"} for name in job_needs(job)}
         for invalid in (None, {}, ["unknown"]):
             with self.subTest(platforms=invalid):
-                result = run_guard({name: {"result": "success"} for name in job_needs(job)}, invalid)
+                result = run_command([sys.executable, "-c", guard["run"]], env={
+                    "NEEDS_JSON": json.dumps(all_passed), "PACKAGE_PLATFORMS": json.dumps(invalid),
+                })
                 self.assertNotEqual(result.returncode, 0)
+                self.assertIn("supported package platforms", result.stderr)
 
     def test_release_gate_is_operation_aware_and_fail_closed(self):
         gate = self.jobs["release-gate"]
@@ -386,28 +395,68 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
 
 class StandaloneWorkflowTest(unittest.TestCase):
-    def test_windows_verifier_uses_msys2_and_keeps_toolchain_on_path(self):
-        job = load_workflow(WORKFLOWS / "package_windows.yml")["jobs"]["package-windows"]
-        setup, = action_steps(job, "msys2/setup-msys2")
-        package, = action_steps(job, "./.github/actions/package-standalone")
-        self.assertLess(job["steps"].index(setup), job["steps"].index(package))
-        action = load_workflow(WORKFLOWS.parent / "actions/package-standalone/action.yml")
-        verify = named_step(action["runs"], "Verify standalone release package")
-        self.assertEqual(verify["shell"], "${{ runner.os == 'Windows' && 'msys2 {0}' || 'bash' }}")
-        self.assertEqual(setup["with"]["path-type"], "inherit")
-        self.assertTrue({"unzip", "file"}.issubset(setup["with"]["install"].split()))
+    @classmethod
+    def setUpClass(cls):
+        cls.workflow = load_workflow(WORKFLOWS / "package_native.yml")
+        cls.job = cls.workflow["jobs"]["package-native"]
 
-    def test_platform_jobs_keep_their_native_boundaries(self):
-        for platform, target in (("linux", "linux"), ("macos", "darwin"), ("windows", "windows")):
-            job = load_workflow(WORKFLOWS / f"package_{platform}.yml")["jobs"][f"package-{platform}"]
-            action, = action_steps(job, "./.github/actions/package-standalone")
-            self.assertEqual(action["with"]["platform"], target)
-            self.assertIn("engine-asset-dir", action["with"])
-            self.assertIn("artifact-name", action["with"])
-            if platform == "macos":
-                self.assertEqual({row["arch_name"] for row in job["strategy"]["matrix"]["include"]}, {"x64", "arm64"})
-            else:
-                self.assertNotIn("strategy", job)
+    def test_native_matrix_uses_the_plan_and_isolates_failures(self):
+        self.assertNotIn("permissions", self.workflow)
+        self.assertNotIn("permissions", self.job)
+        self.assertEqual(self.job["strategy"], {
+            "fail-fast": "false", "matrix": {"include": "${{ fromJSON(inputs.targets) }}"},
+        })
+        self.assertEqual(self.job["runs-on"], "${{ matrix.runner }}")
+
+    def test_native_packaging_step_order_and_commands(self):
+        steps = self.job["steps"]
+        verify_script = "bash .github/scripts/standalone/verify.sh"
+        self.assertEqual([step["uses"].split("@")[0] if "uses" in step else step["run"] for step in steps], [
+            "actions/checkout", *(["actions/download-artifact"] * 4),
+            "./.github/actions/install-linux-dependencies", "msys2/setup-msys2",
+            "./.github/actions/setup-toolchain", "./.github/actions/setup-buildctl",
+            "bash .github/scripts/standalone/prepare.sh",
+            'go run ./.github/cmd/package-standalone --binary "$SPX_EXECUTABLE" --output "$PACKAGE_FILE"',
+            verify_script, verify_script, "actions/upload-artifact",
+        ])
+        checkout, *_, prepare, package, verify, windows, upload = steps
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        for step in (prepare, package, upload):
+            self.assertNotIn("if", step)
+        self.assertEqual((prepare["shell"], package["shell"]), ("bash", "bash"))
+        self.assertNotIn("ENGINE_ASSET_DIR", prepare["env"])
+        self.assertEqual(package["env"]["SPX_EXECUTABLE"], "${{ steps.prepare.outputs.spx-bin }}")
+        self.assertEqual((job_condition(verify), verify["shell"]), ("matrix.platform!='windows'", "bash"))
+        self.assertEqual((job_condition(windows), windows["shell"]), ("matrix.platform=='windows'", "msys2 {0}"))
+        self.assertEqual(windows["env"], verify["env"])
+        self.assertEqual(verify["env"]["PLATFORM"], "${{ matrix.platform }}")
+        self.assertEqual(verify["env"]["PACKAGE_ARCH"], "${{ matrix.arch }}")
+        self.assertEqual(self.job["env"]["PACKAGE_FILE"], "${{ matrix.artifact_name }}.zip")
+        self.assertEqual(upload["with"]["name"], "${{ matrix.artifact_name }}")
+        self.assertEqual(upload["with"]["path"], "${{ env.PACKAGE_FILE }}")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+
+    def test_current_run_downloads_only_the_target_assets(self):
+        self.assertEqual(self.job["env"]["ENGINE_ASSET_DIR"], "${{ inputs.engine_artifacts && 'runtime-assets' || '' }}")
+        downloads = action_steps(self.job, "actions/download-artifact")
+        self.assertEqual({step["with"]["name"]: job_condition(step) for step in downloads}, {
+            "runtime-editor-${{ matrix.runtime_target }}": "inputs.engine_artifacts",
+            "runtime-${{ matrix.runtime_target }}": "inputs.engine_artifacts",
+            "runtime-spx-assets": "inputs.engine_artifacts",
+            "runtime-macos-universal": "inputs.engine_artifacts&&matrix.platform=='darwin'",
+        })
+        for step in downloads:
+            self.assertEqual(step["with"]["path"], "${{ env.ENGINE_ASSET_DIR }}")
+            self.assertNotIn("continue-on-error", step)
+
+    def test_os_dependencies(self):
+        linux, = action_steps(self.job, "./.github/actions/install-linux-dependencies")
+        self.assertEqual(job_condition(linux), "matrix.platform=='linux'")
+        self.assertEqual(linux["with"]["profile"], "native")
+        setup, = action_steps(self.job, "msys2/setup-msys2")
+        self.assertEqual(job_condition(setup), "matrix.platform=='windows'")
+        self.assertEqual(setup["with"]["path-type"], "inherit")
+        self.assertTrue({"unzip", "file", "mingw-w64-x86_64-toolchain"}.issubset(setup["with"]["install"].split()))
 
 
 if __name__ == "__main__":

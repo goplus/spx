@@ -1,0 +1,123 @@
+name: Package standalone binaries
+
+on:
+  workflow_call:
+    inputs:
+      targets:
+        description: Native matrix rows selected by the release plan
+        required: true
+        type: string
+      engine_artifacts:
+        description: Use Godot engine artifacts produced by the current workflow run
+        default: false
+        type: boolean
+
+jobs:
+  package-native:
+    name: Package standalone binary (${{ matrix.platform }}/${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.targets) }}
+    env:
+      ENGINE_ASSET_DIR: ${{ inputs.engine_artifacts && 'runtime-assets' || '' }}
+      PACKAGE_FILE: ${{ matrix.artifact_name }}.zip
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download current-run editor
+        if: inputs.engine_artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: runtime-editor-${{ matrix.runtime_target }}
+          path: ${{ env.ENGINE_ASSET_DIR }}
+
+      - name: Download current-run native template
+        if: inputs.engine_artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: runtime-${{ matrix.runtime_target }}
+          path: ${{ env.ENGINE_ASSET_DIR }}
+
+      - name: Download current-run runtime pack
+        if: inputs.engine_artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: runtime-spx-assets
+          path: ${{ env.ENGINE_ASSET_DIR }}
+
+      - name: Download current-run universal macOS template
+        if: inputs.engine_artifacts && matrix.platform == 'darwin'
+        uses: actions/download-artifact@v8
+        with:
+          name: runtime-macos-universal
+          path: ${{ env.ENGINE_ASSET_DIR }}
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'linux'
+        uses: ./.github/actions/install-linux-dependencies
+        timeout-minutes: 20
+        with:
+          profile: native
+
+      - name: Set up MSYS2
+        if: matrix.platform == 'windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          # Keep Go and XGo on PATH for the standalone smoke test.
+          path-type: inherit
+          install: base-devel mingw-w64-x86_64-toolchain unzip file bash
+
+      - name: Set up toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          xgo: 'true'
+
+      - name: Build local buildctl
+        id: buildctl
+        uses: ./.github/actions/setup-buildctl
+
+      - name: Prepare standalone release
+        id: prepare
+        shell: bash
+        env:
+          BUILDCTL: ${{ steps.buildctl.outputs.path }}
+        run: bash .github/scripts/standalone/prepare.sh
+
+      - name: Package standalone release
+        shell: bash
+        env:
+          GOWORK: 'off'
+          SPX_EXECUTABLE: ${{ steps.prepare.outputs.spx-bin }}
+        run: go run ./.github/cmd/package-standalone --binary "$SPX_EXECUTABLE" --output "$PACKAGE_FILE"
+
+      - name: Verify standalone release package
+        if: matrix.platform != 'windows'
+        shell: bash
+        env: &verify-env
+          GOWORK: 'off'
+          PLATFORM: ${{ matrix.platform }}
+          PACKAGE_ARCH: ${{ matrix.arch }}
+          RUNNER_OS_CONTEXT: ${{ runner.os }}
+          RUNNER_ARCH_CONTEXT: ${{ runner.arch }}
+        run: bash .github/scripts/standalone/verify.sh
+
+      - name: Verify standalone release package on Windows
+        if: matrix.platform == 'windows'
+        # unzip and file are installed in MSYS2, outside Git Bash's PATH.
+        shell: msys2 {0}
+        env: *verify-env
+        run: bash .github/scripts/standalone/verify.sh
+
+      - name: Upload standalone release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ env.PACKAGE_FILE }}
+          if-no-files-found: error
+          retention-days: 14

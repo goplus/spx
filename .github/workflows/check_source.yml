@@ -35,9 +35,11 @@ jobs:
       - name: Check shell scripts
         shell: bash
         run: |
-          while IFS= read -r -d '' script; do
-            bash -n "$script"
-          done < <(find .github/actions .github/scripts -name '*.sh' -type f -print0)
+          find .github/actions .github/scripts -name '*.sh' -type f -print0 |
+            while IFS= read -r -d '' script; do
+              bash -n "$script"
+              shellcheck -x -P SCRIPTDIR "$script"
+            done
           bash -n cmd/spx/install.sh
 
       - name: Set up Node.js for Web bridge tests
