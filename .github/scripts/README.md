@@ -57,6 +57,10 @@ or in Go commands. Actions contain no separate script implementations.
 `install-linux-dependencies` supports `web` and `native` builds and a `multilib`
 profile for 32-bit binding tests. All profiles share the same retries and timeouts.
 
+Godot integration and source checks use the same event commit. Once runtime
+resolution selects the module, its input job checks out only the lock and
+`runtime/build_contract.py`. The CI gate waits for both checks.
+
 Workflow filenames and job IDs use the operation and its subject. Display names
 describe the actual work. Keep `release.yml` stable for npm Trusted Publishing;
 artifact names and concurrency keys are interfaces, so update every producer and
