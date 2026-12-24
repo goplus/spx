@@ -98,9 +98,10 @@ jobs:
         run: bash .github/scripts/ci/test_go_coverage.sh native
 
       - name: Set up 32-bit native test dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --no-install-recommends -y gcc-multilib
+        uses: ./.github/actions/install-linux-dependencies
+        timeout-minutes: 20
+        with:
+          profile: multilib
 
       - name: Test 32-bit native binding
         env:

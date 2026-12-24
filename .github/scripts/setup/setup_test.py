@@ -146,9 +146,12 @@ with open(os.environ["TRACE"], "a") as stream:
 ''')
 
     def test_profiles_preserve_package_order_and_installation_options(self):
+        build_packages = ["gcc", "libgl1-mesa-dev", "libegl1-mesa-dev", "libgles2-mesa-dev",
+                          "libx11-dev", "xorg-dev", "libasound2-dev", "libopenal-dev"]
         for profile, expected in (
-            ("web", ["gcc", "libgl1-mesa-dev", "libegl1-mesa-dev", "libgles2-mesa-dev", "libx11-dev", "xorg-dev", "libasound2-dev", "libopenal-dev", "binaryen", "brotli", "unzip"]),
-            ("native", ["gcc", "libgl1-mesa-dev", "libegl1-mesa-dev", "libgles2-mesa-dev", "libx11-dev", "xorg-dev", "libasound2-dev", "libopenal-dev", "unzip"]),
+            ("web", [*build_packages, "binaryen", "brotli", "unzip"]),
+            ("native", [*build_packages, "unzip"]),
+            ("multilib", ["--no-install-recommends", "gcc-multilib"]),
         ):
             with self.subTest(profile=profile):
                 self.trace.write_text("")
@@ -199,7 +202,7 @@ with open(os.environ["TRACE"], "a") as stream:
         for path, step in callers:
             with self.subTest(workflow=path.name):
                 self.assertEqual(set(step["with"]), {"profile"})
-                self.assertIn(step["with"]["profile"], ("web", "native"))
+                self.assertIn(step["with"]["profile"], ("web", "native", "multilib"))
 
 
 class ProductActionsTest(ActionScriptTest):
