@@ -111,8 +111,7 @@ class ToolchainSetupTest(unittest.TestCase):
     def test_workflow_jobs_request_their_toolchain(self):
         for workflow, xgo, names in (
             ("ci.yml", "false", ("resolve-runtime",)),
-            ("build_release.yml", "false", ("plan-release", "reuse-engine", "assemble-release")),
-            ("build_runtime_pack.yml", "false", ("build-runtime-pack",)),
+            ("build_release.yml", "false", ("plan-release", "reuse-engine", "runtime-prerequisites", "assemble-release")),
             ("release.yml", "false", ("publish-runtime", "validate-dev-npm")),
             ("build_go.yml", "true", ("build-go",)),
             ("check_source.yml", "true", ("check-source",)),

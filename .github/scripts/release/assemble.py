@@ -6,18 +6,14 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
+from subprocess import CalledProcessError, run
 import sys
 
 from download import download_release
-from plan import PLATFORM_ASSETS
+from plan import PLATFORM_ASSETS, require_runtime_source
 
 LOCK = Path("internal/release/runtime.lock.json")
-MANIFEST_COMMAND = ("go", "run", "./.github/cmd/runtime-manifest")
-
-
-def run(*arguments, cwd=None):
-    subprocess.run(arguments, cwd=cwd, check=True)
+MANIFEST_COMMAND = ("go", "run", "./.github/cmd/runtime-manifest", "--lock", str(LOCK))
 
 
 def file_digest(path):
@@ -48,27 +44,24 @@ def copy_assets(files, names, directory, label):
         shutil.copyfile(files.pop(name), directory / name)
 
 
-def verify_runtime(directory, manifest):
-    run(*MANIFEST_COMMAND, "--lock", str(LOCK), "--verify-manifest", str(directory / manifest),
-        "--asset-directory", str(directory))
-
-
-def generate_runtime_manifest(directory, names, env, engine_manifest=None):
-    manifest = directory / env["RUNTIME_MANIFEST"]
+def generate_runtime_manifest(directory, manifest_name, assets, engine_manifest):
+    manifest = directory / manifest_name
     checksums = directory / "SHA256SUMS"
-    arguments = [*MANIFEST_COMMAND, "--lock", str(LOCK), "--revision", "HEAD", "--output", str(manifest),
-                 "--checksums", str(checksums)]
+    arguments = [*MANIFEST_COMMAND, "--revision", "HEAD", "--output", str(manifest), "--checksums", str(checksums)]
     if engine_manifest is not None:
         arguments.extend(("--engine-manifest", str(engine_manifest)))
-    for name in names:
+    for name in assets:
         arguments.extend(("--asset", f"{name}={directory / name}"))
-    run(*arguments)
+    run(arguments, check=True)
     entries = checksums.read_text().splitlines()
     entries.append(f"{file_digest(manifest)}  {manifest.name}")
     checksums.write_text("\n".join(sorted(entries, key=lambda line: line[66:])) + "\n")
 
 
-def require_runtime_files(directory, expected):
+def verify_runtime(directory, manifest_name, assets):
+    run((*MANIFEST_COMMAND, "--verify-manifest", str(directory / manifest_name),
+         "--asset-directory", str(directory)), check=True)
+    expected = {*assets, manifest_name, "SHA256SUMS"}
     actual = {path.name for path in directory.iterdir() if path.is_file() and not path.is_symlink()}
     unexpected = actual - expected
     if unexpected:
@@ -79,38 +72,33 @@ def require_runtime_files(directory, expected):
 
 
 def assemble(env):
-    state = env["RUNTIME_STATE"]
-    if state not in ("ready", "missing"):
-        raise ValueError(f"Invalid runtime release state: {state}")
+    source = require_runtime_source(env["RUNTIME_SOURCE"])
+    published = source == "published"
     artifacts, runtime, product = Path("artifacts"), Path("dist/runtime"), Path("dist/product")
     for directory in (artifacts, runtime, product):
         directory.mkdir(parents=True, exist_ok=True)
     files = collect_artifacts(artifacts)
-    if not files and state == "missing":
+    if not files and not published:
         raise ValueError("No build artifacts were downloaded")
-    required_assets = json.loads(LOCK.read_text())["required_assets"]
-    manifest = env["RUNTIME_MANIFEST"]
-    if state == "ready":
-        download_release(env["RUNTIME_TAG"], env["REPOSITORY"], runtime)
-        run("sha256sum", "-c", "SHA256SUMS", cwd=runtime)
-        verify_runtime(runtime, manifest)
-    else:
-        copy_assets(files, required_assets, runtime, "locked runtime asset")
-
     engine_manifest = files.pop("engine-source-manifest.json", None)
-    if (env.get("ENGINE_STATE") == "reuse") != (engine_manifest is not None):
+    if (source == "reuse-engine") != (engine_manifest is not None):
         raise ValueError("Engine source provenance does not match the selected build plan")
-    if state == "ready" and engine_manifest is not None:
-        raise ValueError("Published runtime reuse must not contain copied engine provenance")
 
+    required_assets = json.loads(LOCK.read_text())["required_assets"]
+    if not published:
+        copy_assets(files, required_assets, runtime, "locked runtime asset")
     product_assets = [name for platform in json.loads(env["PACKAGE_PLATFORMS"]) for name in PLATFORM_ASSETS[platform]]
     copy_assets(files, product_assets, product, "selected SPX product asset")
     if files:
         raise ValueError(f"Unexpected build artifact: {', '.join(sorted(files))}")
-    if state == "missing":
-        generate_runtime_manifest(runtime, required_assets, env, engine_manifest)
-        verify_runtime(runtime, manifest)
-    require_runtime_files(runtime, {*required_assets, manifest, "SHA256SUMS"})
+
+    manifest_name = env["RUNTIME_MANIFEST"]
+    if published:
+        download_release(env["RUNTIME_TAG"], env["REPOSITORY"], runtime)
+        run(("sha256sum", "-c", "SHA256SUMS"), cwd=runtime, check=True)
+    else:
+        generate_runtime_manifest(runtime, manifest_name, required_assets, engine_manifest)
+    verify_runtime(runtime, manifest_name, required_assets)
     if product_assets:
         entries = [f"{file_digest(product / name)}  {name}\n" for name in sorted(product_assets)]
         (product / "SHA256SUMS").write_text("".join(entries))
@@ -126,6 +114,6 @@ def assemble(env):
 if __name__ == "__main__":
     try:
         assemble(os.environ)
-    except (KeyError, OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (KeyError, OSError, ValueError, CalledProcessError) as error:
         print(f"[error] {error}", file=sys.stderr)
         sys.exit(1)
