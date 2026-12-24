@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 
+import itertools
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from zipfile import ZipFile
 
-from test_support import (SCRIPTS, WORKFLOWS, action_steps, job_condition, job_needs,
+import runtime_policy
+from test_support import (REPO_ROOT, SCRIPTS, WORKFLOWS, action_steps, job_condition, job_needs, write_executable,
                         load_workflow, named_step, run_command, run_shell,
                         step_script)
 
@@ -283,143 +287,198 @@ class ProductBuildWorkflowTest(unittest.TestCase):
 
 
 class CIWorkflowTest(unittest.TestCase):
+    required = dict.fromkeys(("check-source", "build-go", "resolve-runtime"), "success")
+    expected_paths = {
+        "published": {**required, "test-godot-module": "skipped",
+                      "build-web-from-release": "success", "build-web-from-module": "skipped"},
+        "module": {**required, "test-godot-module": "success",
+                   "build-web-from-release": "skipped", "build-web-from-module": "success"},
+    }
+
     @classmethod
     def setUpClass(cls):
         cls.jobs = load_workflow(CI_WORKFLOW_PATH)["jobs"]
+        web = load_workflow(WEB_BUILD_WORKFLOW_PATH)
+        cls.web_inputs = web["on"]["workflow_call"]["inputs"]
+        cls.web_job = web["jobs"]["build-web"]
+        cls.candidate, = (s for s in cls.web_job["steps"] if s.get("id") == "release")
 
     def test_spxbench_candidate_is_uploaded_for_all_prs_to_canonical_dev(self):
-        build = self.jobs["build-web"]
-        candidate = job_condition({"if": build["with"]["upload_candidate"]})
-        self.assertCountEqual(candidate.split("&&"), [
-            "github.repository=='goplus/spx'", "github.event_name=='pull_request'", "github.base_ref=='dev'",
-        ])
-        self.assertEqual(set(build["with"]), {"upload_candidate", "engine_artifacts"})
+        for name, use_artifacts in (("build-web-from-release", "false"), ("build-web-from-module", "true")):
+            build = self.jobs[name]
+            self.assertEqual(build["with"].get("engine_artifacts", "false"), use_artifacts)
+            self.assertEqual(build["uses"], "./.github/workflows/build_web.yml")
+            candidate = job_condition({"if": build["with"]["upload_candidate"]})
+            self.assertCountEqual(candidate.split("&&"), [
+                "github.repository=='goplus/spx'", "github.event_name=='pull_request'", "github.base_ref=='dev'",
+            ])
+            self.assertNotIn("secrets", build)
+            self.assertNotIn("permissions", build)
         self.assertNotIn("run-spxbench-suite", self.jobs)
-        self.assertNotIn("secrets", build)
-        self.assertNotIn("permissions", build)
 
     def test_ci_provides_the_normal_web_candidate_and_its_spx_version(self):
-        workflow = load_workflow(WEB_BUILD_WORKFLOW_PATH)
-        interface = workflow["on"]["workflow_call"]
-        self.assertEqual(set(interface["inputs"]), {"upload_candidate", "engine_artifacts"})
-        for name in interface["inputs"]:
-            self.assertEqual(interface["inputs"][name]["type"], "boolean")
-            self.assertEqual(interface["inputs"][name]["default"], "false")
-        job = workflow["jobs"]["build-web"]
+        self.assertEqual(set(self.web_inputs), {"upload_candidate", "engine_artifacts"})
+        for spec in self.web_inputs.values():
+            self.assertEqual(spec["type"], "boolean")
+            self.assertEqual(spec["default"], "false")
+        job = self.web_job
         build, = action_steps(job, "./.github/actions/build-web-bundle")
         upload, = action_steps(job, "actions/upload-artifact")
         self.assertNotIn("if", build)
         self.assertNotIn("make build-", str(job))
-        verify = named_step(job, "Verify candidate Web archive")
-        self.assertEqual(verify["run"], "unzip -t spx_web.zip")
-        self.assertEqual(job_condition(verify), "inputs.upload_candidate")
-        self.assertLess(job["steps"].index(build), job["steps"].index(verify))
-        self.assertLess(job["steps"].index(verify), job["steps"].index(upload))
-        self.assertEqual(job_condition(upload), "inputs.upload_candidate")
-        self.assertEqual(upload["with"]["name"],
-                         "spxbench-pr-${{ github.event.pull_request.number }}-${{ github.sha }}-${{ steps.release.outputs.version }}")
-        self.assertEqual(upload["with"]["path"], "spx_web.zip")
-        self.assertEqual(upload["with"]["if-no-files-found"], "error")
-        self.assertEqual(upload["with"]["retention-days"], "7")
-        self.assertEqual(upload["with"]["overwrite"], "true")
-        version = named_step(job, "Read candidate version")
-        self.assertEqual(version["run"], 'go run ./.github/cmd/runtime-version --github-output "$GITHUB_OUTPUT"')
-        self.assertEqual(job_condition(version), "inputs.upload_candidate")
-        self.assertLess(job["steps"].index(version), job["steps"].index(upload))
-        self.assertEqual(version["id"], "release")
+        for step in (self.candidate, upload):
+            self.assertEqual(job_condition(step), "inputs.upload_candidate")
+        steps = job["steps"]
+        self.assertTrue(steps.index(build) < steps.index(self.candidate) < steps.index(upload))
+        self.assertEqual(upload["with"], {
+            "name": "spxbench-pr-${{ github.event.pull_request.number }}-${{ github.sha }}-${{ steps.release.outputs.version }}",
+            "path": "spx_web.zip", "if-no-files-found": "error", "retention-days": "7", "overwrite": "true",
+        })
 
     def test_web_bundle_reuses_source_integration_assets(self):
-        build = self.jobs["build-web"]
-        self.assertCountEqual(job_needs(build), ("check-source", "resolve-runtime", "test-godot-module"))
-        self.assertEqual(build["with"]["engine_artifacts"], "${{ needs.test-godot-module.result == 'success' }}")
         module = load_workflow(MODULE_WORKFLOW_PATH)["jobs"]["test-module"]
         self.assertEqual(module["with"]["export_web_assets"], "true")
-        web = load_workflow(WEB_BUILD_WORKFLOW_PATH)["jobs"]["build-web"]
+        web = self.web_job
         bundle, = action_steps(web, "./.github/actions/build-web-bundle")
         downloads = action_steps(web, "actions/download-artifact")
         self.assertEqual([step["with"]["name"] for step in downloads],
                          ["spx-module-editor-linux-x86_64", "spx-module-web"])
+        self.assertEqual(web["env"]["ENGINE_ASSET_DIR"], "${{ inputs.engine_artifacts && 'runtime-assets' || '' }}")
+        self.assertEqual(bundle["with"]["engine-asset-dir"], "${{ env.ENGINE_ASSET_DIR }}")
         for step in downloads:
             self.assertEqual(job_condition(step), "inputs.engine_artifacts")
-            self.assertEqual(step["with"]["path"], "runtime-assets")
+            self.assertEqual(step["with"]["path"], bundle["with"]["engine-asset-dir"])
             self.assertLess(web["steps"].index(step), web["steps"].index(bundle))
-        self.assertEqual(bundle["with"]["engine-asset-dir"], "${{ inputs.engine_artifacts && 'runtime-assets' || '' }}")
 
-    def test_ci_selects_current_build_for_an_incompatible_runtime(self):
-        resolution = step_script(self.jobs["resolve-runtime"], "Resolve runtime release")
-        self.assertIn("go run ./.github/cmd/runtime-resolution", resolution)
-        self.assertIn('--github-output "$GITHUB_OUTPUT"', resolution)
+    def test_only_valid_web_archives_get_a_candidate_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "outputs"
+            archive = root / "spx_web.zip"
+            write_executable(root / "go", """#!/bin/sh
+[ "$*" = "run ./.github/cmd/runtime-version --github-output $GITHUB_OUTPUT" ] || exit 2
+echo version=1.2.3 >> "$GITHUB_OUTPUT"
+""")
+            env = {"PATH": f"{root}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(output)}
+            for case in ("missing", "corrupt", "valid"):
+                with self.subTest(archive=case):
+                    if case == "corrupt":
+                        archive.write_bytes(b"truncated")
+                    elif case == "valid":
+                        with ZipFile(archive, "w") as bundle:
+                            bundle.writestr("spx.wasm", b"fixture")
+                    result = run_shell(self.candidate["run"], cwd=root, env=env)
+                    self.assertEqual(result.returncode == 0, case == "valid", result.stderr)
+                    self.assertEqual(output.exists(), case == "valid")
+            self.assertEqual(output.read_text(), "version=1.2.3\n")
 
-        self.assertEqual(
-            job_condition(self.jobs["test-godot-module"]),
-            "needs.resolve-runtime.outputs.runtime_state=='missing'||"
-            "needs.resolve-runtime.outputs.runtime_state=='incompatible'",
-        )
-        self.assertEqual(
-            job_condition(self.jobs["build-web"]),
-            "!cancelled()&&needs.check-source.result=='success'&&needs.resolve-runtime.result=='success'&&"
-            "(needs.resolve-runtime.outputs.runtime_state=='ready'||needs.test-godot-module.result=='success')",
-        )
+    def test_web_builds_follow_the_selected_runtime(self):
+        published = self.jobs["build-web-from-release"]
+        self.assertEqual(job_needs(published), ("resolve-runtime",))
+        self.assertEqual(job_condition(published), "needs.resolve-runtime.outputs.runtime_source=='published'")
+        module = self.jobs["test-godot-module"]
+        self.assertIn("resolve-runtime", job_needs(module))
+        self.assertEqual(job_condition(module), "needs.resolve-runtime.outputs.runtime_source=='module'")
+        self.assertEqual(job_needs(self.jobs["build-web-from-module"]), ("test-godot-module",))
+        self.assertNotIn("if", self.jobs["build-web-from-module"])
 
-        job = self.jobs["ci-gate"]
-        checkouts = action_steps(job, "actions/checkout")
-        self.assertEqual(len(checkouts), 1)
-        self.assertEqual(checkouts[0]["with"]["persist-credentials"], "false")
-        step = named_step(job, "Verify required CI path passed")
-        self.assertLess(job["steps"].index(checkouts[0]), job["steps"].index(step))
-        self.assertEqual(step["run"], "python3 .github/scripts/ci/check_results.py")
-        result_jobs = ("check-source", "build-go", "resolve-runtime", "test-godot-module", "build-web")
-        self.assertEqual(job_condition(job), "!cancelled()")
-        self.assertCountEqual(job_needs(job), result_jobs)
+    def test_runtime_resolution_selects_one_web_source(self):
+        resolver = self.jobs["resolve-runtime"]
+        steps = resolver["steps"]
+        check, = (s for s in steps if s.get("run") == "python3 .github/scripts/runtime/lock_snapshot.py check")
+        runtime, = (s for s in steps if s.get("id") == "runtime")
+        step, = (s for s in steps if s.get("id") == "source")
+        self.assertEqual(runtime["run"], 'go run ./.github/cmd/runtime-resolution --github-output "$GITHUB_OUTPUT"')
+        self.assertLess(steps.index(check), steps.index(runtime))
+        self.assertLess(steps.index(runtime), steps.index(step))
+        self.assertEqual(step["env"], {
+            "RUNTIME_STATE": "${{ steps.runtime.outputs.runtime_state }}",
+            "RUNTIME_REASON": "${{ steps.runtime.outputs.runtime_reason }}",
+        })
+        self.assertEqual(resolver["outputs"]["runtime_source"], "${{ steps.source.outputs.runtime_source }}")
+        cases = {"ready": "published", "missing": "module", "incompatible": "module", "unknown": None, "": None}
+        for state, source in cases.items():
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "outputs"
+                summary = Path(directory) / "summary"
+                result = run_shell(step["run"], cwd=REPO_ROOT, env={
+                    "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                    "RUNTIME_STATE": state, "RUNTIME_REASON": "test",
+                })
+                self.assertEqual(result.returncode == 0, source is not None, result.stderr)
+                if source:
+                    self.assertEqual(output.read_text(), f"runtime_source={source}\n")
+                    self.assertEqual(summary.read_text().splitlines(), [
+                        "### Web runtime", "", f"- State: `{state}`", f"- Source: `{source}`", "- Reason: test",
+                    ])
+                else:
+                    self.assertFalse(output.exists())
+                    self.assertFalse(summary.exists())
+
+    def test_missing_runtime_inputs_leave_existing_outputs_untouched(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            summary = Path(directory) / "summary"
+            env = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary),
+                   "RUNTIME_STATE": "ready", "RUNTIME_REASON": "test"}
+            for key in env:
+                with self.subTest(missing=key):
+                    output.write_text("existing\n")
+                    summary.write_text("existing\n")
+                    with self.assertRaisesRegex(KeyError, key):
+                        runtime_policy.select_web_runtime({k: v for k, v in env.items() if k != key})
+                    self.assertEqual(output.read_text(), "existing\n")
+                    self.assertEqual(summary.read_text(), "existing\n")
+
+    @staticmethod
+    def gate_needs(source, results):
+        needs = {job: {"result": result} for job, result in results.items()}
+        needs["resolve-runtime"]["outputs"] = {"runtime_source": source}
+        return needs
+
+    def test_ci_gate_requires_only_the_selected_web_build(self):
+        gate = self.jobs["ci-gate"]
+        self.assertEqual(job_condition(gate), "!cancelled()")
+        step, = (s for s in gate["steps"] if "NEEDS_JSON" in s.get("env", {}))
         self.assertEqual(step["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})
+        checkout, = action_steps(gate, "actions/checkout")
+        self.assertEqual(checkout["with"]["persist-credentials"], "false")
+        self.assertLess(gate["steps"].index(checkout), gate["steps"].index(step))
 
-        def run_gate(needs):
-            return run_command([sys.executable, str(SCRIPTS / "ci/check_results.py")],
-                               env={"NEEDS_JSON": json.dumps(needs)})
-
-        for state in ("ready", "missing", "incompatible"):
-            expected = {job: {"result": "success"} for job in result_jobs}
-            expected["test-godot-module"]["result"] = "skipped" if state == "ready" else "success"
-            expected["build-web"]["result"] = "success"
-            runtime = {"runtime_state": state, "runtime_reason": "test runtime resolution"}
-            expected["resolve-runtime"]["outputs"] = runtime
-            with self.subTest(state=state):
-                completed = run_gate(expected)
-                self.assertEqual(completed.returncode, 0, completed.stderr)
-                message = ("Published runtime verified; Web normal bundle built" if state == "ready" else
-                           f"Published runtime is {state}; current SPX module integration passed; Web normal bundle built")
-                self.assertEqual(completed.stdout, f"[ok] {message}\n[info] Runtime resolution: test runtime resolution\n")
-            for job in result_jobs:
-                for result in ("success", "failure", "cancelled", "skipped", "", None):
-                    if result == expected[job]["result"]:
-                        continue
-                    with self.subTest(state=state, job=job, result=result):
-                        completed = run_gate({**expected, job: {**expected[job], "result": result}})
-                        self.assertNotEqual(completed.returncode, 0)
-                        self.assertIn("want " + expected[job]["result"], completed.stderr)
-                with self.subTest(state=state, missing_job=job):
-                    completed = run_gate({key: value for key, value in expected.items() if key != job})
-                    self.assertEqual(completed.returncode, 1)
-                    self.assertIn(f"{job} result is missing", completed.stderr)
-                    self.assertEqual(completed.stdout, "")
-            for variable in runtime:
-                with self.subTest(state=state, missing_output=variable):
-                    outputs = {key: value for key, value in runtime.items() if key != variable}
-                    completed = run_gate({**expected, "resolve-runtime": {"result": "success", "outputs": outputs}})
-                    self.assertEqual(completed.returncode, 1)
-                    self.assertIn(f"Missing required input: {variable}", completed.stderr)
-                    self.assertEqual(completed.stdout, "")
-            # A provided empty reason remains valid.
-            runtime["runtime_reason"] = ""
-            completed = run_gate(expected)
+        for source, expected in self.expected_paths.items():
+            self.assertCountEqual(job_needs(gate), expected)
+            needs = self.gate_needs(source, expected)
+            completed = run_shell(step["run"], cwd=REPO_ROOT, env={"NEEDS_JSON": json.dumps(needs)})
             self.assertEqual(completed.returncode, 0, completed.stderr)
-            self.assertTrue(completed.stdout.endswith("[info] Runtime resolution: \n"))
-            for invalid_state in ("unknown", ""):
-                with self.subTest(state=invalid_state):
-                    runtime["runtime_state"] = invalid_state
-                    completed = run_gate(expected)
-                    self.assertNotEqual(completed.returncode, 0)
-                    self.assertIn("Unknown runtime state", completed.stderr)
+            self.assertIn(source, completed.stdout)
+            for job in needs:
+                with self.assertRaisesRegex(ValueError, job):
+                    runtime_policy.verify_ci_jobs({k: v for k, v in needs.items() if k != job})
+            for invalid in ({}, {"runtime_source": "unknown"}, {"runtime_source": ""}):
+                needs["resolve-runtime"]["outputs"] = invalid
+                with self.assertRaisesRegex(ValueError, "runtime source"):
+                    runtime_policy.verify_ci_jobs(needs)
+
+    def test_runtime_policy_cli_rejects_invalid_invocations(self):
+        for args, message in ((["unknown"], "usage:"), (["check"], "[error]")):
+            result = run_command([sys.executable, runtime_policy.__file__, *args], env={"NEEDS_JSON": "{"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(message, result.stderr)
+
+    def test_ci_gate_checks_all_job_outcomes(self):
+        jobs = job_needs(self.jobs["ci-gate"])
+        statuses = ("success", "failure", "cancelled", "skipped")
+        accepted = []
+        for source in (*self.expected_paths, "unknown"):
+            for results in itertools.product(statuses, repeat=len(jobs)):
+                outcome = dict(zip(jobs, results))
+                try:
+                    verified = runtime_policy.verify_ci_jobs(self.gate_needs(source, outcome))
+                except ValueError:
+                    continue
+                self.assertEqual(verified, source)
+                accepted.append((source, outcome))
+        self.assertCountEqual(accepted, self.expected_paths.items())
 
 
 if __name__ == "__main__":

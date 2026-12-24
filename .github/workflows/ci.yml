@@ -30,8 +30,7 @@ jobs:
     name: Resolve published runtime
     runs-on: ubuntu-22.04
     outputs:
-      runtime_state: ${{ steps.runtime.outputs.runtime_state }}
-      runtime_reason: ${{ steps.runtime.outputs.runtime_reason }}
+      runtime_source: ${{ steps.source.outputs.runtime_source }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7
@@ -50,44 +49,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run ./.github/cmd/runtime-resolution --github-output "$GITHUB_OUTPUT"
 
-      - name: Report runtime CI policy
+      - name: Select Web runtime source
+        id: source
         env:
           RUNTIME_REASON: ${{ steps.runtime.outputs.runtime_reason }}
           RUNTIME_STATE: ${{ steps.runtime.outputs.runtime_state }}
-        run: |
-          {
-            echo "### Runtime CI policy"
-            echo
-            echo "- State: \`$RUNTIME_STATE\`"
-            echo "- Reason: $RUNTIME_REASON"
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: python3 .github/scripts/ci/runtime_policy.py select
 
   test-godot-module:
     name: Test SPX module with locked Godot
     needs: [check-source, resolve-runtime]
     # Job conditions implicitly require every dependency to succeed; this only
     # selects the runtime path.
-    if: >-
-      ${{
-        needs.resolve-runtime.outputs.runtime_state == 'missing' ||
-        needs.resolve-runtime.outputs.runtime_state == 'incompatible'
-      }}
+    if: needs.resolve-runtime.outputs.runtime_source == 'module'
     uses: ./.github/workflows/test_godot_module.yml
 
-  build-web:
-    name: Build Web bundle
-    needs: [check-source, resolve-runtime, test-godot-module]
-    if: >-
-      ${{
-        !cancelled() &&
-        needs.check-source.result == 'success' &&
-        needs.resolve-runtime.result == 'success' &&
-        (needs.resolve-runtime.outputs.runtime_state == 'ready' || needs.test-godot-module.result == 'success')
-      }}
+  build-web-from-release:
+    name: Build Web with published runtime
+    needs: resolve-runtime
+    if: needs.resolve-runtime.outputs.runtime_source == 'published'
     uses: ./.github/workflows/build_web.yml
     with:
-      engine_artifacts: ${{ needs.test-godot-module.result == 'success' }}
-      upload_candidate: ${{ github.repository == 'goplus/spx' && github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+      upload_candidate: &upload-candidate ${{ github.repository == 'goplus/spx' && github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+
+  build-web-from-module:
+    name: Build Web with current module
+    needs: test-godot-module
+    uses: ./.github/workflows/build_web.yml
+    with:
+      engine_artifacts: true
+      upload_candidate: *upload-candidate
 
   ci-gate:
     if: ${{ !cancelled() }}
@@ -96,7 +87,8 @@ jobs:
       - build-go
       - resolve-runtime
       - test-godot-module
-      - build-web
+      - build-web-from-release
+      - build-web-from-module
     name: CI gate
     runs-on: ubuntu-22.04
     env:
@@ -118,7 +110,7 @@ jobs:
       - name: Verify required CI path passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-        run: python3 .github/scripts/ci/check_results.py
+        run: python3 .github/scripts/ci/runtime_policy.py check
 
       - name: Download Go coverage artifacts
         if: env.PUBLISH_COVERAGE == 'true'

@@ -16,6 +16,8 @@ jobs:
   build-web:
     runs-on: ubuntu-latest
     name: Build Web bundle (normal)
+    env:
+      ENGINE_ASSET_DIR: ${{ inputs.engine_artifacts && 'runtime-assets' || '' }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7
@@ -27,14 +29,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           name: spx-module-editor-linux-x86_64
-          path: runtime-assets
+          path: ${{ env.ENGINE_ASSET_DIR }}
 
       - name: Download current module Web template
         if: inputs.engine_artifacts
         uses: actions/download-artifact@v8
         with:
           name: spx-module-web
-          path: runtime-assets
+          path: ${{ env.ENGINE_ASSET_DIR }}
 
       - name: Install Linux dependencies
         uses: ./.github/actions/install-linux-dependencies
@@ -45,16 +47,14 @@ jobs:
       - name: Build Web bundle
         uses: ./.github/actions/build-web-bundle
         with:
-          engine-asset-dir: ${{ inputs.engine_artifacts && 'runtime-assets' || '' }}
+          engine-asset-dir: ${{ env.ENGINE_ASSET_DIR }}
 
-      - name: Verify candidate Web archive
-        if: inputs.upload_candidate
-        run: unzip -t spx_web.zip
-
-      - name: Read candidate version
+      - name: Verify and version the Web candidate
         if: inputs.upload_candidate
         id: release
-        run: go run ./.github/cmd/runtime-version --github-output "$GITHUB_OUTPUT"
+        run: |
+          unzip -t spx_web.zip
+          go run ./.github/cmd/runtime-version --github-output "$GITHUB_OUTPUT"
 
       - name: Upload spxbench PR candidate
         if: inputs.upload_candidate
