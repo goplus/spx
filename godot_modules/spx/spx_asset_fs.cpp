@@ -60,12 +60,16 @@ public:
 
 namespace SpxAssetFS {
 
-bool has_literal_backslash(const String &p_path) {
+static bool is_posix_path(const String &p_path) {
 #ifdef UNIX_ENABLED
-	return p_path.contains("\\") && !p_path.contains("://");
+	return !p_path.contains("://");
 #else
 	return false;
 #endif
+}
+
+bool has_literal_backslash(const String &p_path) {
+	return p_path.contains("\\") && is_posix_path(p_path);
 }
 
 static Ref<FileAccess> open_literal(const String &p_path) {
@@ -81,6 +85,15 @@ static Ref<FileAccess> open_literal(const String &p_path) {
 
 Ref<FileAccess> open(const String &p_path) {
 	return has_literal_backslash(p_path) ? open_literal(p_path) : FileAccess::open(p_path, FileAccess::READ);
+}
+
+Vector<uint8_t> read_bytes(const Ref<FileAccess> &p_file) {
+	// The decoders take signed 32-bit lengths. Reject partial reads too.
+	const uint64_t length = p_file->get_length();
+	ERR_FAIL_COND_V(length > INT32_MAX, Vector<uint8_t>());
+	const Vector<uint8_t> data = p_file->get_buffer(length);
+	ERR_FAIL_COND_V(uint64_t(data.size()) != length, Vector<uint8_t>());
+	return data;
 }
 
 Ref<Image> load_image(const String &p_path) {
@@ -109,7 +122,7 @@ PackedStringArray get_directories(const String &p_path) {
 }
 
 String get_base_dir(const String &p_path) {
-	if (!has_literal_backslash(p_path)) {
+	if (!is_posix_path(p_path)) {
 		return p_path.get_base_dir();
 	}
 	const int slash = p_path.rfind_char('/');
@@ -117,7 +130,7 @@ String get_base_dir(const String &p_path) {
 }
 
 String get_file(const String &p_path) {
-	if (!has_literal_backslash(p_path)) {
+	if (!is_posix_path(p_path)) {
 		return p_path.get_file();
 	}
 	return p_path.substr(p_path.rfind_char('/') + 1);

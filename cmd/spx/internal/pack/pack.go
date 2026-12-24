@@ -154,12 +154,8 @@ func (entry archiveEntry) writeTo(zipWriter *zip.Writer, root *os.Root, manifest
 	if zipName == "" {
 		return nil
 	}
-	header, err := zip.FileInfoHeader(info)
-	if err != nil {
-		return err
-	}
-	header.Modified = time.Unix(0, 0)
-	header.Name = zipName
+	header := &zip.FileHeader{Name: zipName, Modified: time.Unix(0, 0)}
+	header.SetMode(info.Mode())
 	writer, err := zipWriter.CreateHeader(header)
 	if err != nil || info.IsDir() {
 		return err

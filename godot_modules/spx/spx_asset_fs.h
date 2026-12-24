@@ -41,6 +41,7 @@ namespace SpxAssetFS {
 
 bool has_literal_backslash(const String &p_path);
 Ref<FileAccess> open(const String &p_path);
+Vector<uint8_t> read_bytes(const Ref<FileAccess> &p_file);
 Ref<Image> load_image(const String &p_path);
 PackedStringArray get_directories(const String &p_path);
 String get_base_dir(const String &p_path);

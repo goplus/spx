@@ -1,8 +1,7 @@
 // Decode transport aliases before handing the project to the same runner used
 // by Builder. Only the in-memory project filesystem sees literal backslashes.
-globalThis.unpackSpxProject = function (data) {
+globalThis.unpackSpxProject = function (data, fflate = globalThis.fflate) {
 	const aliasDir = '.spx-archive'
-	const { fflate } = globalThis
 	if (!fflate || typeof fflate.unzipSync !== 'function') {
 		throw new Error('fflate.unzipSync is unavailable')
 	}

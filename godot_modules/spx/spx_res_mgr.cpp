@@ -73,18 +73,6 @@ Ref<Texture2D> SpxResMgr::_load_texture_direct(const String &p_path, bool p_allo
 	return SpxImageTexture::create_from_image(placeholder);
 }
 
-static Ref<AudioStream> _load_mp3(const Ref<FileAccess> &p_file) {
-#ifdef MODULE_MINIMP3_ENABLED
-	Ref<AudioStreamMP3> stream;
-	stream.instantiate();
-	stream->set_data(p_file->get_buffer(p_file->get_length()));
-	ERR_FAIL_COND_V(stream->get_data().is_empty(), Ref<AudioStreamMP3>());
-	return stream;
-#else
-	return {};
-#endif
-}
-
 Ref<AudioStream> SpxResMgr::_load_audio_direct(const String &p_path) {
 	const String path = _to_engine_path(p_path);
 	const Ref<AudioStream> *cached = cached_audio.getptr(path);
@@ -99,18 +87,22 @@ Ref<AudioStream> SpxResMgr::_load_audio_direct(const String &p_path) {
 	Ref<AudioStream> res;
 	const String ext = path.get_extension().to_lower();
 	if (ext == "mp3") {
-		res = _load_mp3(file);
+#ifdef MODULE_MINIMP3_ENABLED
+		const Vector<uint8_t> data = SpxAssetFS::read_bytes(file);
+		ERR_FAIL_COND_V_MSG(data.is_empty(), Ref<AudioStream>(), "Invalid MP3 file: " + path);
+		res = AudioStreamMP3::load_from_buffer(data);
+#endif
 	} else if (ext == "wav") {
 		// The buffer decoder reads the 12-byte RIFF/WAVE header immediately.
-		const uint64_t length = file->get_length();
-		ERR_FAIL_COND_V_MSG(length < 12 || length > INT32_MAX, Ref<AudioStream>(), "Invalid WAV size: " + path);
-		const Vector<uint8_t> data = file->get_buffer(length);
-		ERR_FAIL_COND_V_MSG(uint64_t(data.size()) != length, Ref<AudioStream>(), "Incomplete WAV file: " + path);
+		const Vector<uint8_t> data = SpxAssetFS::read_bytes(file);
+		ERR_FAIL_COND_V_MSG(data.size() < 12, Ref<AudioStream>(), "Invalid WAV size: " + path);
 		res = AudioStreamWAV::load_from_buffer(data, Dictionary());
 	} else {
 		print_error("unknown audio extension " + ext + " path=" + path);
 	}
-	cached_audio.insert(path, res);
+	if (res.is_valid()) {
+		cached_audio.insert(path, res);
+	}
 	return res;
 }
 

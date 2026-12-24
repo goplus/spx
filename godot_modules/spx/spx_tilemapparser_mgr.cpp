@@ -75,7 +75,13 @@ void SpxTilemapparserMgr::_create_atlas_source(Ref<TileSet> tileset, const SpxTi
 		return;
 	}
 
-	const String full_texture_path = base_path.path_join(data.texture);
+	// Match the mounted texture's cache key without simplify_path(), which
+	// would turn literal backslashes into separators.
+	String texture_path = data.texture;
+	while (texture_path.begins_with("./")) {
+		texture_path = texture_path.substr(2);
+	}
+	const String full_texture_path = base_path.path_join(texture_path);
 	// Tilemap texture references are read here, outside Go's path resolver.
 	if (data.texture.contains("\\") && !SpxAssetFS::has_literal_backslash(full_texture_path)) {
 		print_error("SpxTilemapparserMgr: Literal backslash unsupported in texture path: " + full_texture_path);

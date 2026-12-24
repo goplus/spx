@@ -1,7 +1,7 @@
 import "./adpter";
 import GodotSDK from "./sdk";
 import "./engine";
-import "./fflate";
+import * as fflateModule from "./fflate";
 import "./project-archive";
 
 class MiniGameRunner {
@@ -28,7 +28,9 @@ class MiniGameRunner {
             throw new Error(`Failed to fetch engine/game.zip: HTTP ${response.status}`);
         }
         const zipped = await response.arrayBuffer();
-        const files = globalThis.unpackSpxProject(zipped);
+        // The UMD bundle exports through module.exports in CommonJS hosts.
+        const fflate = globalThis.fflate || fflateModule.default || fflateModule;
+        const files = globalThis.unpackSpxProject(zipped, fflate);
         const config = {
             projectName: "spx_game",
             onProgress,

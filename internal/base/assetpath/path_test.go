@@ -37,6 +37,19 @@ func TestCleanLookup(t *testing.T) {
 	}
 }
 
+func TestJoin(t *testing.T) {
+	for _, tt := range []struct{ dir, file, want string }{
+		{"./res:map", "tilemap.json", "./res:map/tilemap.json"},
+		{"./res:map/sub", "../tile.png", "./res:map/tile.png"},
+		{"./res:map", "../tile.png", "tile.png"},
+		{"./map", "./tile.png", "map/tile.png"},
+	} {
+		if got := Join(tt.dir, tt.file); got != tt.want {
+			t.Errorf("Join(%q, %q) = %q, want %q", tt.dir, tt.file, got, tt.want)
+		}
+	}
+}
+
 func TestHasBackslashTraversal(t *testing.T) {
 	for _, name := range []string{`..\file`, `a/..\file`, `a\../file`, `a\..\file`, `dir/a\..`} {
 		if !HasBackslashTraversal(name) {

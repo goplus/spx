@@ -146,6 +146,23 @@ func LoadJSON(ret any, fs spxfs.Dir, file string) error {
 	if err != nil {
 		return err
 	}
+	return readJSON(ret, fs, file)
+}
+
+// LoadAssetJSON reads a physical resource. Only project indexes support
+// legacy Windows spellings that reinterpret literal backslashes.
+func LoadAssetJSON(ret any, fs spxfs.Dir, file string) error {
+	if packed, ok := fs.(*packedConfigDir); ok {
+		fs = packed.Dir
+	}
+	name, err := ResolveResourcePath("", file, spxfs.AllowsLiteralResPrefix(fs))
+	if err != nil {
+		return err
+	}
+	return readJSON(ret, fs, name)
+}
+
+func readJSON(ret any, fs spxfs.Dir, file string) error {
 	f, err := fs.Open(file)
 	if err != nil {
 		spxlog.Error("Failed to open file %s: %v", file, err)

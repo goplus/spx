@@ -619,7 +619,11 @@ func TestCollectProjectEntriesSkipsBuildMetadataAndOutputAliases(t *testing.T) {
 }
 
 func TestWriteZipEntriesDetectsWriteFailuresAndConcurrentFileChanges(t *testing.T) {
-	for _, kind := range []string{"output failure", "file changed", "file replaced before opening", "file header too long", "directory header too long"} {
+	for _, kind := range []string{
+		"output failure", "manifest creation failure",
+		"file changed", "file replaced before opening",
+		"file header too long", "directory header too long",
+	} {
 		t.Run(kind, func(t *testing.T) {
 			directory := t.TempDir()
 			name := filepath.Join(directory, "asset")
@@ -671,10 +675,17 @@ func TestWriteZipEntriesDetectsWriteFailuresAndConcurrentFileChanges(t *testing.
 				}
 				return len(data), nil
 			}))
+			if kind == "manifest creation failure" {
+				// Only the path manifest uses Deflate.
+				entry.projectPath = `assets/a\b`
+				writer.RegisterCompressor(zip.Deflate, func(io.Writer) (io.WriteCloser, error) {
+					return nil, writeErr
+				})
+			}
 			err = writeZipEntries(writer, root, []archiveEntry{entry})
 			_ = writer.Close()
 			switch kind {
-			case "output failure":
+			case "output failure", "manifest creation failure":
 				if !errors.Is(err, writeErr) {
 					t.Fatalf("write failure = %v", err)
 				}

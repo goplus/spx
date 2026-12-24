@@ -82,7 +82,6 @@ func init() {
 			"math/bits":     "bits",
 			"math/rand":     "rand",
 			"os":            "os",
-			"path":          "path",
 			"path/filepath": "filepath",
 			"reflect":       "reflect",
 			"runtime/debug": "debug",

@@ -54,6 +54,16 @@ func CleanLookup(name string) (string, bool) {
 	return clean, true
 }
 
+// Join preserves the explicit relative prefix that distinguishes a literal
+// res: directory from a Godot resource URI.
+func Join(dir, file string) string {
+	name := path.Join(dir, file)
+	if strings.HasPrefix(dir, "./res:") && strings.HasPrefix(name, "res:") {
+		return "./" + name
+	}
+	return name
+}
+
 // HasDrivePrefix recognizes both absolute and drive-relative Windows names.
 func HasDrivePrefix(name string) bool {
 	return len(name) >= 2 && name[1] == ':' &&
