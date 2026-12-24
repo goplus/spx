@@ -1598,6 +1598,14 @@ void gdspx_tilemapparser_load_tilemap(GdString *json_path) {
 	 tilemapparserMgr->load_tilemap(gdspx_string_arg_0);
 }
 EMSCRIPTEN_KEEPALIVE
+void gdspx_tilemapparser_replace_tilemap(GdString *json_path, GdBool *ret_val) {
+	GdString gdspx_string_arg_0 = nullptr;
+	if (!gdspx_get_string_value(json_path, &gdspx_string_arg_0)) {
+		return;
+	}
+	*ret_val = tilemapparserMgr->replace_tilemap(gdspx_string_arg_0);
+}
+EMSCRIPTEN_KEEPALIVE
 void gdspx_tilemapparser_unload_tilemap(GdString *name) {
 	GdString gdspx_string_arg_0 = nullptr;
 	if (!gdspx_get_string_value(name, &gdspx_string_arg_0)) {

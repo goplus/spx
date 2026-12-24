@@ -55,8 +55,8 @@ Ref<TileSet> SpxTilemapparserMgr::_create_tileset(const SpxTileSetData &data, co
 		tileset->set_physics_layer_collision_mask(i, layer_data.collision_mask);
 	}
 
-	for (int i = 0; i < data.sources.size(); i++) {
-		_create_atlas_source(tileset, data.sources[i], base_path);
+	for (const SpxTileSetSourceData &source : data.sources) {
+		_create_atlas_source(tileset, source, base_path);
 	}
 
 	return tileset;
@@ -100,9 +100,7 @@ void SpxTilemapparserMgr::_create_atlas_source(Ref<TileSet> tileset, const SpxTi
 	tileset->add_source(atlas, data.id);
 
 	// Create tiles (now TileData will have correct physics layer count)
-	for (int i = 0; i < data.tiles.size(); i++) {
-		const SpxTileData &tile_data = data.tiles[i];
-
+	for (const SpxTileData &tile_data : data.tiles) {
 		atlas->create_tile(tile_data.atlas_coords, tile_data.size_in_atlas);
 
 		TileData *td = atlas->get_tile_data(tile_data.atlas_coords, 0);
@@ -113,8 +111,7 @@ void SpxTilemapparserMgr::_create_atlas_source(Ref<TileSet> tileset, const SpxTi
 }
 
 void SpxTilemapparserMgr::_setup_tile_physics(TileData *tile_data, const SpxTileData &data, int physics_layer_count) {
-	for (int i = 0; i < data.physics.size(); i++) {
-		const SpxTilePhysicsData &phys_data = data.physics[i];
+	for (const SpxTilePhysicsData &phys_data : data.physics) {
 		const int layer_id = phys_data.layer;
 		ERR_CONTINUE_MSG(layer_id < 0 || layer_id >= physics_layer_count, "Tile collision references an invalid physics layer.");
 
@@ -167,6 +164,20 @@ TileMapLayer *SpxTilemapparserMgr::_create_tilemap_layer(const SpxTileMapLayerDa
 // Lifecycle Methods
 // ============================================================================
 
+static void free_tilemap_layers(const Vector<ObjectID> &layers, bool immediate = false) {
+	for (ObjectID id : layers) {
+		Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id));
+		if (!layer) {
+			continue;
+		}
+		if (immediate) {
+			memdelete(layer);
+		} else {
+			layer->queue_free();
+		}
+	}
+}
+
 void SpxTilemapparserMgr::on_destroy() {
 	destroy_all_tilemaps();
 }
@@ -180,74 +191,65 @@ void SpxTilemapparserMgr::on_reset(int reset_code) {
 // ============================================================================
 
 void SpxTilemapparserMgr::load_tilemap(GdString json_path) {
+	_load_tilemap(json_path, false);
+}
+
+GdBool SpxTilemapparserMgr::replace_tilemap(GdString json_path) {
+	return _load_tilemap(json_path, true);
+}
+
+bool SpxTilemapparserMgr::_load_tilemap(GdString json_path, bool replace_all) {
 	String path = SpxStr(json_path);
 	String engine_path = resMgr->_to_engine_path(path);
 
-	// Stage 1: Parse JSON -> Data Structure (handled by SpxTileMapData)
 	SpxTileMapData data;
 	if (!SpxTileMapData::parse_from_file(engine_path, data)) {
-		print_error("SpxTilemapparserMgr: Failed to parse tilemap JSON: " + engine_path);
-		return;
+		return false;
 	}
 
-	// Get tilemap name from JSON, or derive from path
-	// Priority: 1. JSON name field  2. Parent directory name  3. Filename basename
-	String tilemap_name = data.name;
+	String tilemap_name = data.name.is_empty() ? SpxAssetFS::get_file(SpxAssetFS::get_base_dir(path)) : data.name;
 	if (tilemap_name.is_empty()) {
-		// Use parent directory name as tilemap name
-		// e.g., "tilemaps/map2/tilemap.json" -> "map2"
-		String dir_path = SpxAssetFS::get_base_dir(path);
-		tilemap_name = SpxAssetFS::get_file(dir_path);
-		if (tilemap_name.is_empty()) {
-			// Fallback to filename basename if no parent directory
-			tilemap_name = SpxAssetFS::get_file(path).get_basename();
-		}
+		tilemap_name = SpxAssetFS::get_file(path).get_basename();
 	}
 
-	if (tilemap_layers.has(tilemap_name)) {
+	if (!replace_all && tilemap_layers.has(tilemap_name)) {
 		print_line("SpxTilemapparserMgr: Tilemap already loaded: " + tilemap_name);
-		return;
+		return true;
 	}
 
-	// Get base path for relative texture paths
-	String base_path = SpxAssetFS::get_base_dir(engine_path);
-
-	// Stage 2: Data Structure -> Godot Objects (handled by this manager)
-	Ref<TileSet> tileset = _create_tileset(data.tileset, base_path);
-
+	Node *spx_root = get_spx_root();
+	ERR_FAIL_NULL_V(spx_root, false);
+	// Keep the active layers until all new layers are attached.
+	Ref<TileSet> tileset = _create_tileset(data.tileset, SpxAssetFS::get_base_dir(engine_path));
 	Vector<ObjectID> layers;
-	for (int i = 0; i < data.layers.size(); i++) {
-		TileMapLayer *layer = _create_tilemap_layer(data.layers[i], tileset, data.node_offset);
-		Node *spx_root = get_spx_root();
-		if (spx_root != nullptr) {
-			spx_root->add_child(layer);
-		}
+	for (const SpxTileMapLayerData &layer_data : data.layers) {
+		TileMapLayer *layer = _create_tilemap_layer(layer_data, tileset, data.node_offset);
 		layers.push_back(layer->get_instance_id());
+		spx_root->add_child(layer);
+		if (layer->get_parent() != spx_root) {
+			free_tilemap_layers(layers, true);
+			return false;
+		}
 	}
 
+	if (replace_all) {
+		destroy_all_tilemaps();
+	}
 	tilemap_layers[tilemap_name] = layers;
+	return true;
 }
 
 void SpxTilemapparserMgr::unload_tilemap(GdString name) {
 	String tilemap_name = SpxStr(name);
-
-	if (tilemap_layers.has(tilemap_name)) {
-		for (ObjectID id : tilemap_layers[tilemap_name]) {
-			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
-				layer->queue_free();
-			}
-		}
+	if (const Vector<ObjectID> *layers = tilemap_layers.getptr(tilemap_name)) {
+		free_tilemap_layers(*layers);
 		tilemap_layers.erase(tilemap_name);
 	}
 }
 
 void SpxTilemapparserMgr::destroy_all_tilemaps() {
 	for (const KeyValue<String, Vector<ObjectID>> &kv : tilemap_layers) {
-		for (ObjectID id : kv.value) {
-			if (Node *layer = Object::cast_to<Node>(ObjectDB::get_instance(id))) {
-				layer->queue_free();
-			}
-		}
+		free_tilemap_layers(kv.value);
 	}
 	tilemap_layers.clear();
 }
@@ -257,14 +259,10 @@ void SpxTilemapparserMgr::destroy_all_tilemaps() {
 // ============================================================================
 
 GdBool SpxTilemapparserMgr::has_tilemap(GdString name) {
-	String tilemap_name = SpxStr(name);
-	return tilemap_layers.has(tilemap_name);
+	return tilemap_layers.has(SpxStr(name));
 }
 
 GdInt SpxTilemapparserMgr::get_tilemap_layer_count(GdString name) {
-	String tilemap_name = SpxStr(name);
-	if (tilemap_layers.has(tilemap_name)) {
-		return tilemap_layers[tilemap_name].size();
-	}
-	return 0;
+	const Vector<ObjectID> *layers = tilemap_layers.getptr(SpxStr(name));
+	return layers ? layers->size() : 0;
 }

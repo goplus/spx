@@ -40,14 +40,12 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 		return err
 	}
 	previousFS := p.fs
-	previousTilemap := p.tilemapMgr
 	defer func() {
 		if opened.FS == nil {
 			return
 		}
 		// Failed loading must not retain the closed resource directory.
 		p.fs = previousFS
-		p.tilemapMgr = previousTilemap
 		if closeErr := opened.FS.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close project resources: %w", closeErr))
 		}
@@ -68,13 +66,14 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 	if err := applyRuntimeFontPlan(&engine.Managers().ResMgr, fontPlan); err != nil {
 		return fmt.Errorf("apply project fonts: %w", err)
 	}
+	if err := p.installTilemap(plan.tilemap); err != nil {
+		return err
+	}
 
 	title := p.applyRuntimeConfig(opened.Config)
 	p.applySystemSettings(plan.settings)
 	p.startLoad(opened.FS)
 	p.applySpriteFields(gamer, &plan)
-	p.tilemapMgr.g, p.tilemapMgr.fs = p, opened.FS
-	p.tilemapMgr.applyLoadedMap(plan.tilemap)
 	p.applyPreparedStage(gamer, &opened.Project, generation, &plan)
 	opened.FS = nil // The game now owns the directory.
 

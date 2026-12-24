@@ -41,7 +41,8 @@ func (p *Game) applyPreparedStage(g reflect.Value, proj *coreproject.ProjectConf
 	p.applyDebugMode(plan.display.Debug)
 	p.setupWorldAndWindow(proj)
 	p.setupPlatformAndCamera(plan.display)
-	p.setupAudioAndTilemap(proj)
+	p.applyTilemap(plan.tilemap)
+	p.setupAudio(proj)
 	sprites := p.applyStageEntries(g, plan)
 	p.setupStageBootstrap(sprites, proj, g, generation)
 }
@@ -121,20 +122,11 @@ func (p *Game) setupPlatformAndCamera(display coreproject.DisplaySettings) {
 }
 
 // Stage Items.
-func (p *Game) setupAudioAndTilemap(proj *coreproject.ProjectConfig) {
-	p.applyTilemap()
+func (p *Game) setupAudio(proj *coreproject.ProjectConfig) {
 	p.stageSoundObject()
 	if proj.Bgm != "" {
 		p.Play__1(proj.Bgm, true)
 	}
-}
-
-func (p *Game) applyTilemap() {
-	p.tilemapMgr.applyMapContents()
-	if p.camera != nil {
-		p.camera.setLimits()
-	}
-	p.syncPenCanvasToWorld()
 }
 
 func (p *Game) syncPenCanvasToWorld() {

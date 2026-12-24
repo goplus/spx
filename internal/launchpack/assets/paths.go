@@ -51,7 +51,7 @@ func (v *indexValidator) validateReferences(source, configDir string, config res
 			return fmt.Errorf("projectassets: config %q: unsupported path %q in the launcher asset directory", source, name)
 		}
 		if project, ok := config.(*projectConfig); ok && reference == &project.TilemapPath {
-			name = tilemap.ConfigPath(name)
+			name = tilemap.Path(name).ConfigPath()
 		}
 		if err := verifyRegularFile(v.root, path.Join(v.packDir, name)); err != nil {
 			if errors.Is(err, os.ErrNotExist) {

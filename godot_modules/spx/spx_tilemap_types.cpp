@@ -37,27 +37,24 @@
 // Helper functions for parsing arrays
 // ============================================================================
 
-static Vector2i _parse_vector2i(const Array &arr) {
-	if (arr.size() >= 2) {
-		return Vector2i(arr[0], arr[1]);
+template <typename T>
+static T _parse_vector2(const Dictionary &dict, const Variant &key, T fallback) {
+	const Variant *value = dict.getptr(key);
+	if (!value) {
+		return fallback;
 	}
-	return Vector2i();
-}
-
-static Vector2 _parse_vector2(const Array &arr) {
-	if (arr.size() >= 2) {
-		return Vector2(arr[0], arr[1]);
-	}
-	return Vector2();
+	const Array coords = *value;
+	return coords.size() >= 2 ? T(coords[0], coords[1]) : T();
 }
 
 template <typename T>
 static void _parse_object_array(const Dictionary &dict, const Variant &key, Vector<T> &result) {
 	result.clear();
-	if (!dict.has(key)) {
+	const Variant *array = dict.getptr(key);
+	if (!array) {
 		return;
 	}
-	const Array entries = dict[key];
+	const Array entries = *array;
 	for (const Variant &value : entries) {
 		T entry;
 		entry.from_json(value);
@@ -74,30 +71,17 @@ void SpxTilePhysicsData::from_json(const Dictionary &dict) {
 	layer = dict.get("layer", 0);
 
 	polygons.clear();
-	if (dict.has("polygons")) {
-		Array polygons_arr = dict["polygons"];
-		for (int i = 0; i < polygons_arr.size(); i++) {
-			Array poly_arr = polygons_arr[i];
-			Vector<float> poly;
-			for (int j = 0; j < poly_arr.size(); j++) {
-				poly.push_back(poly_arr[j]);
-			}
-			polygons.push_back(poly);
+	if (const Variant *value = dict.getptr("polygons")) {
+		const Array entries = *value;
+		for (const Variant &polygon : entries) {
+			polygons.push_back(PackedFloat32Array(polygon));
 		}
 	}
 }
 
 void SpxTileData::from_json(const Dictionary &dict) {
-	if (dict.has("atlas_coords")) {
-		atlas_coords = _parse_vector2i(dict["atlas_coords"]);
-	}
-
-	if (dict.has("size_in_atlas")) {
-		size_in_atlas = _parse_vector2i(dict["size_in_atlas"]);
-	} else {
-		size_in_atlas = Vector2i(1, 1);
-	}
-
+	atlas_coords = _parse_vector2(dict, "atlas_coords", atlas_coords);
+	size_in_atlas = _parse_vector2(dict, "size_in_atlas", Vector2i(1, 1));
 	_parse_object_array(dict, "physics", physics);
 }
 
@@ -106,26 +90,14 @@ void SpxTileSetSourceData::from_json(const Dictionary &dict) {
 	type = dict.get("type", "atlas");
 	texture = dict.get("texture", "");
 
-	if (dict.has("texture_region_size")) {
-		texture_region_size = _parse_vector2i(dict["texture_region_size"]);
-	}
-
-	if (dict.has("margins")) {
-		margins = _parse_vector2i(dict["margins"]);
-	}
-
-	if (dict.has("separation")) {
-		separation = _parse_vector2i(dict["separation"]);
-	}
-
+	texture_region_size = _parse_vector2(dict, "texture_region_size", texture_region_size);
+	margins = _parse_vector2(dict, "margins", margins);
+	separation = _parse_vector2(dict, "separation", separation);
 	_parse_object_array(dict, "tiles", tiles);
 }
 
 void SpxTileSetData::from_json(const Dictionary &dict) {
-	if (dict.has("tile_size")) {
-		tile_size = _parse_vector2i(dict["tile_size"]);
-	}
-
+	tile_size = _parse_vector2(dict, "tile_size", tile_size);
 	tile_shape = dict.get("tile_shape", "square");
 
 	_parse_object_array(dict, "physics_layers", physics_layers);
@@ -137,10 +109,7 @@ void SpxTileMapLayerData::from_json(const Dictionary &dict) {
 	z_index = dict.get("z_index", 0);
 	enabled = dict.get("enabled", true);
 
-	if (dict.has("offset")) {
-		offset = _parse_vector2(dict["offset"]);
-	}
-
+	offset = _parse_vector2(dict, "offset", offset);
 	tile_map_data_base64 = dict.get("tile_map_data", "");
 }
 
@@ -148,12 +117,9 @@ void SpxTileMapData::from_json(const Dictionary &dict) {
 	version = dict.get("version", 1);
 	name = dict.get("name", "");
 
-	if (dict.has("node_offset")) {
-		node_offset = _parse_vector2(dict["node_offset"]);
-	}
-
-	if (dict.has("tileset")) {
-		tileset.from_json(dict["tileset"]);
+	node_offset = _parse_vector2(dict, "node_offset", node_offset);
+	if (const Variant *value = dict.getptr("tileset")) {
+		tileset.from_json(*value);
 	}
 
 	_parse_object_array(dict, "layers", layers);
@@ -176,13 +142,13 @@ bool SpxTileMapData::parse_from_file(const String &json_path, SpxTileMapData &ou
 	JSON json;
 	Error err = json.parse(json_content);
 	if (err != OK) {
-		ERR_PRINT("SpxTileMapData: Failed to parse JSON: " + json.get_error_message() + " at line " + itos(json.get_error_line()));
+		ERR_PRINT("SpxTileMapData: " + json_path + ":" + itos(json.get_error_line()) + ": " + json.get_error_message());
 		return false;
 	}
 
-	Dictionary data = json.get_data();
-	if (data.is_empty()) {
-		ERR_PRINT("SpxTileMapData: JSON data is empty");
+	const Variant data = json.get_data();
+	if (data.get_type() != Variant::DICTIONARY || Dictionary(data).is_empty()) {
+		ERR_PRINT("SpxTileMapData: Expected a non-empty JSON object: " + json_path);
 		return false;
 	}
 

@@ -1807,6 +1807,13 @@ func (t *tilemapparserMgr) LoadTilemap(json_path string) {
 	defer C.free(unsafe.Pointer(arg0Str))
 	CallTilemapparserLoadTilemap(arg0)
 }
+func (t *tilemapparserMgr) ReplaceTilemap(json_path string) bool {
+	arg0Str := C.CString(json_path)
+	arg0 := (GdString)(arg0Str)
+	defer C.free(unsafe.Pointer(arg0Str))
+	retValue := CallTilemapparserReplaceTilemap(arg0)
+	return ToBool(retValue)
+}
 func (t *tilemapparserMgr) UnloadTilemap(name string) {
 	arg0Str := C.CString(name)
 	arg0 := (GdString)(arg0Str)

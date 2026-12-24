@@ -547,6 +547,7 @@ func TestEngineResetClearsBootstrapAndAllowsStartupAgain(t *testing.T) {
 	pkgengine.CreateEmptySprite[engine.Sprite](mathf.Vec2{})
 	pkgengine.CreateUI[pkgengine.UiNode]("reset")
 	game.scene.add(&struct{}{})
+	game.activeTilemap = "active"
 	game.lifecycle.loaded.Store(true)
 	game.lifecycle.bootstrapDone.Store(true)
 	game.lifecycle.startDispatched.Store(true)
@@ -564,6 +565,9 @@ func TestEngineResetClearsBootstrapAndAllowsStartupAgain(t *testing.T) {
 	}
 	if len(pkgengine.Sprites()) != 0 || len(pkgengine.UiNodes()) != 0 {
 		t.Fatal("engine reset left registered sprite or UI proxies")
+	}
+	if game.TilemapName() != "" || game.activeTilemap != "" {
+		t.Fatal("engine reset retained the previous tilemap")
 	}
 	game.lifecycle.startOnce.Do(func() { calls++ })
 	if calls != 2 {

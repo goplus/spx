@@ -2799,6 +2799,20 @@ gdspx_tilemapparser_load_tilemap(json_path) {
 		if (_arg0) FreeGdString(_arg0);
 	}
 }
+gdspx_tilemapparser_replace_tilemap(json_path) {
+	var _call = Module['_gdspx_tilemapparser_replace_tilemap'];
+	var _arg0;
+	var _resultPtr;
+	try {
+		_resultPtr = AllocGdBool();
+		_arg0 = ToGdString(json_path);
+		_call(_arg0, _resultPtr);
+		return ToJsBool(_resultPtr);
+	} finally {
+		if (_arg0) FreeGdString(_arg0);
+		if (_resultPtr) FreeGdBool(_resultPtr);
+	}
+}
 gdspx_tilemapparser_unload_tilemap(name) {
 	var _call = Module['_gdspx_tilemapparser_unload_tilemap'];
 	var _arg0;
@@ -3670,6 +3684,7 @@ GdspxFuncs.prototype['gdspx_tilemap_get_tile_with_layer'] = GdspxFuncs.prototype
 GdspxFuncs.prototype['gdspx_tilemap_close_draw_tiles'] = GdspxFuncs.prototype.gdspx_tilemap_close_draw_tiles;
 GdspxFuncs.prototype['gdspx_tilemap_exit_tilemap_editor_mode'] = GdspxFuncs.prototype.gdspx_tilemap_exit_tilemap_editor_mode;
 GdspxFuncs.prototype['gdspx_tilemapparser_load_tilemap'] = GdspxFuncs.prototype.gdspx_tilemapparser_load_tilemap;
+GdspxFuncs.prototype['gdspx_tilemapparser_replace_tilemap'] = GdspxFuncs.prototype.gdspx_tilemapparser_replace_tilemap;
 GdspxFuncs.prototype['gdspx_tilemapparser_unload_tilemap'] = GdspxFuncs.prototype.gdspx_tilemapparser_unload_tilemap;
 GdspxFuncs.prototype['gdspx_tilemapparser_destroy_all_tilemaps'] = GdspxFuncs.prototype.gdspx_tilemapparser_destroy_all_tilemaps;
 GdspxFuncs.prototype['gdspx_tilemapparser_has_tilemap'] = GdspxFuncs.prototype.gdspx_tilemapparser_has_tilemap;

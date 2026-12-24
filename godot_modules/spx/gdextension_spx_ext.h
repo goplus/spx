@@ -510,6 +510,7 @@ typedef void (*GDExtensionSpxTilemapCloseDrawTiles)();
 typedef void (*GDExtensionSpxTilemapExitTilemapEditorMode)();
 // SpxTilemapparser
 typedef void (*GDExtensionSpxTilemapparserLoadTilemap)(GdString json_path);
+typedef void (*GDExtensionSpxTilemapparserReplaceTilemap)(GdString json_path, GdBool *ret_value);
 typedef void (*GDExtensionSpxTilemapparserUnloadTilemap)(GdString name);
 typedef void (*GDExtensionSpxTilemapparserDestroyAllTilemaps)();
 typedef void (*GDExtensionSpxTilemapparserHasTilemap)(GdString name, GdBool *ret_value);

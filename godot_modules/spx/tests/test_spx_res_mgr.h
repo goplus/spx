@@ -37,6 +37,7 @@
 #include "../spx_svg_cache.h"
 #include "../spx_svg_utils.h"
 #include "../spx_theme_font.h"
+#include "../spx_tilemapparser_mgr.h"
 #include "core/io/dir_access.h"
 #include "core/io/file_access.h"
 #include "core/io/json.h"
@@ -334,6 +335,7 @@ TEST_CASE("[SceneTree][SPX] POSIX resource directories preserve backslashes acro
 	TestSpx::EngineScene scene;
 	REQUIRE(DirAccess::make_dir_recursive_absolute(files.file("temp/subdir")) == OK);
 	files.write("temp/text.txt", "literal");
+	files.write("temp/map.json", R"({"layers":[{"name":"ground"}]})");
 	files.write("temp/icon.svg", R"(<svg xmlns="http://www.w3.org/2000/svg" width="7" height="3"><rect width="7" height="3"/></svg>)");
 	const String font = TestSpxData::get_path("fonts/noto_sans_clusters/NotoSans-Medium.ttf");
 	REQUIRE(DirAccess::copy_absolute(font, files.file("temp/font.ttf")) == OK);
@@ -357,6 +359,12 @@ TEST_CASE("[SceneTree][SPX] POSIX resource directories preserve backslashes acro
 	String error;
 	CHECK(ProjectFonts::prepare_font("A\\B/font.ttf", *resources, data, display, error));
 	CHECK(data == FileAccess::get_file_as_bytes(font));
+	auto *tilemaps = scene.engine->get_tilemapparser();
+	REQUIRE(tilemaps->replace_tilemap("A\\B/map.json"));
+	ERR_PRINT_OFF;
+	CHECK_FALSE(tilemaps->replace_tilemap("A\\B/missing.json"));
+	ERR_PRINT_ON;
+	CHECK(tilemaps->get_tilemap_layer_count("A\\B") == 1);
 	CHECK(SpxAssetFS::get_base_dir("A\\B/map\\1.json") == "A\\B");
 	CHECK(SpxAssetFS::get_file("assets/A\\B") == "A\\B");
 	CHECK_FALSE(SpxAssetFS::has_literal_backslash("res://sprites/A\\B/hero.png"));

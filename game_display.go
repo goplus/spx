@@ -85,7 +85,7 @@ func (p *Game) ClearGraphicEffects() {
 }
 
 func (p *Game) setupWorldAndWindow(proj *coreproject.ProjectConfig) {
-	hasTilemap := p.tilemapMgr.hasData()
+	hasTilemap := p.activeTilemap != ""
 	mapConfig := coreproject.ResolveMapConfig(proj.Map, hasTilemap, baseScreenWidth, baseScreenHeight)
 	display := &p.displayState
 	display.WorldWidth, display.WorldHeight = mapConfig.Width, mapConfig.Height
