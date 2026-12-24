@@ -20,11 +20,73 @@ jobs:
     name: Check source
     uses: ./.github/workflows/check_source.yml
     with:
-      collect_coverage: true
+      collect_coverage: &publish-coverage >-
+        ${{
+          github.repository == 'goplus/spx' &&
+          (
+            github.event_name == 'pull_request' ||
+            github.event_name == 'merge_group' ||
+            (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+          )
+        }}
 
   build-go:
-    name: Build and test Go
-    uses: ./.github/workflows/build_go.yml
+    name: Build and test Go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+          - os: macos-latest
+            suite: macos
+          - os: windows-latest
+            suite: windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOWORK: 'off'
+      COLLECT_COVERAGE: *publish-coverage
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up locked Go and XGo
+        uses: ./.github/actions/setup-toolchain
+        with:
+          xgo: 'true'
+
+      - name: Build Go packages
+        run: |
+          # The native interpreter is built separately as a shared library below.
+          packages="$(go list ./... | grep -v '/cmd/ispxnative$')"
+          targets=()
+          while IFS= read -r pkg; do targets+=("$pkg"); done <<< "$packages"
+          go build -v "${targets[@]}"
+
+      - name: Test native platform behavior
+        id: native-tests
+        if: matrix.suite
+        env:
+          TEST_SUITE: ${{ matrix.suite }}
+        run: bash .github/scripts/ci/test_go_coverage.sh "$TEST_SUITE"
+
+      - name: Save native coverage for combined upload
+        if: matrix.suite && env.COLLECT_COVERAGE == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-${{ matrix.suite }}
+          path: ${{ steps.native-tests.outputs.coverage }}
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+      - name: Build cmd/ispxnative
+        working-directory: cmd/ispxnative
+        run: ./build.sh
 
   resolve-runtime:
     name: Resolve published runtime
@@ -100,69 +162,23 @@ jobs:
     name: CI gate
     runs-on: ubuntu-22.04
     env:
-      PUBLISH_COVERAGE: >-
-        ${{
-          github.repository == 'goplus/spx' &&
-          (
-            github.event_name == 'pull_request' ||
-            github.event_name == 'merge_group' ||
-            (github.event_name == 'push' && github.ref == 'refs/heads/dev')
-          )
-        }}
+      PUBLISH_COVERAGE: *publish-coverage
     steps:
       - name: Check out code
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # Only Codecov needs the full source tree.
+          sparse-checkout: ${{ env.PUBLISH_COVERAGE == 'false' && '/.github/' || '' }}
+          sparse-checkout-cone-mode: false
 
       - name: Verify required CI path passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: python3 .github/scripts/ci/check_results.py
 
-      - name: Download Go coverage artifacts
+      - name: Publish coverage
         if: env.PUBLISH_COVERAGE == 'true'
-        uses: actions/download-artifact@v8
+        uses: ./.github/actions/publish-coverage
         with:
-          pattern: coverage-{source,macos,windows}
-          path: coverage
-
-      - name: Download C++ coverage artifact
-        if: env.PUBLISH_COVERAGE == 'true' && needs.test-godot-module.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: coverage-spx-cpp
-          path: coverage/cpp
-
-      - name: Collect Go coverage profiles
-        if: env.PUBLISH_COVERAGE == 'true'
-        id: profiles
-        run: python3 .github/scripts/ci/collect_coverage.py coverage --github-output "$GITHUB_OUTPUT"
-
-      - name: Upload Go coverage to Codecov
-        if: env.PUBLISH_COVERAGE == 'true'
-        uses: codecov/codecov-action@v7
-        with:
-          slug: ${{ github.repository }}
-          files: ${{ steps.profiles.outputs.coverage }}
-          flags: go
-          disable_search: true
-          fail_ci_if_error: true
-
-      - name: Upload C++ coverage to Codecov
-        if: env.PUBLISH_COVERAGE == 'true' && needs.test-godot-module.result == 'success'
-        uses: codecov/codecov-action@v7
-        with:
-          slug: ${{ github.repository }}
-          files: coverage/cpp/coverage.xml
-          flags: cpp
-          disable_search: true
-          fail_ci_if_error: true
-
-      - name: Finalize Codecov checks
-        if: env.PUBLISH_COVERAGE == 'true'
-        uses: codecov/codecov-action@v7
-        with:
-          slug: ${{ github.repository }}
-          run_command: send-notifications
-          fail_ci_if_error: true
+          include-cpp: ${{ needs.test-godot-module.result == 'success' }}

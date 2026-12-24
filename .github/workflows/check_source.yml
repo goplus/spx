@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       collect_coverage:
-        description: Save coverage for the caller to upload with the other test jobs
+        description: Collect Go coverage for the combined Codecov upload
         type: boolean
         default: false
 
@@ -14,9 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
+      COLLECT_COVERAGE: ${{ inputs.collect_coverage }}
     steps:
       - name: Check out code
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up locked Go and XGo
         uses: ./.github/actions/setup-toolchain
@@ -27,7 +30,7 @@ jobs:
         run: python3 -m pip install -r .github/scripts/ci/requirements.txt
 
       - name: Check workflow syntax
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck=
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       - name: Ensure generated files are up to date
         run: bash .github/scripts/ci/check_generated.sh
@@ -52,12 +55,12 @@ jobs:
         run: python3 godot_modules/spx/tests/standalone/run_web_recorder_test.py
 
       - name: Test Go Web packages
-        id: web-tests
+        id: web
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh web
 
       - name: Test Go Web process fallbacks
-        id: web-process-tests
+        id: web-process
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh web-process
 
@@ -72,12 +75,12 @@ jobs:
         run: bash godot_modules/spx/tests/run_abi_test.sh
 
       - name: Test CI tooling
-        id: tool-tests
+        id: tools
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh tools
 
       - name: Test binding generator
-        id: codegen-tests
+        id: codegen
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh codegen
 
@@ -93,7 +96,7 @@ jobs:
           done
 
       - name: Test native Go packages
-        id: go-tests
+        id: native
         shell: bash
         run: bash .github/scripts/ci/test_go_coverage.sh native
 
@@ -104,11 +107,8 @@ jobs:
           profile: multilib
 
       - name: Test 32-bit native binding
-        env:
-          GOOS: linux
-          GOARCH: '386'
-          CGO_ENABLED: '1'
-        run: go test -v -coverprofile=coverage-native-386.out -covermode=atomic ./internal/gdengine/binding/native
+        id: native-386
+        run: bash .github/scripts/ci/test_go_coverage.sh native-386
 
       - name: Save coverage for combined upload
         if: inputs.collect_coverage
@@ -116,12 +116,12 @@ jobs:
         with:
           name: coverage-source
           path: |
-            ${{ steps.go-tests.outputs.coverage }}
-            ${{ steps.web-tests.outputs.coverage }}
-            ${{ steps.web-process-tests.outputs.coverage }}
-            ${{ steps.tool-tests.outputs.coverage }}
-            ${{ steps.codegen-tests.outputs.coverage }}
-            coverage-native-386.out
+            ${{ steps.native.outputs.coverage }}
+            ${{ steps.web.outputs.coverage }}
+            ${{ steps.web-process.outputs.coverage }}
+            ${{ steps.tools.outputs.coverage }}
+            ${{ steps.codegen.outputs.coverage }}
+            ${{ steps.native-386.outputs.coverage }}
           if-no-files-found: error
           overwrite: true
           retention-days: 7

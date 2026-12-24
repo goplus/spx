@@ -1,0 +1,52 @@
+name: Publish coverage
+description: Upload all required coverage reports and request combined Codecov checks.
+inputs:
+  include-cpp:
+    description: Include the C++ report from the Godot module tests
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Download Go coverage artifacts
+      uses: actions/download-artifact@v8
+      with:
+        pattern: coverage-{source,macos,windows}
+        path: coverage
+
+    - name: Download C++ coverage artifact
+      if: inputs.include-cpp == 'true'
+      uses: actions/download-artifact@v8
+      with:
+        name: coverage-spx-cpp
+        path: coverage/cpp
+
+    - name: Collect Go coverage profiles
+      id: profiles
+      shell: bash
+      run: python3 .github/scripts/ci/collect_coverage.py coverage --github-output "$GITHUB_OUTPUT"
+
+    - name: Upload Go coverage to Codecov
+      uses: codecov/codecov-action@v7
+      with:
+        slug: ${{ github.repository }}
+        files: ${{ steps.profiles.outputs.coverage }}
+        flags: go
+        disable_search: true
+        fail_ci_if_error: true
+
+    - name: Upload C++ coverage to Codecov
+      if: inputs.include-cpp == 'true'
+      uses: codecov/codecov-action@v7
+      with:
+        slug: ${{ github.repository }}
+        files: coverage/cpp/coverage.xml
+        flags: cpp
+        disable_search: true
+        fail_ci_if_error: true
+
+    - name: Finalize Codecov checks
+      uses: codecov/codecov-action@v7
+      with:
+        slug: ${{ github.repository }}
+        run_command: send-notifications
+        fail_ci_if_error: true
