@@ -54,7 +54,7 @@ func TestWebProjectResourcePaths(t *testing.T) {
 	for format, files := range map[string]map[string][]byte{
 		"source": {
 			"assets/index.json":                  []byte(`{"backdrops":[{"path":"res:image.png"}]}`),
-			"assets/sprites/Cat/index.json":      []byte(`{"costumes":[{"path":"res:image.png"}]}`),
+			"assets/sprites/Cat/index.json":      []byte(`{"costumes":[{"path":"res:image.png"},{"name":"\\_","path":"costume-\\_.png"}]}`),
 			"assets/sprites/URI/index.json":      []byte(`{"costumes":[{"path":"res://image.png"}]}`),
 			"assets/sprites/Absolute/index.json": []byte(`{"costumes":[{"path":"/image.png"}]}`),
 		},
@@ -62,7 +62,7 @@ func TestWebProjectResourcePaths(t *testing.T) {
 			"assets/index_pack.json": []byte(`{
 				"backdrops":[{"path":"res:image.png"}],
 				"sprites":{
-					"Cat":{"costumes":[{"path":"res:image.png"}]},
+					"Cat":{"costumes":[{"path":"res:image.png"},{"name":"\\_","path":"costume-\\_.png"}]},
 					"URI":{"costumes":[{"path":"res://image.png"}]},
 					"Absolute":{"costumes":[{"path":"/image.png"}]}
 				}
@@ -84,6 +84,9 @@ func TestWebProjectResourcePaths(t *testing.T) {
 			}
 			if got := sprite.Costumes[0].Path; got != "sprites/Cat/res:image.png" {
 				t.Errorf("costume path = %q, want sprites/Cat/res:image.png", got)
+			}
+			if got := sprite.Costumes[1]; got.Name != `\_` || got.Path != `sprites/Cat/costume-\_.png` {
+				t.Errorf("literal costume = %+v", got)
 			}
 			for _, name := range []string{"URI", "Absolute"} {
 				if _, err := project.LoadSpriteConfig(opened.FS, name); err == nil || !strings.Contains(err.Error(), "must be relative") {
@@ -117,7 +120,7 @@ func TestResourceDirOpen(t *testing.T) {
 			if readErr != nil || closeErr != nil || string(data) != tt.content {
 				t.Fatalf("file = %q, read=%v close=%v; want %q", data, readErr, closeErr, tt.content)
 			}
-			for _, name := range []string{"/file.txt", "C:/file.txt", `C:\file.txt`} {
+			for _, name := range []string{"/file.txt", "C:/file.txt", `C:\file.txt`, "./C:/file.txt", `dir/../\\host/share`, "bad\x00/../file.txt"} {
 				if _, err := dir.Open(name); !errors.Is(err, fs.ErrInvalid) {
 					t.Errorf("Open(%q) = %v, want invalid path", name, err)
 				}

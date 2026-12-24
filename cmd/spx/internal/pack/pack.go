@@ -18,21 +18,58 @@ package pack
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 	"github.com/goplus/spx/v4/internal/launchpack/assets"
 )
 
 type archiveEntry struct {
-	relPath string
-	zipName string
-	info    os.FileInfo
+	localPath   string // Relative to the project root, using host separators.
+	projectPath string // Slash-separated project path before ZIP encoding.
+	info        os.FileInfo
+}
+
+// SPX Web archives use numbered entries for asset paths that cannot be ZIP
+// names. The decoder restores these names only in the POSIX project mount.
+const aliasDir = ".spx-archive"
+
+type pathManifest struct {
+	Version int      `json:"version"`
+	Paths   []string `json:"paths"`
+}
+
+// zipName records any required alias and returns the complete ZIP entry name.
+// An empty result skips a directory whose children recreate it at mount time.
+func (m *pathManifest) zipName(projectPath string, isDir bool) (string, error) {
+	top, _, _ := strings.Cut(projectPath, "/")
+	if top == aliasDir {
+		return "", fmt.Errorf("reserved archive directory %q", aliasDir)
+	}
+	needsAlias := strings.ContainsRune(projectPath, '\\')
+	// fflate decodes the ZIP into a plain JavaScript object.
+	if projectPath == "__proto__" || !assetpath.POSIX.ValidPath(projectPath) || (needsAlias && top != "assets") {
+		return "", fmt.Errorf("unsafe zip name %q", projectPath)
+	}
+	switch {
+	case needsAlias && isDir:
+		return "", nil
+	case needsAlias:
+		alias := aliasDir + "/" + strconv.Itoa(len(m.Paths))
+		m.Paths = append(m.Paths, projectPath)
+		return alias, nil
+	case isDir:
+		return projectPath + "/", nil
+	default:
+		return projectPath, nil
+	}
 }
 
 func PackProject(projectDir, dstZipPath string) error {
@@ -75,75 +112,68 @@ func PackProject(projectDir, dstZipPath string) error {
 }
 
 func writeZipEntries(zipWriter *zip.Writer, root *os.Root, entries []archiveEntry) error {
-	seenNames := make(map[string]struct{}, len(entries))
 	slices.SortFunc(entries, func(a, b archiveEntry) int {
-		return strings.Compare(a.zipName, b.zipName)
+		return strings.Compare(a.projectPath, b.projectPath)
 	})
-	for _, entry := range entries {
-		relPath := entry.relPath
-		info := entry.info
-		current, err := root.Lstat(relPath)
-		if err != nil {
-			return fmt.Errorf("inspect project entry %s before packing: %w", relPath, err)
+	manifest := pathManifest{Version: 1}
+	for i, entry := range entries {
+		if i > 0 && entry.projectPath == entries[i-1].projectPath {
+			return fmt.Errorf("project entry %s duplicates zip name %q", entry.localPath, entry.projectPath)
 		}
-		if current.IsDir() != info.IsDir() {
-			return fmt.Errorf("project entry %s changed type after collection", relPath)
-		}
-		if (!current.IsDir() && !current.Mode().IsRegular()) || !os.SameFile(info, current) {
-			return fmt.Errorf("project entry %s changed after collection", relPath)
-		}
-		header, err := zip.FileInfoHeader(info)
-		if err != nil {
+		if err := entry.writeTo(zipWriter, root, &manifest); err != nil {
 			return err
-		}
-		header.Modified = time.Unix(0, 0)
-
-		header.Name = entry.zipName
-		if !validZipEntryName(header.Name) {
-			return fmt.Errorf("project entry %s has unsafe zip name %q", relPath, header.Name)
-		}
-		if _, exists := seenNames[header.Name]; exists {
-			return fmt.Errorf("project entry %s duplicates zip name %q", relPath, header.Name)
-		}
-		seenNames[header.Name] = struct{}{}
-		if info.IsDir() {
-			header.Name += "/"
-			_, err := zipWriter.CreateHeader(header)
-			if err != nil {
-				return err
-			}
-			continue
-		}
-
-		writer, err := zipWriter.CreateHeader(header)
-		if err != nil {
-			return err
-		}
-		reader := fileutil.StableReader{Expected: info, Lstat: root.Lstat, Open: root.Open}
-		if _, err := reader.Copy(relPath, writer); err != nil {
-			switch err {
-			case fileutil.ErrNotRegular, fileutil.ErrChangedOpening:
-				return fmt.Errorf("project entry %s changed while opening", relPath)
-			case fileutil.ErrChangedReading:
-				return fmt.Errorf("project entry %s changed while packing", relPath)
-			default:
-				return err
-			}
 		}
 	}
-	return nil
+	if len(manifest.Paths) == 0 {
+		return nil
+	}
+	w, err := zipWriter.Create(aliasDir + "/paths.json")
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(w).Encode(manifest)
 }
 
-func validZipEntryName(name string) bool {
-	if name == "" || spxfs.IsAbsResourcePath(name) {
-		return false
+func (entry archiveEntry) writeTo(zipWriter *zip.Writer, root *os.Root, manifest *pathManifest) error {
+	localPath, info := entry.localPath, entry.info
+	current, err := root.Lstat(localPath)
+	if err != nil {
+		return fmt.Errorf("inspect project entry %s before packing: %w", localPath, err)
 	}
-	for _, segment := range strings.Split(name, "/") {
-		if segment == ".." {
-			return false
-		}
+	if current.IsDir() != info.IsDir() {
+		return fmt.Errorf("project entry %s changed type after collection", localPath)
 	}
-	return true
+	if (!current.IsDir() && !current.Mode().IsRegular()) || !os.SameFile(info, current) {
+		return fmt.Errorf("project entry %s changed after collection", localPath)
+	}
+
+	zipName, err := manifest.zipName(entry.projectPath, info.IsDir())
+	if err != nil {
+		return fmt.Errorf("project entry %s has %w", localPath, err)
+	}
+	if zipName == "" {
+		return nil
+	}
+	header, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	header.Modified = time.Unix(0, 0)
+	header.Name = zipName
+	writer, err := zipWriter.CreateHeader(header)
+	if err != nil || info.IsDir() {
+		return err
+	}
+
+	reader := fileutil.StableReader{Expected: info, Lstat: root.Lstat, Open: root.Open}
+	_, err = reader.Copy(localPath, writer)
+	switch err {
+	case fileutil.ErrNotRegular, fileutil.ErrChangedOpening:
+		return fmt.Errorf("project entry %s changed while opening", localPath)
+	case fileutil.ErrChangedReading:
+		return fmt.Errorf("project entry %s changed while packing", localPath)
+	}
+	return err
 }
 
 func openPackRoot(path string) (*os.Root, error) {

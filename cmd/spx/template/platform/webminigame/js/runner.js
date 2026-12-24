@@ -2,24 +2,7 @@ import "./adpter";
 import GodotSDK from "./sdk";
 import "./engine";
 import "./fflate";
-
-function buildFilesFromZip(data) {
-    if (globalThis.fflate == null || typeof globalThis.fflate.unzipSync !== "function") {
-        throw new Error("fflate.unzipSync is unavailable");
-    }
-
-    const files = {};
-    const now = Date.now();
-    const unzipped = globalThis.fflate.unzipSync(new Uint8Array(data));
-    for (const [path, entry] of Object.entries(unzipped)) {
-        if (path.endsWith('/')) continue;
-        const content = (entry.byteOffset === 0 && entry.byteLength === entry.buffer.byteLength)
-            ? entry.buffer
-            : entry.slice().buffer;
-        files[path] = { lastModified: now, content };
-    }
-    return files;
-}
+import "./project-archive";
 
 class MiniGameRunner {
     constructor() {
@@ -45,7 +28,7 @@ class MiniGameRunner {
             throw new Error(`Failed to fetch engine/game.zip: HTTP ${response.status}`);
         }
         const zipped = await response.arrayBuffer();
-        const files = buildFilesFromZip(zipped);
+        const files = globalThis.unpackSpxProject(zipped);
         const config = {
             projectName: "spx_game",
             onProgress,

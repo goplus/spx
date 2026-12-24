@@ -30,10 +30,7 @@
 
 #include "spx_res_mgr.h"
 
-#include "core/io/dir_access.h"
-#include "core/io/file_access.h"
 #include "core/io/image.h"
-#include "core/io/image_loader.h"
 #include "core/io/json.h"
 #include "core/math/vector2.h"
 #include "core/os/thread.h"
@@ -47,6 +44,7 @@
 #include "scene/resources/sprite_frames.h"
 
 #include "project_font_transaction.h"
+#include "spx_asset_fs.h"
 #include "spx_engine.h"
 #include "spx_image_texture.h"
 #include "spx_platform_mgr.h"
@@ -60,63 +58,55 @@ Ref<Texture2D> SpxResMgr::_load_texture_direct(const String &p_path, bool p_allo
 		return *cached;
 	}
 
-	Ref<Image> image;
-	image.instantiate();
-	const Error error = ImageLoader::load_image(path, image);
-	if (error != OK) {
-		if (!p_allow_placeholder) {
-			return Ref<Texture2D>();
-		}
-		image = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
-		image->fill(Color(1, 0, 1, 128.0f / 255.0f));
-	}
-
-	Ref<ImageTexture> texture = SpxImageTexture::create_from_image(image);
-	if (error == OK) {
+	const Ref<Image> image = SpxAssetFS::load_image(path);
+	if (image.is_valid()) {
+		Ref<ImageTexture> texture = SpxImageTexture::create_from_image(image);
 		cached_texture.insert(path, texture);
+		return texture;
 	}
-	return texture;
+	if (!p_allow_placeholder) {
+		return {};
+	}
+	// Never cache a placeholder. A later request may find the real file.
+	Ref<Image> placeholder = Image::create_empty(4, 4, false, Image::FORMAT_RGBA8);
+	placeholder->fill(Color(1, 0, 1, 128.0f / 255.0f));
+	return SpxImageTexture::create_from_image(placeholder);
 }
 
 static Ref<AudioStream> _load_mp3(const Ref<FileAccess> &p_file) {
 #ifdef MODULE_MINIMP3_ENABLED
-	uint64_t len = p_file->get_length();
-
-	Vector<uint8_t> data;
-	data.resize(len);
-	uint8_t *w = data.ptrw();
-
-	p_file->get_buffer(w, len);
-
-	Ref<AudioStreamMP3> mp3_stream;
-	mp3_stream.instantiate();
-
-	mp3_stream->set_data(data);
-	ERR_FAIL_COND_V(!mp3_stream->get_data().size(), Ref<AudioStreamMP3>());
-	return mp3_stream;
+	Ref<AudioStreamMP3> stream;
+	stream.instantiate();
+	stream->set_data(p_file->get_buffer(p_file->get_length()));
+	ERR_FAIL_COND_V(stream->get_data().is_empty(), Ref<AudioStreamMP3>());
+	return stream;
 #else
-	Ref<AudioStream> mp3_stream;
-	return mp3_stream;
+	return {};
 #endif
 }
 
 Ref<AudioStream> SpxResMgr::_load_audio_direct(const String &p_path) {
-	String path = _to_engine_path(p_path);
+	const String path = _to_engine_path(p_path);
 	const Ref<AudioStream> *cached = cached_audio.getptr(path);
 	if (cached != nullptr) {
 		return *cached;
 	}
-	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+	Ref<FileAccess> file = SpxAssetFS::open(path);
 	if (file.is_null()) {
 		print_line("Failed to open audio file: " + path);
-		return Ref<AudioStreamWAV>();
+		return {};
 	}
 	Ref<AudioStream> res;
 	const String ext = path.get_extension().to_lower();
 	if (ext == "mp3") {
 		res = _load_mp3(file);
 	} else if (ext == "wav") {
-		res = AudioStreamWAV::load_from_file(path, Dictionary());
+		// The buffer decoder reads the 12-byte RIFF/WAVE header immediately.
+		const uint64_t length = file->get_length();
+		ERR_FAIL_COND_V_MSG(length < 12 || length > INT32_MAX, Ref<AudioStream>(), "Invalid WAV size: " + path);
+		const Vector<uint8_t> data = file->get_buffer(length);
+		ERR_FAIL_COND_V_MSG(uint64_t(data.size()) != length, Ref<AudioStream>(), "Incomplete WAV file: " + path);
+		res = AudioStreamWAV::load_from_buffer(data, Dictionary());
 	} else {
 		print_error("unknown audio extension " + ext + " path=" + path);
 	}
@@ -344,10 +334,9 @@ Ref<Texture2D> SpxResMgr::_reload_texture(String path) {
 		return svg_cache.reload_texture(_to_engine_path(path));
 	}
 	path = _to_engine_path(path);
-	Ref<Image> image;
-	image.instantiate();
+	const Ref<Image> image = SpxAssetFS::load_image(path);
 	const Ref<Texture2D> *cached = cached_texture.getptr(path);
-	if (ImageLoader::load_image(path, image) != OK) {
+	if (image.is_null()) {
 		return cached != nullptr ? *cached : Ref<Texture2D>();
 	}
 	if (cached != nullptr) {
@@ -526,41 +515,30 @@ GdVec2 SpxResMgr::get_image_logical_size(GdString p_path) {
 }
 
 GdString SpxResMgr::read_all_text(GdString p_path) {
-	auto path = SpxStr(p_path);
-	path = _to_engine_path(path);
-	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
-	String value = "";
+	const String path = _to_engine_path(SpxStr(p_path));
+	Ref<FileAccess> file = SpxAssetFS::open(path);
 	if (file.is_null()) {
 		print_line("Unable to open file.", path);
-	} else {
-		String file_content;
-		while (!file->eof_reached()) {
-			String line = file->get_line();
-			file_content += line + "\n";
-		}
-		value = file_content;
-		file->close();
+		return SpxReturnStr("");
 	}
-	return SpxReturnStr(value);
+	String contents;
+	while (!file->eof_reached()) {
+		contents += file->get_line() + "\n";
+	}
+	return SpxReturnStr(contents);
 }
 
 GdBool SpxResMgr::has_file(GdString p_path) {
-	auto path = SpxStr(p_path);
-	path = _to_engine_path(path);
-	Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
-	return !file.is_null();
+	return SpxAssetFS::open(_to_engine_path(SpxStr(p_path))).is_valid();
 }
 
 GdString SpxResMgr::list_directories(GdString p_path) {
-	String path = SpxStr(p_path);
-	path = _to_engine_path(path);
-	PackedStringArray directories = DirAccess::get_directories_at(path);
-	return SpxReturnStr(JSON::stringify(directories));
+	const String path = _to_engine_path(SpxStr(p_path));
+	return SpxReturnStr(JSON::stringify(SpxAssetFS::get_directories(path)));
 }
 
 void SpxResMgr::reload_texture(GdString path) {
-	auto path_str = SpxStr(path);
-	_reload_texture(path_str);
+	_reload_texture(SpxStr(path));
 }
 
 GdString SpxResMgr::apply_project_fonts(GdString default_font_path, GdArray font_paths, GdArray font_families, GdArray preferences) {

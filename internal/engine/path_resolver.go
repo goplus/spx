@@ -21,10 +21,9 @@ import (
 	"os"
 	pathpkg "path"
 	"path/filepath"
-	"runtime"
 	"strings"
 
-	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	"github.com/goplus/spx/v4/internal/base/fileutil"
 )
 
@@ -39,7 +38,7 @@ type assetResolver struct {
 }
 
 func (r assetResolver) filesystemPath(relPath string) string {
-	name, projectResource, ok := parseAssetReference(relPath, runtime.GOOS != "windows")
+	name, projectResource, ok := parseAssetReference(relPath, assetpath.Native)
 	if !ok {
 		return ""
 	}
@@ -48,10 +47,8 @@ func (r assetResolver) filesystemPath(relPath string) string {
 		base = r.projectRoot
 	}
 
-	// Godot converts backslashes to separators even on POSIX filesystems.
-	if strings.ContainsRune(filepath.ToSlash(base), '\\') || strings.ContainsRune(filepath.ToSlash(r.canonicalProjectRoot), '\\') {
-		return ""
-	}
+	// SpxAssetFS opens physical POSIX paths literally, including each
+	// component of the configured project and asset roots.
 	resolvedPath := filepath.Join(filepath.FromSlash(base), filepath.FromSlash(name))
 	if !fileutil.IsWithinRoot(resolvedPath, r.projectRoot) {
 		return ""
@@ -82,15 +79,20 @@ func (r assetResolver) filesystemPath(relPath string) string {
 }
 
 func (r assetResolver) packmodePath(reference string) string {
-	relPath, projectResource, ok := parseAssetReference(reference, false)
+	name, projectResource, ok := parseAssetReference(reference, assetpath.Portable)
 	if !ok {
 		return ""
 	}
 	if projectResource {
-		return projectResourcePath(relPath)
+		name = pathpkg.Clean(name)
+	} else {
+		root := strings.TrimPrefix(r.assetRoot, projectResourcePrefix)
+		name = pathpkg.Join(root, name)
 	}
-	root := strings.TrimPrefix(r.assetRoot, projectResourcePrefix)
-	return projectResourcePath(pathpkg.Join(root, relPath))
+	if !assetpath.Portable.ValidPath(name) {
+		return ""
+	}
+	return projectResourcePrefix + name
 }
 
 func newAssetResolver(prefix, dir string) assetResolver {
@@ -135,12 +137,13 @@ func nativeAssetResolver(projectDir, assetDir string) assetResolver {
 }
 
 // parseAssetReference shares lexical validation across filesystem and archive paths.
-func parseAssetReference(reference string, allowColon bool) (name string, projectResource, ok bool) {
+func parseAssetReference(reference string, syntax assetpath.Syntax) (name string, projectResource, ok bool) {
 	name, projectResource = strings.CutPrefix(reference, projectResourcePrefix)
-	if !projectResource && strings.HasPrefix(reference, "res:") {
+	// Godot's res:// namespace still treats backslashes as separators.
+	if strings.HasPrefix(reference, "res:") && (!projectResource || strings.ContainsRune(name, '\\')) {
 		return "", false, false
 	}
-	return name, projectResource, isRelativeResourcePath(name, allowColon)
+	return name, projectResource, syntax.ValidReference(name)
 }
 
 func canonicalFilesystemRoot(name, root string) (string, error) {
@@ -158,24 +161,6 @@ func canonicalFilesystemRoot(name, root string) (string, error) {
 		return "", fmt.Errorf("engine: canonicalize %s root %q: %w", name, root, err)
 	}
 	return canonical, nil
-}
-
-func isRelativeResourcePath(name string, allowColon bool) bool {
-	if name == "" || strings.ContainsAny(name, "\\\x00") {
-		return false
-	}
-	if strings.ContainsRune(name, ':') && (!allowColon || strings.Contains(name, "://")) {
-		return false
-	}
-	return !spxfs.IsAbsResourcePath(name)
-}
-
-func projectResourcePath(name string) string {
-	name = pathpkg.Clean(name)
-	if name == "." || name == ".." || strings.HasPrefix(name, "../") || !isRelativeResourcePath(name, false) {
-		return ""
-	}
-	return projectResourcePrefix + name
 }
 
 func defaultAssetDir(dir string) string {

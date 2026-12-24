@@ -31,8 +31,8 @@
 #include "project_font_transaction.h"
 #include "spx_abi.h"
 
-#include "core/io/file_access.h"
 #include "core/io/resource_loader.h"
+#include "spx_asset_fs.h"
 #include "spx_res_mgr.h"
 #include "spx_svg_utils.h"
 
@@ -113,7 +113,7 @@ bool validate_preferences(const Vector<String> &p_preferences, const HashSet<Str
 }
 
 static bool load_font_data(const String &p_path, const String &p_engine_path, Vector<uint8_t> &r_font_data, String &r_error) {
-	if (ResourceLoader::exists(p_path, "FontFile")) {
+	if (!SpxAssetFS::has_literal_backslash(p_engine_path) && ResourceLoader::exists(p_path, "FontFile")) {
 		Ref<FontFile> imported_font = ResourceLoader::load(p_path, "FontFile");
 		if (!imported_font.is_null()) {
 			r_font_data = imported_font->get_data();
@@ -124,7 +124,7 @@ static bool load_font_data(const String &p_path, const String &p_engine_path, Ve
 		}
 	}
 
-	Ref<FileAccess> file = FileAccess::open(p_engine_path, FileAccess::READ);
+	Ref<FileAccess> file = SpxAssetFS::open(p_engine_path);
 	if (file.is_null()) {
 		return fail("Can not open font file: " + p_path + " engine_path= " + p_engine_path, r_error);
 	}

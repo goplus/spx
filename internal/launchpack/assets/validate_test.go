@@ -101,6 +101,20 @@ func TestValidatePackedLogicalNameWithoutPhysicalDirectory(t *testing.T) {
 	}
 }
 
+func TestLauncherRejectsPackedNameInPhysicalPath(t *testing.T) {
+	if os.PathSeparator == '\\' {
+		t.Skip("Windows cannot create a directory with a literal backslash")
+	}
+	project := t.TempDir()
+	writeAssetTestFile(t, project, "assets/index_pack.json", `{
+		"sounds":{"Bell\\1":{"path":"ring.wav"}}
+	}`)
+	writeAssetTestFile(t, project, `assets/sounds/Bell\1/ring.wav`, "sound")
+	if err := Validate(Config{project, "assets", "index_pack.json"}); err == nil {
+		t.Fatal("launcher accepted a non-portable asset directory")
+	}
+}
+
 func TestValidateExplicitPackedIndexMergesSource(t *testing.T) {
 	project := t.TempDir()
 	cfg := Config{project, "assets", "index_pack.json"}

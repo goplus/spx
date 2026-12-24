@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 )
 
@@ -171,7 +172,7 @@ func (v *indexValidator) validateSourceChildren(section string, packed map[strin
 		if !child.IsDir() {
 			continue
 		}
-		if strings.ContainsRune(name, '\\') {
+		if strings.ContainsRune(name, '\\') && (!v.legacy || assetpath.HasBackslashTraversal(name)) {
 			return fmt.Errorf("projectassets: section %q has unsafe entry name %q in archive path", section, name)
 		}
 		if _, overridden := packed[name]; overridden {

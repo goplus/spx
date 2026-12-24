@@ -34,6 +34,7 @@
 #include "core/io/marshalls.h"
 #include "scene/2d/tile_map_layer.h"
 #include "scene/resources/2d/tile_set.h"
+#include "spx_asset_fs.h"
 #include "spx_engine.h"
 #include "spx_res_mgr.h"
 
@@ -74,8 +75,12 @@ void SpxTilemapparserMgr::_create_atlas_source(Ref<TileSet> tileset, const SpxTi
 		return;
 	}
 
-	// Resolve relative path
-	String full_texture_path = base_path.is_empty() ? data.texture : base_path.path_join(data.texture);
+	const String full_texture_path = base_path.path_join(data.texture);
+	// Tilemap texture references are read here, outside Go's path resolver.
+	if (data.texture.contains("\\") && !SpxAssetFS::has_literal_backslash(full_texture_path)) {
+		print_error("SpxTilemapparserMgr: Literal backslash unsupported in texture path: " + full_texture_path);
+		return;
+	}
 	Ref<Texture2D> texture = resMgr->load_texture_checked(full_texture_path, true);
 	if (texture.is_null()) {
 		print_error("SpxTilemapparserMgr: Failed to load texture: " + full_texture_path);
@@ -191,11 +196,11 @@ void SpxTilemapparserMgr::load_tilemap(GdString json_path) {
 	if (tilemap_name.is_empty()) {
 		// Use parent directory name as tilemap name
 		// e.g., "tilemaps/map2/tilemap.json" -> "map2"
-		String dir_path = path.get_base_dir();
-		tilemap_name = dir_path.get_file();
+		String dir_path = SpxAssetFS::get_base_dir(path);
+		tilemap_name = SpxAssetFS::get_file(dir_path);
 		if (tilemap_name.is_empty()) {
 			// Fallback to filename basename if no parent directory
-			tilemap_name = path.get_file().get_basename();
+			tilemap_name = SpxAssetFS::get_file(path).get_basename();
 		}
 	}
 
@@ -205,7 +210,7 @@ void SpxTilemapparserMgr::load_tilemap(GdString json_path) {
 	}
 
 	// Get base path for relative texture paths
-	String base_path = engine_path.get_base_dir();
+	String base_path = SpxAssetFS::get_base_dir(engine_path);
 
 	// Stage 2: Data Structure -> Godot Objects (handled by this manager)
 	Ref<TileSet> tileset = _create_tileset(data.tileset, base_path);

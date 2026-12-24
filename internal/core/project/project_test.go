@@ -95,6 +95,60 @@ func TestDirectoryResourceNamesRejectInvalidSegments(t *testing.T) {
 	}
 }
 
+func assertAssetContent(t *testing.T, dir spxfs.Dir, name, want string) {
+	t.Helper()
+	f, err := dir.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil || string(data) != want {
+		t.Fatalf("read %q = %q, %v, want %q", name, data, err, want)
+	}
+}
+
+func TestProjectAssetPathsPreserveLiteralBackslashes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows filesystems cannot store literal backslashes")
+	}
+	root := t.TempDir()
+	writeProjectFile(t, root, "index.json", `{}`)
+	writeProjectFile(t, root, "sprites/TextEngine/index.json", `{"costumes":[
+		{"name":"\\_", "path":"costume-\\_.png"},
+		{"name":"%5C_", "path":"costume-%5C_.png"},
+		{"name":"/_", "path":"costume-/_.png"}
+	]}`)
+	names := []string{`\_`, "%5C_", "/_"}
+	for _, name := range names {
+		writeProjectFile(t, root, "sprites/TextEngine/costume-"+name+".png", name)
+	}
+	writeProjectFile(t, root, `fonts/Bell\1/index.json`, `{"faces":[{"path":"font\\1.ttf"}]}`)
+	writeProjectFile(t, root, `fonts/Bell\1/font\1.ttf`, "font")
+
+	opened, err := OpenBuilderResources(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.FS.Close()
+	if families := opened.Fonts.Families; len(families) != 1 || len(families[0].Faces) != 1 || families[0].Faces[0].Path != `fonts/Bell\1/font\1.ttf` {
+		t.Fatalf("unexpected font families: %+v", families)
+	}
+	sprite, err := LoadSpriteConfig(opened.FS, "TextEngine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sprite.Costumes) != len(names) {
+		t.Fatalf("got %d costumes, want %d", len(sprite.Costumes), len(names))
+	}
+	for i, costume := range sprite.Costumes {
+		if costume.Name != names[i] || costume.Path != "sprites/TextEngine/costume-"+names[i]+".png" {
+			t.Fatalf("costume %d = %+v, want literal %q", i, costume, names[i])
+		}
+		assertAssetContent(t, opened.FS, costume.Path, costume.Name)
+	}
+}
+
 func TestSpriteConfigKeepsColonFilename(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("colon filenames are not supported on Windows")
@@ -175,15 +229,7 @@ func TestNativeResourceConfigLiteralResPrefix(t *testing.T) {
 		if tt.got != tt.want {
 			t.Fatalf("normalized path = %q, want %q", tt.got, tt.want)
 		}
-		f, err := opened.FS.Open(tt.got)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, err := io.ReadAll(f)
-		f.Close()
-		if err != nil || string(data) != tt.data {
-			t.Fatalf("read %q = %q, %v", tt.got, data, err)
-		}
+		assertAssetContent(t, opened.FS, tt.got, tt.data)
 	}
 
 	for _, tt := range []struct{ path, errorText string }{
@@ -1285,6 +1331,16 @@ func TestParseCommandLineFlags(t *testing.T) {
 	}
 }
 
+func TestResolveFontFacePathChecksFamilyAndAssetRoots(t *testing.T) {
+	got, err := ResolveFontFacePath(`fonts/Bell\1`, "sub/../font.ttf", false)
+	if err != nil || got != `fonts/Bell\1/font.ttf` {
+		t.Fatalf("resolved font face = %q, %v", got, err)
+	}
+	if _, err := ResolveFontFacePath(`fonts/A\..`, "font.ttf", false); err == nil {
+		t.Fatal("accepted ambiguous parent in font family directory")
+	}
+}
+
 func TestLoadProjectFontsRejectsInvalidFamilies(t *testing.T) {
 	for _, test := range []struct{ name, family, config, want string }{
 		{"reserved family", "DEFAULT", `{"faces":[{"path":"font.ttf"}]}`, "reserved"},
@@ -1294,7 +1350,7 @@ func TestLoadProjectFontsRejectsInvalidFamilies(t *testing.T) {
 		{"missing face", "Family", `{"faces":[{"path":"missing.ttf"}]}`, "open font face"},
 		{"empty path", "Family", `{"faces":[{"path":""}]}`, "must not be empty"},
 		{"absolute path", "Family", `{"faces":[{"path":"/font.ttf"}]}`, "relative POSIX path"},
-		{"backslash path", "Family", `{"faces":[{"path":"dir\\font.ttf"}]}`, "relative POSIX path"},
+		{"backslash traversal", "Family", `{"faces":[{"path":"..\\font.ttf"}]}`, "relative POSIX path"},
 		{"dot path", "Family", `{"faces":[{"path":"."}]}`, "escapes"},
 		{"resource URI", "Family", `{"faces":[{"path":"res://font.ttf"}]}`, "must be relative"},
 	} {
@@ -1412,6 +1468,9 @@ func writeProjectFile(t *testing.T, dir, relPath, content string) {
 }
 
 func TestResolveResourcePathAssetBoundary(t *testing.T) {
+	if _, err := ResolveResourcePath(`sprites/A\..`, "image.png", false); err == nil {
+		t.Error("accepted ambiguous parent in the resolved asset path")
+	}
 	for _, tt := range []struct{ base, reference, want string }{
 		{"sprites/Hero", "../../shared/image.png", "shared/image.png"},
 		{"", "images/../image.png", "image.png"},
@@ -1424,7 +1483,8 @@ func TestResolveResourcePathAssetBoundary(t *testing.T) {
 	}
 	for _, reference := range []string{
 		"../../../outside.png", "/outside.png", "/a/b", `..\outside.png`, "bad\x00.png",
-		`\\server\share`, `C:\a\b`, "C:/image.png", "C:image.png", "d:image.png",
+		`nested\../outside.png`, `nested/..\outside.png`, `nested\..\outside.png`,
+		`\\server\share`, `C:\a\b`, "C:/image.png", "C:image.png", "d:image.png", "../../C:image.png",
 		"res://assets/image.png", "res:image.png", "file:image.png", "http:image.png", "https:image.png",
 	} {
 		if _, err := ResolveResourcePath("sprites/Hero", reference, false); err == nil {

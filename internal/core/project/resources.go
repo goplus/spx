@@ -20,14 +20,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	iofs "io/fs"
 	"iter"
 	"path"
-	"runtime"
 	"strings"
 	"syscall"
 
 	spxfs "github.com/goplus/spx/v4/fs"
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 )
 
@@ -156,19 +155,17 @@ func LoadJSON(ret any, fs spxfs.Dir, file string) error {
 	return decodeJSON(f, ret)
 }
 
-// ResolveResourcePath resolves a configuration reference within the asset directory.
+// ResolveResourcePath resolves a POSIX configuration reference within the asset
+// directory. A backslash is a filename character on hosts that can represent it.
 // Engine-owned resource URIs are not part of the project configuration format.
 func ResolveResourcePath(configDir, reference string, literalResPrefix bool) (string, error) {
 	if reference == "" {
 		return "", nil
 	}
-	if strings.ContainsAny(reference, "\\\x00") || spxfs.IsAbsResourcePath(reference) || strings.Contains(reference, "://") || (runtime.GOOS == "windows" && strings.ContainsRune(reference, ':')) {
+	if !assetpath.Native.ValidReference(reference) {
 		return "", fmt.Errorf("resource path %q must be relative to the asset directory", reference)
 	}
 	if prefix, _, found := strings.Cut(reference, ":"); found {
-		if len(prefix) == 1 && ((prefix[0] >= 'a' && prefix[0] <= 'z') || (prefix[0] >= 'A' && prefix[0] <= 'Z')) {
-			return "", fmt.Errorf("resource path %q must not use a drive prefix", reference)
-		}
 		scheme, _ := spxfs.SplitSchema(reference)
 		switch prefix {
 		case "file", "http", "https":
@@ -182,8 +179,12 @@ func ResolveResourcePath(configDir, reference string, literalResPrefix bool) (st
 			return "", fmt.Errorf("resource path %q must not use a URI scheme", reference)
 		}
 	}
-	name := path.Join(configDir, reference)
-	if name == "." || name == ".." || strings.HasPrefix(name, "../") || spxfs.IsAbsResourcePath(name) {
+	return joinAssetPath(configDir, reference)
+}
+
+func joinAssetPath(base, reference string) (string, error) {
+	name := path.Join(base, reference)
+	if !assetpath.POSIX.ValidPath(name) {
 		return "", fmt.Errorf("resource path %q escapes the asset directory", reference)
 	}
 	return name, nil
@@ -192,10 +193,8 @@ func ResolveResourcePath(configDir, reference string, literalResPrefix bool) (st
 // cleanAssetPath preserves POSIX directory names while keeping file lookup
 // relative to the supplied resource directory.
 func cleanAssetPath(name string) (string, error) {
-	clean := path.Clean(name)
-	if spxfs.IsAbsResourcePath(name) || spxfs.IsAbsResourcePath(clean) ||
-		strings.HasPrefix(name, `\`) || strings.HasPrefix(clean, `\`) ||
-		clean == "." || !iofs.ValidPath(clean) || strings.ContainsRune(name, 0) || strings.Contains(name, "://") {
+	clean, ok := assetpath.CleanLookup(name)
+	if !ok || clean == "." || strings.HasPrefix(name, `\`) || strings.HasPrefix(clean, `\`) || strings.Contains(name, "://") {
 		return "", fmt.Errorf("resource file %q must be relative to the asset directory", name)
 	}
 	return clean, nil

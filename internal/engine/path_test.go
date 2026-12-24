@@ -210,7 +210,7 @@ func TestFilesystemAssetPathColonFilename(t *testing.T) {
 	}
 }
 
-func TestFilesystemAssetPathRejectsGodotSeparatorAliases(t *testing.T) {
+func TestFilesystemAssetPathPreservesPOSIXNames(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("backslashes cannot be part of Windows filenames")
 	}
@@ -222,6 +222,8 @@ func TestFilesystemAssetPathRejectsGodotSeparatorAliases(t *testing.T) {
 	}
 	for _, tc := range []struct{ project, assets, name string }{
 		{".", "assets", `字:句\一/image.png`},
+		{".", "assets", `costume-\_.png`},
+		{".", "assets", "costume-%5C_.png"},
 		{".", `assets\dir`, "image.png"},
 		{`project\dir`, `project\dir/assets`, "image.png"},
 	} {
@@ -233,8 +235,8 @@ func TestFilesystemAssetPathRejectsGodotSeparatorAliases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resolver.filesystemPath(tc.name); got != "" {
-			t.Errorf("Godot path = %q for %+v", got, tc)
+		if got, want := resolver.filesystemPath(tc.name), filepath.Join(assets, tc.name); got != want {
+			t.Errorf("filesystemPath(%q) = %q, want %q", tc.name, got, want)
 		}
 	}
 }
@@ -287,7 +289,10 @@ func TestBuildFilesystemAssetPath(t *testing.T) {
 		{name: "reject Windows drive absolute path", path: "C:/outside/image.png", want: ""},
 		{name: "reject Windows drive absolute project URI", path: "res://z:/outside/image.png", want: ""},
 		{name: "reject Windows path", path: `C:\outside\image.png`, want: ""},
+		{name: "reject drive-relative path", path: `C:outside\image.png`, want: ""},
 		{name: "reject UNC path", path: `\\server\share\image.png`, want: ""},
+		{name: "reject backslash traversal", path: `dir\..\outside.png`, want: ""},
+		{name: "reject backslash in project URI", path: `res://sprites/Bell\1/bell.wav`, want: ""},
 	}
 
 	for _, tt := range tests {
@@ -344,6 +349,8 @@ func TestPackmodePathRejectsEscapeAfterCleaning(t *testing.T) {
 		{"../../shared/..", ""},
 		{"../../../shared/cat.svg", ""},
 		{"res://../../shared/cat.svg", ""},
+		{`sprites/TextEngine/costume-\_.png`, ""},
+		{`res://sprites/TextEngine/costume-\_.png`, ""},
 	} {
 		t.Run(tc.reference, func(t *testing.T) {
 			if got := resolver.packmodePath(tc.reference); got != tc.want {

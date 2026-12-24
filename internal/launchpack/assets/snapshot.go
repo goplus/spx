@@ -24,6 +24,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/goplus/spx/v4/internal/base/assetpath"
 )
 
 const maxConfigBytes = int64(16 << 20)
@@ -159,7 +161,7 @@ func verifyRegularFile(root *os.Root, name string) error {
 }
 
 func inspectPath(root *os.Root, name string, finalDirectory bool) ([]os.FileInfo, error) {
-	if name == "" || name == "." || name == ".." || path.IsAbs(name) || path.Clean(name) != name || strings.HasPrefix(name, "../") || strings.ContainsAny(name, "\\\x00") {
+	if !assetpath.Native.ValidPath(name) {
 		return nil, fmt.Errorf("projectassets: unsafe project path %q", name)
 	}
 	parts := strings.Split(name, "/")

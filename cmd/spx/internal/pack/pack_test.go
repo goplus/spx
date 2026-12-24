@@ -18,13 +18,16 @@ package pack
 
 import (
 	"archive/zip"
+	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -68,6 +71,9 @@ func TestPackProjectIncludesResourcesWithinProject(t *testing.T) {
 	}
 
 	snapshot := readZipSnapshot(t, zipPath)
+	if _, found := snapshot.contents[".spx-archive/paths.json"]; found {
+		t.Fatal("ordinary project should not contain an alias manifest")
+	}
 	for name, want := range map[string]string{
 		"assets/res/bg.png":              "bg",
 		"assets/res/hero.png":            "hero",
@@ -291,7 +297,7 @@ func TestWriteZipEntriesRejectsFileReplacedAfterCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 || entries[0].relPath != "asset.txt" {
+	if len(entries) != 1 || entries[0].localPath != "asset.txt" {
 		t.Fatalf("collected entries = %+v, want asset.txt relative to its project root", entries)
 	}
 	externalPath := filepath.Join(t.TempDir(), "external.txt")
@@ -314,14 +320,22 @@ func TestWriteZipEntriesRejectsFileReplacedAfterCollection(t *testing.T) {
 
 func TestWriteZipEntriesRejectsInvalidCollectedNames(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		zipName string
-		wantErr string
+		name        string
+		projectPath string
+		wantErr     string
 	}{
-		{name: "drive absolute", zipName: "C:/asset.txt", wantErr: "unsafe zip name"},
-		{name: "parent traversal", zipName: "../asset.txt", wantErr: "unsafe zip name"},
-		{name: "nested traversal", zipName: "nested/../../asset.txt", wantErr: "unsafe zip name"},
-		{name: "duplicate", zipName: "same.txt", wantErr: "duplicates zip name"},
+		{name: "empty", projectPath: "", wantErr: "unsafe zip name"},
+		{name: "absolute", projectPath: "/absolute", wantErr: "unsafe zip name"},
+		{name: "empty segment", projectPath: "assets//a", wantErr: "unsafe zip name"},
+		{name: "prototype", projectPath: "__proto__", wantErr: "unsafe zip name"},
+		{name: "UNC", projectPath: `\\host\share`, wantErr: "unsafe zip name"},
+		{name: "drive relative", projectPath: "C:relative", wantErr: "unsafe zip name"},
+		{name: "NUL in alias", projectPath: "assets/a\\b\x00", wantErr: "unsafe zip name"},
+		{name: "duplicate alias", projectPath: `assets/sprite\alias.png`, wantErr: "duplicates zip name"},
+		{name: "drive absolute", projectPath: "C:/asset.txt", wantErr: "unsafe zip name"},
+		{name: "parent traversal", projectPath: "../asset.txt", wantErr: "unsafe zip name"},
+		{name: "nested traversal", projectPath: "nested/../../asset.txt", wantErr: "unsafe zip name"},
+		{name: "duplicate", projectPath: "same.txt", wantErr: "duplicates zip name"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			projectDir := t.TempDir()
@@ -337,7 +351,7 @@ func TestWriteZipEntriesRejectsInvalidCollectedNames(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i := range entries {
-				entries[i].zipName = tc.zipName
+				entries[i].projectPath = tc.projectPath
 			}
 			zipWriter := zip.NewWriter(io.Discard)
 			err = writeZipEntries(zipWriter, root, entries)
@@ -587,9 +601,9 @@ func TestCollectProjectEntriesSkipsBuildMetadataAndOutputAliases(t *testing.T) {
 	}
 	var got []string
 	for _, entry := range entries {
-		got = append(got, filepath.ToSlash(entry.relPath))
+		got = append(got, entry.projectPath)
 	}
-	if want := []string{"assets", "assets/keep.png", "nested", "nested/go.sum", "nested/keep.txt"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"assets", "assets/keep.png", "nested", "nested/go.sum", "nested/keep.txt"}; !slices.Equal(got, want) {
 		t.Fatalf("collected = %q, want %q", got, want)
 	}
 	for _, tc := range []struct{ name, base, destination string }{
@@ -629,13 +643,13 @@ func TestWriteZipEntriesDetectsWriteFailuresAndConcurrentFileChanges(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			entry := archiveEntry{zipName: filepath.ToSlash(relative), info: info, relPath: relative}
+			entry := archiveEntry{projectPath: filepath.ToSlash(relative), info: info, localPath: relative}
 			if strings.Contains(kind, "header too long") {
-				entry.zipName = strings.Repeat("a", 1<<16)
+				entry.projectPath = strings.Repeat("a", 1<<16)
 			}
 			if kind == "file replaced before opening" {
 				// Flush the ZIP header before StableReader checks the collected file.
-				entry.zipName = strings.Repeat("a", 8192)
+				entry.projectPath = strings.Repeat("a", 8192)
 			}
 			writeErr := errors.New("archive destination failed")
 			writes := 0
@@ -679,11 +693,6 @@ func TestWriteZipEntriesDetectsWriteFailuresAndConcurrentFileChanges(t *testing.
 			}
 		})
 	}
-	for _, name := range []string{"", "/absolute", "C:/a/b", `\\host\share`} {
-		if validZipEntryName(name) {
-			t.Fatalf("accepted zip name %q", name)
-		}
-	}
 }
 
 func TestPackProjectAllowsMissingBinaryForPackedSprite(t *testing.T) {
@@ -695,15 +704,79 @@ func TestPackProjectAllowsMissingBinaryForPackedSprite(t *testing.T) {
 	}
 }
 
-func TestPackProjectRejectsUnrepresentablePhysicalName(t *testing.T) {
+func TestPackProjectPreservesLiteralAssetPaths(t *testing.T) {
 	if filepath.Separator == '\\' {
 		t.Skip("backslash separates Windows paths")
 	}
 	project := t.TempDir()
+	const (
+		index      = "assets/sprites/TextEngine/index.json"
+		costume    = `assets/sprites/TextEngine/costume-\_.png`
+		soundIndex = `assets/sounds/铃\声/index.json`
+		sound      = `assets/sounds/铃\声/ring.wav`
+	)
+	const config = `{"costumes":[{"path":"costume-\\_.png"},{"path":"costume-%5C_.png"}]}`
+	files := map[string]string{
+		"assets/index.json": "{}",
+		index:               config,
+		costume:             "literal",
+		"assets/sprites/TextEngine/costume-%5C_.png": "percent",
+		"assets/sprites/TextEngine/costume-/_.png":   "nested",
+		soundIndex: `{"path":"ring.wav"}`,
+		sound:      "ring",
+	}
+	for name, content := range files {
+		writeTestFile(t, filepath.Join(project, name), content)
+	}
+	archive := filepath.Join(t.TempDir(), "game.zip")
+	if err := PackProject(project, archive); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := readZipSnapshot(t, archive)
+	for name := range snapshot.counts {
+		if strings.ContainsRune(name, '\\') {
+			t.Errorf("non-portable ZIP entry %q", name)
+		}
+	}
+	got := snapshot.contents
+	var manifest pathManifest
+	if err := json.Unmarshal([]byte(got[".spx-archive/paths.json"]), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Version != 1 || !slices.Equal(manifest.Paths, []string{soundIndex, sound, costume}) {
+		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+	delete(got, ".spx-archive/paths.json")
+	for i, path := range manifest.Paths {
+		name := ".spx-archive/" + strconv.Itoa(i)
+		got[path] = got[name]
+		delete(got, name)
+	}
+	if !maps.Equal(got, files) {
+		t.Errorf("restored files = %q, want %q", got, files)
+	}
+}
+
+func TestPackProjectRejectsReservedArchiveDirectory(t *testing.T) {
+	project := t.TempDir()
 	writeTestFile(t, filepath.Join(project, "assets", "index.json"), "{}")
-	writeTestFile(t, filepath.Join(project, "assets", `sprite\alias.png`), "image")
-	if err := PackProject(project, filepath.Join(t.TempDir(), "game.zip")); err == nil || !strings.Contains(err.Error(), "unsafe zip name") {
-		t.Fatalf("PackProject error = %v, want unsafe zip name", err)
+	writeTestFile(t, filepath.Join(project, ".spx-archive", "paths.json"), "{}")
+	if err := PackProject(project, filepath.Join(t.TempDir(), "game.zip")); err == nil || !strings.Contains(err.Error(), "reserved") {
+		t.Fatalf("PackProject error = %v, want reserved directory", err)
+	}
+}
+
+func TestPackProjectRejectsUnsafeBackslashes(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("backslash separates Windows paths")
+	}
+	for _, name := range []string{`assets/..\escape.png`, `assets/sub\..\escape.png`, `main\other.spx`} {
+		project := t.TempDir()
+		writeTestFile(t, filepath.Join(project, "assets", "index.json"), "{}")
+		writeTestFile(t, filepath.Join(project, name), "image")
+		if err := PackProject(project, filepath.Join(t.TempDir(), "game.zip")); err == nil || !strings.Contains(err.Error(), "unsafe zip name") {
+			t.Fatalf("PackProject(%q) error = %v, want unsafe zip name", name, err)
+		}
 	}
 }
 

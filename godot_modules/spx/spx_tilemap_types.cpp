@@ -30,8 +30,8 @@
 
 #include "spx_tilemap_types.h"
 
-#include "core/io/file_access.h"
 #include "core/io/json.h"
+#include "spx_asset_fs.h"
 
 // ============================================================================
 // Helper functions for parsing arrays
@@ -160,7 +160,7 @@ void SpxTileMapData::from_json(const Dictionary &dict) {
 }
 
 bool SpxTileMapData::parse_from_file(const String &json_path, SpxTileMapData &out_data) {
-	Ref<FileAccess> file = FileAccess::open(json_path, FileAccess::READ);
+	Ref<FileAccess> file = SpxAssetFS::open(json_path);
 	if (file.is_null()) {
 		ERR_PRINT("SpxTileMapData: Failed to open JSON file: " + json_path);
 		return false;
