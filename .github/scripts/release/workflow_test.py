@@ -10,9 +10,23 @@ import tempfile
 import unittest
 
 from plan import PLATFORM_ASSETS
-from test_support import (WORKFLOWS, action_steps, job_condition, job_needs,
+from test_support import (WORKFLOWS, action_steps, assert_gate_results, job_condition, job_needs,
                           load_workflow, named_step, run_command, run_shell, step_script,
                           write_executable)
+
+
+RELEASE_PATHS = {
+    "dry-run": ("build-release", "run-spxbench-suite"),
+    "publish-runtime": ("build-release", "publish-runtime"),
+    "publish-release": ("build-release", "publish-runtime", "prepare-spx-release", "publish-npm", "publish-spx-release"),
+    "publish-dev-npm": ("validate-dev-npm", "publish-dev-npm"),
+}
+
+
+def release_step(job, command):
+    script = f"python3 .github/scripts/release/{command}"
+    step, = (step for step in job["steps"] if step.get("run") == script)
+    return step
 
 
 class ReleaseWorkflowTest(unittest.TestCase):
@@ -24,14 +38,17 @@ class ReleaseWorkflowTest(unittest.TestCase):
         cls.build_jobs = cls.build_workflow["jobs"]
         cls.suite_workflow = load_workflow(WORKFLOWS / "run_spxbench_suite.yml")
         cls.suite_job = cls.suite_workflow["jobs"]["run-spxbench-suite"]
+        cls.release_artifact, = (s for s in cls.suite_job["steps"] if s.get("id") == "release")
+        web = load_workflow(WORKFLOWS / "package_web.yml")["jobs"]["package-web"]
+        cls.web_packages = web["strategy"]["matrix"]["include"]
 
     def test_release_identity_permissions_and_input_contract(self):
         inputs = self.workflow["on"]["workflow_dispatch"]["inputs"]
         self.assertEqual(inputs["release_tag"]["required"], "false")
-        dev_target = named_step(self.jobs["validate-dev-npm"], "Validate development npm inputs")
+        dev_target = release_step(self.jobs["validate-dev-npm"], "plan.py dev-target")
         self.assertEqual(dev_target["env"]["DEFAULT_RELEASE_TAG"], inputs["release_tag"]["default"])
-        self.assertEqual(inputs["operation"]["options"],
-                         ["dry-run", "publish-runtime", "publish-release", "publish-dev-npm"])
+        self.assertCountEqual(inputs["operation"]["options"], RELEASE_PATHS)
+        self.assertEqual(inputs["operation"]["default"], "dry-run")
         self.assertEqual(self.workflow["concurrency"], {"group": "spx-release", "cancel-in-progress": "false"})
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
         for name in ("publish-runtime", "prepare-spx-release", "publish-spx-release"):
@@ -58,56 +75,59 @@ class ReleaseWorkflowTest(unittest.TestCase):
             self.assertEqual(spec["type"], "string")
             self.assertEqual(spec["required"], "false" if name == "reuse_engine_version" else "true")
         self.assertEqual(interface["inputs"]["reuse_engine_version"]["default"], "")
-        outputs = {"release_tag", "version", "runtime_version", "runtime_tag",
-                   "runtime_manifest", "runtime_state", "release_repository"}
-        self.assertEqual(set(interface["outputs"]), outputs)
-        self.assertEqual(set(re.findall(r"needs\.build-release\.outputs\.([a-z_]+)",
-                                        (WORKFLOWS / "release.yml").read_text())), outputs)
-        for name in outputs:
-            self.assertEqual(interface["outputs"][name]["value"], f"${{{{ jobs.plan-release.outputs.{name} }}}}")
+        consumed = set(re.findall(r"needs\.build-release\.outputs\.([a-z_]+)", str(self.jobs)))
+        self.assertEqual({name: spec["value"] for name, spec in interface["outputs"].items()},
+                         {name: f"${{{{ jobs.plan-release.outputs.{name} }}}}" for name in consumed})
 
-    def test_scripts_are_wired_after_their_source_checkout(self):
-        commands = {
-            "plan-release": {
-                "Validate release inputs": "release/plan.py inputs",
-                "Enforce runtime reuse policy": "release/plan.py runtime-policy",
-                "Summarize locked Godot source ancestry": "release/plan.py ancestry-summary",
-                "Validate immutable publish targets": "release/publish.py validate-targets",
-            },
-            "validate-dev-npm": {
-                "Validate development npm inputs": "release/plan.py dev-target",
-                "Require reusable development runtime": "release/plan.py dev-runtime-policy",
-            },
-            "prepare-spx-release": {"Prepare SPX release draft": "release/publish.py spx"},
-        }
-        for job_name, steps in commands.items():
-            job = {**self.build_jobs, **self.jobs}[job_name]
+    def test_job_results_and_outputs_require_direct_dependencies(self):
+        for jobs in (self.jobs, self.build_jobs):
+            for name, job in jobs.items():
+                for source in set(re.findall(r"needs\.([\w-]+)\.(?:outputs|result)\b", str(job))):
+                    self.assertIn(source, job_needs(job), name)
+
+    def test_release_scripts_run_after_checkout(self):
+        for job, commands in (
+            (self.build_jobs["plan-release"], ("plan.py inputs", "plan.py runtime-policy",
+                                                "plan.py ancestry-summary", "publish.py validate-targets")),
+            (self.jobs["validate-dev-npm"], ("plan.py dev-target", "plan.py dev-runtime-policy")),
+            (self.jobs["prepare-spx-release"], ("publish.py spx",)),
+        ):
             checkout, = action_steps(job, "actions/checkout")
-            for name, command in steps.items():
-                with self.subTest(job=job_name, step=name):
-                    step = named_step(job, name)
-                    self.assertEqual(step["run"], f"python3 .github/scripts/{command}")
+            for command in commands:
+                with self.subTest(command=command):
+                    step = release_step(job, command)
                     self.assertLess(job["steps"].index(checkout), job["steps"].index(step))
-        checkout, = action_steps(self.jobs["prepare-spx-release"], "actions/checkout")
-        self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": "false"})
+
+    def test_release_checkouts_pin_the_event_commit_and_drop_credentials(self):
+        for job in (self.jobs["publish-runtime"], self.jobs["prepare-spx-release"],
+                    self.jobs["validate-dev-npm"], self.suite_job):
+            checkout, = action_steps(job, "actions/checkout")
+            self.assertEqual(checkout["with"], {"ref": "${{ github.sha }}", "persist-credentials": "false"})
+
+    def test_release_plan_validates_platforms_before_runtime_resolution(self):
         planning = self.build_jobs["plan-release"]
-        plan = named_step(planning, "Validate release inputs")
+        plan = release_step(planning, "plan.py inputs")
+        resolve, = (step for step in planning["steps"] if step.get("id") == "runtime")
         self.assertEqual(plan["env"]["PLATFORMS_INPUT"], "${{ inputs.platforms }}")
-        self.assertLess(planning["steps"].index(plan), planning["steps"].index(named_step(planning, "Resolve locked runtime release")))
+        self.assertLess(planning["steps"].index(plan), planning["steps"].index(resolve))
         self.assertEqual(planning["outputs"]["package_platforms"],
-                         "${{ steps." + plan["id"] + ".outputs.package_platforms }}")
+                         f"${{{{ steps.{plan['id']}.outputs.package_platforms }}}}")
 
     def test_ready_runtime_reuse_does_not_require_checkout_or_mutations(self):
         job = self.jobs["publish-runtime"]
-        for name in ("Check out release source for the publish guard", "Download assembled runtime release",
-                     "Revalidate locked Godot ancestry before publishing"):
-            self.assertEqual(job_condition(named_step(job, name)), "needs.build-release.outputs.runtime_state=='missing'")
-        toolchain, = action_steps(job, "./.github/actions/setup-toolchain")
-        self.assertEqual(job_condition(toolchain), "needs.build-release.outputs.runtime_state=='missing'")
-        self.assertLess(job["steps"].index(toolchain),
-                        job["steps"].index(named_step(job, "Publish immutable runtime release")))
+        *preparation, publish = job["steps"]
+        for step in preparation:
+            self.assertEqual(job_condition(step), "needs.build-release.outputs.runtime_state=='missing'")
+        checkout, = action_steps(job, "actions/checkout")
+        setup, = action_steps(job, "./.github/actions/setup-toolchain")
+        verify, = (step for step in preparation
+                   if step.get("run") == "python3 .github/scripts/runtime/lock_snapshot.py verify-godot")
+        for step in (verify, setup):
+            self.assertLess(preparation.index(checkout), preparation.index(step))
+        self.assertEqual(len(action_steps(job, "actions/download-artifact")), 1)
+        self.assertNotIn("if", publish)
         with tempfile.TemporaryDirectory() as directory:
-            result = run_shell(step_script(job, "Publish immutable runtime release"), cwd=directory,
+            result = run_shell(publish["run"], cwd=directory,
                                env={"RUNTIME_STATE": "ready", "RELEASE_TAG": "runtime-v4.0.0"})
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("Reusing verified public runtime release", result.stdout)
@@ -149,22 +169,20 @@ class ReleaseWorkflowTest(unittest.TestCase):
         self.assertEqual(call["secrets"], {"SPXBENCH_API_TOKEN": "${{ secrets.SPXBENCH_API_TOKEN }}"})
         self.assertEqual(set(self.suite_workflow["on"]), {"workflow_call"})
         interface = self.suite_workflow["on"]["workflow_call"]
-        self.assertEqual(set(interface["inputs"]), {"version", "suite_name", "artifact_id", "artifact_run_id", "target_sha"})
-        for name in ("version", "suite_name"):
-            self.assertEqual(interface["inputs"][name]["type"], "string")
-            self.assertEqual(interface["inputs"][name]["required"], "true")
-        for name, kind, default in (("artifact_id", "string", ""), ("artifact_run_id", "number", "0"),
-                                    ("target_sha", "string", "")):
-            self.assertEqual(interface["inputs"][name]["type"], kind)
-            self.assertEqual(interface["inputs"][name]["default"], default)
-            self.assertNotEqual(interface["inputs"][name].get("required"), "true")
+        inputs = interface["inputs"]
+        self.assertEqual({k: v["type"] for k, v in inputs.items()}, {
+            "version": "string", "suite_name": "string", "artifact_id": "string",
+            "artifact_run_id": "number", "target_sha": "string",
+        })
+        self.assertEqual({k for k, v in inputs.items() if v.get("required") == "true"}, {"version", "suite_name"})
+        self.assertEqual({k: v["default"] for k, v in inputs.items() if "default" in v},
+                         {"artifact_id": "", "artifact_run_id": "0", "target_sha": ""})
         self.assertEqual(set(interface["secrets"]), set(call["secrets"]))
         self.assertEqual(interface["secrets"]["SPXBENCH_API_TOKEN"]["required"], "true")
         self.assertEqual(self.suite_job["permissions"], {"contents": "read", "actions": "read"})
 
     def test_web_packages_match_the_release_plan_and_locked_templates(self):
-        package = load_workflow(WORKFLOWS / "package_web.yml")["jobs"]["package-web"]
-        entries = package["strategy"]["matrix"]["include"]
+        entries = self.web_packages
         lock = json.loads((WORKFLOWS.parent.parent / "internal/release/runtime.lock.json").read_text())
         self.assertCountEqual([entry["zip_file"] for entry in entries], PLATFORM_ASSETS["web"])
         for entry in entries:
@@ -174,9 +192,8 @@ class ReleaseWorkflowTest(unittest.TestCase):
     def test_candidate_validation_downloads_only_the_normal_web_archive(self):
         job = self.suite_job
         download, = action_steps(job, "actions/download-artifact")
-        resolve = named_step(job, "Resolve release Web artifact")
-        package = load_workflow(WORKFLOWS / "package_web.yml")["jobs"]["package-web"]
-        normal, = (entry for entry in package["strategy"]["matrix"]["include"] if entry["mode"] == "normal")
+        resolve = self.release_artifact
+        normal, = (entry for entry in self.web_packages if entry["mode"] == "normal")
         self.assertIn(f"artifacts?name={normal['artifact_name']}", resolve["run"])
         self.assertEqual(job_condition(resolve), "inputs.artifact_id==''")
         self.assertEqual(download["with"], {
@@ -186,16 +203,11 @@ class ReleaseWorkflowTest(unittest.TestCase):
             "path": "${{ runner.temp }}/spxbench-candidate",
             "merge-multiple": "true",
         })
-        validation = named_step(job, "Run spxbench regression suite")
+        validation = release_step(job, "run_spxbench_suite.py")
         checkout, = action_steps(job, "actions/checkout")
-        self.assertEqual(checkout["with"], {
-            "ref": "${{ github.sha }}",
-            "persist-credentials": "false",
-        })
         self.assertLess(job["steps"].index(checkout), job["steps"].index(validation))
         self.assertLess(job["steps"].index(resolve), job["steps"].index(download))
         self.assertLess(job["steps"].index(download), job["steps"].index(validation))
-        self.assertEqual(validation["run"], "python3 .github/scripts/release/run_spxbench_suite.py")
         self.assertEqual(job["env"]["CANDIDATE_VERSION"],
                          "${{ inputs.version }}-rc.${{ github.run_id }}.${{ github.run_attempt }}")
         self.assertEqual(validation["env"], {
@@ -208,7 +220,7 @@ class ReleaseWorkflowTest(unittest.TestCase):
         })
 
     def test_resolves_exactly_one_live_release_artifact_from_current_run(self):
-        script = step_script(self.suite_job, "Resolve release Web artifact")
+        script = self.release_artifact["run"]
         live = {"name": "web-release", "expired": False, "id": 23}
         other = {**live, "name": "web-minigame-release"}
         expired = {**live, "expired": True}
@@ -308,21 +320,29 @@ class ReleaseWorkflowTest(unittest.TestCase):
             with self.subTest(inputs=values, cancelled=cancelled):
                 self.assertEqual(eval(expression, {"__builtins__": {}}), expected)
 
-    def test_publication_scheduling_and_development_isolation(self):
-        contract = {
-            "build-release": ((), "inputs.operation!='publish-dev-npm'"),
-            "run-spxbench-suite": (("build-release",), "!cancelled()&&inputs.operation=='dry-run'&&needs.build-release.result=='success'"),
-            "publish-runtime": (("build-release",), "!cancelled()&&inputs.operation!='dry-run'&&needs.build-release.result=='success'"),
-            "prepare-spx-release": (("build-release", "publish-runtime"), "!cancelled()&&inputs.operation=='publish-release'&&needs.publish-runtime.result=='success'"),
-            "publish-npm": (("build-release", "prepare-spx-release"), "!cancelled()&&inputs.operation=='publish-release'&&needs.prepare-spx-release.result=='success'"),
-            "publish-spx-release": (("build-release", "prepare-spx-release", "publish-npm"), "!cancelled()&&inputs.operation=='publish-release'&&needs.publish-npm.result=='success'"),
-            "validate-dev-npm": ((), "inputs.operation=='publish-dev-npm'"),
-            "publish-dev-npm": (("validate-dev-npm",), "!cancelled()&&inputs.operation=='publish-dev-npm'&&needs.validate-dev-npm.result=='success'"),
-        }
-        self.assertEqual(set(self.jobs), {*contract, "release-gate"})
-        for name, (needs, condition) in contract.items():
-            self.assertEqual(job_needs(self.jobs[name]), needs, name)
-            self.assertEqual(job_condition(self.jobs[name]), condition, name)
+    def test_development_npm_is_independent_of_release_builds(self):
+        self.assertEqual(job_condition(self.jobs["build-release"]), "inputs.operation!='publish-dev-npm'")
+        validate, publish = RELEASE_PATHS["publish-dev-npm"]
+        self.assertEqual(job_condition(self.jobs[validate]), "inputs.operation=='publish-dev-npm'")
+        self.assertFalse(job_needs(self.jobs[validate]))
+        self.assertEqual(job_needs(self.jobs[publish]), (validate,))
+        self.assertNotIn("if", self.jobs[publish])
+
+    def test_release_jobs_check_direct_results_after_optional_build_jobs(self):
+        # Implicit success() can include skipped jobs inside build-release.
+        for operation, path in RELEASE_PATHS.items():
+            if path[0] != "build-release":
+                continue
+            for previous, name in zip(path, path[1:]):
+                with self.subTest(job=name):
+                    job = self.jobs[name]
+                    required = {"build-release", previous}
+                    self.assertCountEqual(job_needs(job), required)
+                    selector = ("(inputs.operation=='publish-runtime'||inputs.operation=='publish-release')"
+                                if name == "publish-runtime" else f"inputs.operation=='{operation}'")
+                    self.assertCountEqual(job_condition(job).split("&&"), [
+                        "!cancelled()", selector, *(f"needs.{dep}.result=='success'" for dep in required),
+                    ])
 
     def test_assembly_requires_successful_prerequisites_and_selected_packages(self):
         job = self.build_jobs["assemble-release"]
@@ -360,29 +380,22 @@ class ReleaseWorkflowTest(unittest.TestCase):
 
     def test_release_gate_is_operation_aware_and_fail_closed(self):
         gate = self.jobs["release-gate"]
-        required = {
-            "dry-run": ("build-release", "run-spxbench-suite"),
-            "publish-runtime": ("build-release", "publish-runtime"),
-            "publish-release": ("build-release", "publish-runtime", "prepare-spx-release", "publish-npm", "publish-spx-release"),
-            "publish-dev-npm": ("validate-dev-npm", "publish-dev-npm"),
-        }
-        terminal_jobs = (*required["publish-release"], "run-spxbench-suite", *required["publish-dev-npm"])
-        self.assertEqual(job_needs(gate), terminal_jobs)
+        jobs = set().union(*RELEASE_PATHS.values())
+        self.assertEqual(set(self.jobs), jobs | {"release-gate"})
+        self.assertCountEqual(job_needs(gate), jobs)
         self.assertEqual(job_condition(gate), "!cancelled()")
-        step = named_step(gate, "Require the selected operation's terminal jobs")
+        step, = gate["steps"]
         self.assertEqual(step["env"], {"OPERATION": "${{ inputs.operation }}", "NEEDS_JSON": "${{ toJSON(needs) }}"})
-        self.assertEqual(step["shell"], "python")
-        for operation, jobs in required.items():
-            success = {job: {"result": "success" if job in jobs else "skipped"} for job in terminal_jobs}
-            result = run_command([sys.executable, "-c", step["run"]], env={"OPERATION": operation, "NEEDS_JSON": json.dumps(success)})
-            self.assertEqual(result.returncode, 0, result.stderr)
-            for job, status in itertools.product(jobs, ("skipped", "failure", "cancelled", None)):
-                with self.subTest(operation=operation, job=job, status=status):
-                    failed = {**success, job: {"result": status}}
-                    result = run_command([sys.executable, "-c", step["run"]], env={"OPERATION": operation, "NEEDS_JSON": json.dumps(failed)})
-                    self.assertNotEqual(result.returncode, 0, result.stdout)
-        result = run_command([sys.executable, "-c", step["run"]], env={"OPERATION": "unknown", "NEEDS_JSON": "{}"})
-        self.assertNotEqual(result.returncode, 0, result.stdout)
+
+        for operation, path in RELEASE_PATHS.items():
+            expected = {job: "success" if job in path else "skipped" for job in jobs}
+            assert_gate_results(self, step, expected, OPERATION=operation)
+        for operation in ("unknown", ""):
+            result = run_command([sys.executable, "-c", step["run"]], env={
+                "OPERATION": operation, "NEEDS_JSON": "{}",
+            })
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Unsupported release operation", result.stderr)
 
 
 class StandaloneWorkflowTest(unittest.TestCase):
