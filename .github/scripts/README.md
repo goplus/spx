@@ -35,7 +35,7 @@ Changes to this path must be coordinated with the Godot consumers.
 
 | Entry point | Responsibility |
 | --- | --- |
-| `ci.yml` | Select the runtime path, enforce the CI gate, and upload Go/C++ coverage before requesting combined checks |
+| `ci.yml` | Use `ci/runtime_policy.py` to select a published runtime or module artifacts for the Web build and verify the selected path before uploading coverage |
 | `check_source.yml` | Check generated source, syntax, contracts, and native/Web tests |
 | `build_go.yml` | Build Go on each OS and test platform-specific behavior |
 | `build_web.yml` / `test_godot_module.yml` | Build with a published Web runtime / test the current module against locked Godot and produce the C++ coverage artifact |
