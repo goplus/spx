@@ -1,8 +1,10 @@
 """Small test helpers shared by CI, release, and npm contract tests."""
 
+import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import yaml
 
@@ -49,3 +51,29 @@ def step_script(job, name):
 
 def action_steps(job, action):
     return [step for step in job["steps"] if step.get("uses", "").split("@")[0] == action]
+
+
+def assert_gate_results(test, step, expected, **inputs):
+    """Run an inline Python gate, then change one dependency at a time."""
+    def run(needs):
+        return run_command([sys.executable, "-c", step["run"]],
+                           env={**inputs, "NEEDS_JSON": json.dumps(needs)})
+
+    test.assertEqual(step["shell"], "python")
+    valid = {job: {"result": status} for job, status in expected.items()}
+    passed = run(valid)
+    test.assertEqual(passed.returncode, 0, passed.stderr)
+    statuses = ("success", "failure", "skipped", "cancelled", "", None)
+    for job, required in expected.items():
+        cases = [{"result": status} for status in statuses if status != required]
+        for value in [*cases, {}, None]:
+            with test.subTest(**inputs, job=job, value=value):
+                invalid = valid.copy()
+                if value is None:
+                    del invalid[job]
+                else:
+                    invalid[job] = value
+                result = run(invalid)
+                test.assertNotEqual(result.returncode, 0, result.stdout)
+                actual = (value or {}).get("result", "missing")
+                test.assertIn(f"{job}: expected {required}, got {actual}", result.stderr)

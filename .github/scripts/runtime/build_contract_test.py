@@ -14,47 +14,50 @@ import unittest
 from pathlib import Path
 
 from runtime import build_contract as contract
-from test_support import REPO_ROOT, SCRIPTS
+from test_support import REPO_ROOT, WORKFLOWS, action_steps, load_workflow, run_shell
 
 
-LOCK_PATH = REPO_ROOT / "internal/release/runtime.lock.json"
+CONTRACT_PATH = Path(".github/scripts/runtime/build_contract.py")
+LOCK_PATH = Path("internal/release/runtime.lock.json")
+SPARSE_FILES = (CONTRACT_PATH, LOCK_PATH)
 
 
 class RuntimeBuildContractTest(unittest.TestCase):
     def setUp(self):
-        self.lock = contract.load_runtime_lock(LOCK_PATH)
+        self.lock = contract.load_runtime_lock(REPO_ROOT / LOCK_PATH)
+
+    def sparse_checkout(self):
+        # Godot reads these two files before Go or the SPX module is available.
+        checkout = tempfile.TemporaryDirectory()
+        self.addCleanup(checkout.cleanup)
+        root = Path(checkout.name)
+        for path in SPARSE_FILES:
+            target = root / path
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(REPO_ROOT / path, target)
+        return root
 
     def test_pinned_godot_sparse_checkout_needs_only_contract_and_lock(self):
-        # The pinned Godot action checks out exactly these two files before Go
-        # or the SPX module is available. An importing compatibility wrapper
-        # would break this bootstrap even if a full-checkout test passed.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            script = root / ".github/scripts/runtime/build_contract.py"
-            lock = root / "internal/release/runtime.lock.json"
-            script.parent.mkdir(parents=True)
-            lock.parent.mkdir(parents=True)
-            shutil.copyfile(SCRIPTS / "runtime/build_contract.py", script)
-            shutil.copyfile(LOCK_PATH, lock)
-            cases = [("toolchain", None), *(("source", scope) for scope in ("native", "web", "android"))]
-            for command, scope in cases:
-                with self.subTest(scope=scope, command=command):
-                    output = root / f"{scope}-{command}.out"
-                    args = [command, "--lock", str(lock), "--github-output", str(output)]
-                    if command == "source":
-                        args += ["--runtime-version", self.lock["runtime_version"],
-                                 "--runtime-abi", str(self.lock["runtime_abi"]),
-                                 "--godot-origin", self.lock["godot"]["repository"],
-                                 "--godot-commit", self.lock["godot"]["commit"],
-                                 "--toolchain-scope", scope]
-                    result = subprocess.run([sys.executable, "-I", str(script), *args],
-                                            cwd=root, capture_output=True, text=True)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertIn(f"go-version={self.lock['toolchain']['go']}\n", output.read_text())
-                    if command == "source":
-                        self.assertRegex(output.read_text(), r"(?m)^engine-toolchain-sha256=[0-9a-f]{64}$")
-                    self.assertEqual(result.stdout, self.lock["module"]["path"] + "\n"
-                                     if command == "source" else "")
+        root = self.sparse_checkout()
+        cases = [("toolchain", None), *(("source", scope) for scope in ("native", "web", "android"))]
+        for command, scope in cases:
+            with self.subTest(scope=scope, command=command):
+                output = root / f"{scope}-{command}.out"
+                args = [command, "--lock", str(LOCK_PATH), "--github-output", str(output)]
+                if command == "source":
+                    args += ["--runtime-version", self.lock["runtime_version"],
+                             "--runtime-abi", str(self.lock["runtime_abi"]),
+                             "--godot-origin", self.lock["godot"]["repository"],
+                             "--godot-commit", self.lock["godot"]["commit"],
+                             "--toolchain-scope", scope]
+                result = subprocess.run([sys.executable, "-I", str(CONTRACT_PATH), *args],
+                                        cwd=root, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f"go-version={self.lock['toolchain']['go']}\n", output.read_text())
+                if command == "source":
+                    self.assertRegex(output.read_text(), r"(?m)^engine-toolchain-sha256=[0-9a-f]{64}$")
+                self.assertEqual(result.stdout, self.lock["module"]["path"] + "\n"
+                                 if command == "source" else "")
 
     def write_json(self, directory, name, value):
         path = Path(directory) / name
@@ -369,27 +372,31 @@ class RuntimeBuildContractTest(unittest.TestCase):
             self.assertIn("no validated setup-ndk alias", stderr.getvalue())
             self.assertFalse(error_output.exists())
 
-    def test_describe_cli_emits_lock_identity(self):
-        with tempfile.TemporaryDirectory() as directory:
-            output_path = Path(directory) / "output"
-            self.assertEqual(
-                contract.main(
-                    [
-                        "describe",
-                        "--lock",
-                        str(LOCK_PATH),
-                        "--github-output",
-                        str(output_path),
-                    ]
-                ),
-                0,
-            )
-            output = output_path.read_text(encoding="utf-8")
-            self.assertIn(f"runtime-version={self.lock['runtime_version']}\n", output)
-            self.assertIn(f"runtime-abi={self.lock['runtime_abi']}\n", output)
-            self.assertIn("godot-repository=goplus/godot\n", output)
-            self.assertIn(f"godot-commit={self.lock['godot']['commit']}\n", output)
-            self.assertIn(f"module-relative-path={self.lock['module']['path']}\n", output)
+    def test_module_workflow_describes_the_lock_from_a_sparse_checkout(self):
+        jobs = load_workflow(WORKFLOWS / "test_godot_module.yml")["jobs"]
+        job = jobs["resolve-inputs"]
+        checkout, = action_steps(job, "actions/checkout")
+        self.assertEqual(checkout["with"]["sparse-checkout-cone-mode"], "false")
+        root = self.sparse_checkout()
+        files = ["/" + path.as_posix() for path in SPARSE_FILES]
+        self.assertCountEqual(checkout["with"]["sparse-checkout"].splitlines(), files)
+
+        step, = (s for s in job["steps"] if s.get("id") == "lock")
+        output = root / "outputs"
+        result = run_shell(step["run"], cwd=root, env={"GITHUB_OUTPUT": str(output), "PYTHONPATH": ""})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        values = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(values, contract.describe_lock(self.lock))
+        module = jobs["test-module"]
+        self.assertEqual(module["needs"], "resolve-inputs")
+        inputs = {"runtime_version", "runtime_abi", "godot_repository", "godot_commit"}
+        self.assertEqual(job["outputs"].keys(), inputs)
+        for name in inputs:
+            key = name.replace("_", "-")
+            self.assertTrue(values[key], name)
+            self.assertEqual(job["outputs"][name], f"${{{{ steps.lock.outputs.{key} }}}}")
+            target = "godot_ref" if name == "godot_commit" else name
+            self.assertEqual(module["with"][target], f"${{{{ needs.resolve-inputs.outputs.{name} }}}}")
 
     def test_source_cli_emits_scoped_digest_and_module_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -399,7 +406,7 @@ class RuntimeBuildContractTest(unittest.TestCase):
                     [
                         "source",
                         "--lock",
-                        str(LOCK_PATH),
+                        str(REPO_ROOT / LOCK_PATH),
                         "--github-output",
                         str(output_path),
                         "--runtime-version",

@@ -64,7 +64,7 @@ jobs:
 
   test-godot-module:
     name: Test SPX module with locked Godot
-    needs: [check-source, resolve-runtime]
+    needs: resolve-runtime
     # Job conditions implicitly require every dependency to succeed; this only
     # selects the runtime path.
     if: >-

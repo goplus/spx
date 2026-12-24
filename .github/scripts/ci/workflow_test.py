@@ -8,7 +8,7 @@ import unittest
 
 from test_support import (SCRIPTS, WORKFLOWS, action_steps, job_condition, job_needs,
                         load_workflow, named_step, run_command, run_shell,
-                        step_script)
+                        step_script, assert_gate_results)
 
 CI_WORKFLOW_PATH = WORKFLOWS / "ci.yml"
 SOURCE_CHECKS_WORKFLOW_PATH = WORKFLOWS / "check_source.yml"
@@ -130,42 +130,6 @@ class CoverageWorkflowTest(unittest.TestCase):
         self.assertEqual(static["on"]["workflow_call"]["inputs"]["collect_coverage"]["default"], "false")
 
         self.assertEqual(coverage["steps"][-1], finalize)
-
-    def test_module_workflow_keeps_its_gate_without_publishing_partial_coverage(self):
-        workflow = load_workflow(MODULE_WORKFLOW_PATH)
-        self.assertEqual(workflow["permissions"], {"contents": "read"})
-        gate = workflow["jobs"]["integration-gate"]
-        self.assertEqual(job_needs(gate), ("resolve-inputs", "test-module"))
-        self.assertEqual(job_condition(gate), "!cancelled()")
-        self.assertEqual(gate["steps"][0]["name"], "Verify integration checks passed")
-        self.assertNotIn("continue-on-error", gate)
-        for step in gate["steps"]:
-            self.assertNotIn("continue-on-error", step)
-            self.assertEqual(step.get("if", "success()"), "success()")
-
-    def test_integration_gate_rejects_unsuccessful_builds(self):
-        gate = load_workflow(MODULE_WORKFLOW_PATH)["jobs"]["integration-gate"]
-        step = named_step(gate, "Verify integration checks passed")
-        self.assertEqual(step["shell"], "python")
-        self.assertEqual(step["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})
-
-        def run_gate(needs):
-            return run_command([sys.executable, "-c", step["run"]], env={"NEEDS_JSON": json.dumps(needs)})
-
-        success = {job: {"result": "success"} for job in ("resolve-inputs", "test-module")}
-        result = run_gate(success)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        for job in success:
-            for status in ("failure", "cancelled", "skipped", "", None):
-                with self.subTest(job=job, status=status):
-                    result = run_gate({**success, job: {"result": status}})
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"{job}: {status}", result.stderr)
-            for needs in ({**success, job: {}}, {key: value for key, value in success.items() if key != job}):
-                with self.subTest(job=job, missing_result=needs):
-                    result = run_gate(needs)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(f"{job}: missing", result.stderr)
 
     def test_combined_coverage_checks_preserve_cpp_carryforward(self):
         config = load_workflow(WORKFLOWS.parent / "codecov.yml")
@@ -327,6 +291,36 @@ class CIWorkflowTest(unittest.TestCase):
         self.assertEqual(job_condition(version), "inputs.upload_candidate")
         self.assertLess(job["steps"].index(version), job["steps"].index(upload))
         self.assertEqual(version["id"], "release")
+
+    def test_module_gate_requires_both_integration_jobs(self):
+        workflow = load_workflow(MODULE_WORKFLOW_PATH)
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        gate = workflow["jobs"]["integration-gate"]
+        self.assertEqual(job_needs(gate), ("resolve-inputs", "test-module"))
+        self.assertEqual(job_condition(gate), "!cancelled()")
+        step, = gate["steps"]
+        self.assertNotIn("continue-on-error", gate)
+        self.assertNotIn("continue-on-error", step)
+        self.assertEqual(step.get("if", "success()"), "success()")
+        self.assertEqual(step["env"], {"NEEDS_JSON": "${{ toJSON(needs) }}"})
+
+        assert_gate_results(self, step, dict.fromkeys(job_needs(gate), "success"))
+
+    def test_module_tests_wait_only_for_runtime_resolution(self):
+        self.assertEqual(job_needs(self.jobs["test-godot-module"]), ("resolve-runtime",))
+        self.assertFalse(job_needs(self.jobs["resolve-runtime"]))
+
+    def test_module_tests_use_the_same_spx_revision_as_source_checks(self):
+        jobs = load_workflow(MODULE_WORKFLOW_PATH)["jobs"]
+        module = jobs["test-module"]["with"]
+        self.assertEqual(module["spx_repository"], "${{ github.repository }}")
+        self.assertEqual(module["spx_ref"], "${{ github.sha }}")
+        source = load_workflow(SOURCE_CHECKS_WORKFLOW_PATH)["jobs"]["check-source"]
+        for job in (source, jobs["resolve-inputs"]):
+            checkout, = action_steps(job, "actions/checkout")
+            inputs = checkout.get("with", {})
+            self.assertEqual(inputs.get("ref", "${{ github.sha }}"), module["spx_ref"])
+            self.assertEqual(inputs.get("repository", "${{ github.repository }}"), module["spx_repository"])
 
     def test_web_bundle_reuses_source_integration_assets(self):
         build = self.jobs["build-web"]
