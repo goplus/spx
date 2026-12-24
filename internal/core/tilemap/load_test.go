@@ -27,17 +27,15 @@ import (
 	"testing"
 )
 
-type testDir struct {
-	files map[string]string
-}
+type testDir map[string]string
 
 func BenchmarkLoadNativeMap(b *testing.B) {
 	const tile = "1,100,200,0,0"
 	document := `{"layers":[{"tile_data":[` + strings.Repeat(tile+",", 299_999) + tile + `]}]}`
-	dir := testDir{files: map[string]string{
+	dir := testDir{
 		"map/tilemap.json":   document,
 		"map/decorator.json": `{"decorators":[]}`,
-	}}
+	}
 	b.SetBytes(int64(len(document)))
 	b.ReportAllocs()
 	for b.Loop() {
@@ -47,23 +45,41 @@ func BenchmarkLoadNativeMap(b *testing.B) {
 	}
 }
 
+func TestPath(t *testing.T) {
+	for _, test := range []struct {
+		path         Path
+		name, config string
+		native       bool
+	}{
+		{"", "", "", false},
+		{"tilemaps/.json", "", "tilemaps/.json", false},
+		{"tilemaps/map1.json", "map1", "tilemaps/map1.json", false},
+		{"tilemaps.json/map1", "map1", "tilemaps.json/map1/tilemap.json", true},
+		{"map.json/", "map.json", "map.json/tilemap.json", true},
+	} {
+		p := test.path
+		if p.Name() != test.name || p.ConfigPath() != test.config || p.IsNative() != test.native {
+			t.Errorf("path %q: name=%q, config=%q, native=%v", p, p.Name(), p.ConfigPath(), p.IsNative())
+		}
+	}
+}
+
 func TestLoadNativeMap(t *testing.T) {
 	dir := testDir{
-		files: map[string]string{
-			"tilemaps.json/map1/tilemap.json":   `{"layers":[]}`,
-			"tilemaps.json/map1/decorator.json": `{"version":1,"decorators":[{"name":"tree","path":"tree.png"}]}`,
-		},
+		"tilemaps.json/map1/tilemap.json":   `{"layers":[]}`,
+		"tilemaps.json/map1/decorator.json": `{"version":1,"decorators":[{"name":"tree","path":"tree.png"}]}`,
 	}
 
 	got, err := Load(dir, "tilemaps.json/map1")
 	if err != nil {
 		t.Fatalf("Load(native) error: %v", err)
 	}
-	if got.Info != (Info{Name: "map1", JSONPath: "tilemaps.json/map1/tilemap.json", Native: true}) {
-		t.Fatalf("directory map = %+v", got.Info)
+	if got.Path != "tilemaps.json/map1" || got.Legacy != nil {
+		t.Fatalf("directory map = %+v", got.Path)
 	}
-	if got.DecoratorDir != "tilemaps.json/map1" || len(got.Decorators) != 1 {
-		t.Fatalf("directory decorators = %q, %+v", got.DecoratorDir, got.Decorators)
+	base, nodes := got.Decorators()
+	if base != "tilemaps.json/map1" || len(nodes) != 1 || nodes[0].Path != "tree.png" {
+		t.Fatalf("directory decorators = %q, %+v", base, nodes)
 	}
 	if got.DecoratorErr != nil {
 		t.Fatalf("Load(native) DecoratorErr = %v", got.DecoratorErr)
@@ -82,11 +98,11 @@ func TestLoadNativeMapRequiresValidTilemapJSON(t *testing.T) {
 		{"trailing content", `{"layers":[]} trailing`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			files := map[string]string{}
+			files := testDir{}
 			if test.content != "" {
 				files["tilemaps/map1/tilemap.json"] = test.content
 			}
-			if _, err := Load(testDir{files: files}, "tilemaps/map1"); err == nil {
+			if _, err := Load(files, "tilemaps/map1"); err == nil {
 				t.Fatal("Load(native) error = nil")
 			}
 		})
@@ -97,19 +113,20 @@ func TestLoadOptionalAndMalformedData(t *testing.T) {
 	if got, err := Load(nil, ""); err != nil || !reflect.DeepEqual(got, LoadResult{}) {
 		t.Fatalf("disabled tilemap = %+v, %v", got, err)
 	}
-	for _, content := range []string{"", "{", "{} trailing"} {
+	for _, content := range []string{"", "{", `{"decorators":[{"path":"tree.png"}]} trailing`} {
 		t.Run(content, func(t *testing.T) {
-			files := map[string]string{"tilemaps/map1/tilemap.json": `{"layers":[]}`}
+			files := testDir{"tilemaps/map1/tilemap.json": `{"layers":[]}`}
 			if content != "" {
 				files["tilemaps/map1.json"] = content
 				files["tilemaps/map1/decorator.json"] = content
 			}
-			if got, err := Load(testDir{files: files}, "tilemaps/map1.json"); err == nil || !reflect.DeepEqual(got, LoadResult{}) {
+			if got, err := Load(files, "tilemaps/map1.json"); err == nil || !reflect.DeepEqual(got, LoadResult{}) {
 				t.Fatalf("invalid legacy map = %+v, %v", got, err)
 			}
 			// A failed optional decorator must not discard the valid tilemap.
-			got, err := Load(testDir{files: files}, "tilemaps/map1")
-			if err != nil || !got.Native || got.JSONPath != "tilemaps/map1/tilemap.json" || got.Decorators != nil || got.DecoratorErr == nil {
+			got, err := Load(files, "tilemaps/map1")
+			_, nodes := got.Decorators()
+			if err != nil || got.Path != "tilemaps/map1" || nodes != nil || got.DecoratorErr == nil {
 				t.Fatalf("invalid optional decorator = %+v, %v", got, err)
 			}
 		})
@@ -118,24 +135,23 @@ func TestLoadOptionalAndMalformedData(t *testing.T) {
 
 func TestLoadLegacyMap(t *testing.T) {
 	dir := testDir{
-		files: map[string]string{
-			"tilemaps/map1.json": `{
-				"tilemap":{"tile_size":{"width":32,"height":16},"tileset":{"sources":[]},"layers":[{"tile_data":[1,2,3,0,0]}]},
-				"decorators":[{"path":"tree.png"},{"path":"tilemaps/bush.png"}],
-				"sprites":[{"name":"oak","rotation":30,"properties":{"kind":"tree"}}]
-			}`,
-		},
+		"tilemaps/map1.json": `{
+			"tilemap":{"tile_size":{"width":32,"height":16},"tileset":{"sources":[]},"layers":[{"tile_data":[1,2,3,0,0]}]},
+			"decorators":[{"path":"tree.png"},{"path":"tilemaps/bush.png"}],
+			"sprites":[{"name":"oak","rotation":30,"properties":{"kind":"tree"}}]
+		}`,
 	}
 
 	got, err := Load(dir, "tilemaps/map1.json")
 	if err != nil {
 		t.Fatalf("Load(legacy) error: %v", err)
 	}
-	if got.Info != (Info{Name: "map1", JSONPath: "tilemaps/map1.json"}) {
-		t.Fatalf("legacy map = %+v", got.Info)
+	if got.Path != "tilemaps/map1.json" {
+		t.Fatalf("legacy map = %+v", got.Path)
 	}
-	if got.DecoratorDir != "tilemaps" || len(got.Decorators) != 2 {
-		t.Fatalf("legacy decorators = %q, %+v", got.DecoratorDir, got.Decorators)
+	base, nodes := got.Decorators()
+	if base != "tilemaps" || len(nodes) != 2 {
+		t.Fatalf("legacy decorators = %q, %+v", base, nodes)
 	}
 	if got.Legacy == nil {
 		t.Fatal("Load(legacy) Legacy = nil")
@@ -143,8 +159,8 @@ func TestLoadLegacyMap(t *testing.T) {
 	if sprites := got.Legacy.Sprites; len(sprites) != 1 || sprites[0].Name != "oak" || sprites[0].Ratation != 30 || sprites[0].Properties["kind"] != "tree" {
 		t.Fatalf("legacy sprites = %+v", sprites)
 	}
-	if got.Decorators[0].Path != "tree.png" || got.Decorators[1].Path != "tilemaps/bush.png" {
-		t.Fatalf("Load(legacy) changed decorator paths: %#v", got.Decorators)
+	if nodes[0].Path != "tree.png" || nodes[1].Path != "tilemaps/bush.png" {
+		t.Fatalf("Load(legacy) changed decorator paths: %#v", nodes)
 	}
 }
 
@@ -216,15 +232,16 @@ func TestTileSourceOrderAcrossInt32Range(t *testing.T) {
 	data := &LegacyMap{TileMap: tileMapData{
 		TileSet: tileSet{Sources: []tileSource{
 			{ID: math.MinInt32, TexturePath: "min.png"},
+			{ID: -1, TexturePath: "negative.png"},
 			{ID: math.MaxInt32, TexturePath: "max.png"},
 		}},
-		Layers: []tilemapLayer{{TileData: []int32{math.MaxInt32, 0, 0, 0, 0, math.MinInt32, 1, 1, 0, 0}}},
+		Layers: []tilemapLayer{{TileData: []int32{math.MaxInt32, 0, 0, 0, 0, math.MinInt32, 1, 1, 0, 0, -1, 2, 2, 0, 0}}},
 	}}
 	var paths []string
 	data.PlaceTiles(func(string, []float64) {}, func(int64) {}, func(_ []float64, path string, _ int64) {
 		paths = append(paths, path)
 	})
-	if !slices.Equal(paths, []string{"tilemaps/min.png", "tilemaps/max.png"}) {
+	if !slices.Equal(paths, []string{"tilemaps/min.png", "tilemaps/negative.png", "tilemaps/max.png"}) {
 		t.Fatalf("tile source order = %v", paths)
 	}
 }
@@ -331,7 +348,7 @@ func TestLegacyMapWorldBoundsIntegerEdges(t *testing.T) {
 }
 
 func (d testDir) Open(name string) (io.ReadCloser, error) {
-	content, ok := d.files[name]
+	content, ok := d[name]
 	if !ok {
 		return nil, errors.New("file not found")
 	}

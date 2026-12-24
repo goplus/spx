@@ -157,24 +157,20 @@ func (m *LegacyMap) PlaceTiles(
 			return cmp.Compare(a.SourceID, b.SourceID)
 		})
 
-		// A leading -1 source uses an empty texture in the legacy format.
-		sourceID := int32(-1)
-		texture := ""
 		positions := make([]float64, 0, len(tiles)*2)
-		for _, tile := range tiles {
-			if tile.SourceID != sourceID {
-				if len(positions) > 0 {
-					place(positions, texture, index)
-					positions = positions[:0]
-				}
-				sourceID = tile.SourceID
-				texture = textures[sourceID]
-			}
+		for i, tile := range tiles {
 			x, y := int64(tile.X)*width, int64(tile.Y)*height
 			positions = append(positions, float64(x), float64(y))
-		}
-		if len(positions) > 0 {
+			if i+1 < len(tiles) && tiles[i+1].SourceID == tile.SourceID {
+				continue
+			}
+			texture := textures[tile.SourceID]
+			// Only a leading -1 source uses the legacy empty texture.
+			if tile.SourceID == -1 && tiles[0].SourceID == -1 {
+				texture = ""
+			}
 			place(positions, texture, index)
+			positions = positions[:0]
 		}
 	}
 }

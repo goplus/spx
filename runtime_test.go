@@ -29,7 +29,6 @@ import (
 	"github.com/goplus/spx/v4/internal/core/clock"
 	coreevent "github.com/goplus/spx/v4/internal/core/event"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
-	"github.com/goplus/spx/v4/internal/core/tilemap"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/profiler"
@@ -548,7 +547,7 @@ func TestEngineResetClearsBootstrapAndAllowsStartupAgain(t *testing.T) {
 	pkgengine.CreateEmptySprite[engine.Sprite](mathf.Vec2{})
 	pkgengine.CreateUI[pkgengine.UiNode]("reset")
 	game.scene.add(&struct{}{})
-	game.activeTilemap = tilemap.Info{Name: "active", JSONPath: "active/tilemap.json", Native: true}
+	game.activeTilemap = "active"
 	game.lifecycle.loaded.Store(true)
 	game.lifecycle.bootstrapDone.Store(true)
 	game.lifecycle.startDispatched.Store(true)
@@ -567,7 +566,7 @@ func TestEngineResetClearsBootstrapAndAllowsStartupAgain(t *testing.T) {
 	if len(pkgengine.Sprites()) != 0 || len(pkgengine.UiNodes()) != 0 {
 		t.Fatal("engine reset left registered sprite or UI proxies")
 	}
-	if game.TilemapName() != "" || game.activeTilemap.IsLoaded() {
+	if game.TilemapName() != "" || game.activeTilemap != "" {
 		t.Fatal("engine reset retained the previous tilemap")
 	}
 	game.lifecycle.startOnce.Do(func() { calls++ })

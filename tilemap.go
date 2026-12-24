@@ -45,12 +45,12 @@ func (p *Game) LoadTilemap(mapPath string) {
 
 // UnloadTilemap unloads the active map and its decorators.
 func (p *Game) UnloadTilemap() {
-	p.setActiveTilemap(tilemap.Info{})
+	p.setActiveTilemap("")
 }
 
 // TilemapName returns the active map name, or an empty string if no map is loaded.
 func (p *Game) TilemapName() string {
-	return p.activeTilemap.Name
+	return p.activeTilemap.Name()
 }
 
 // Tile Placement.
@@ -87,28 +87,31 @@ func (p *Game) GetTile__1(x, y float64, layerIndex int64) string {
 	return engine.Managers().TilemapMgr.GetTileWithLayer(mathf.NewVec2(x, y), layerIndex)
 }
 
-func (p *Game) setTileInfo(texturePath string, collisionPoints []float64) {
+func setTileInfo(texturePath string, collisionPoints []float64) {
 	engine.Managers().TilemapMgr.SetTileWithCollisionInfo(engine.ToAssetPath(texturePath), numeric.ConvertFloatSlice[float32](collisionPoints))
 }
 
 // installTilemap selects the map before display setup decides whether to use backdrops.
 func (p *Game) installTilemap(loaded tilemap.LoadResult) error {
-	if loaded.Native && !engine.Managers().TilemapparserMgr.ReplaceTilemap(engine.ToAssetPath(loaded.JSONPath)) {
-		return fmt.Errorf("native tilemap loader rejected %q", loaded.JSONPath)
+	if loaded.IsNative() {
+		config := loaded.ConfigPath()
+		if !engine.Managers().TilemapparserMgr.ReplaceTilemap(engine.ToAssetPath(config)) {
+			return fmt.Errorf("native tilemap loader rejected %q", config)
+		}
 	}
 	if loaded.DecoratorErr != nil {
 		spxlog.Info("Tilemap: skipping optional decorators: %v", loaded.DecoratorErr)
 	}
-	p.setActiveTilemap(loaded.Info)
+	p.setActiveTilemap(loaded.Path)
 	return nil
 }
 
-func (p *Game) setActiveTilemap(next tilemap.Info) {
+func (p *Game) setActiveTilemap(next tilemap.Path) {
 	// ReplaceTilemap retires the old layers when switching to a native map.
-	if p.activeTilemap.Native && !next.Native {
+	if p.activeTilemap.IsNative() && !next.IsNative() {
 		engine.Managers().TilemapparserMgr.DestroyAllTilemaps()
 	}
-	if p.activeTilemap.IsLoaded() {
+	if p.activeTilemap != "" {
 		engine.Managers().SceneMgr.ClearPureSprites()
 	}
 	p.activeTilemap = next
@@ -117,10 +120,10 @@ func (p *Game) setActiveTilemap(next tilemap.Info) {
 // applyTilemap places content after display setup and synchronizes the camera and pen.
 func (p *Game) applyTilemap(loaded tilemap.LoadResult) {
 	if legacy := loaded.Legacy; legacy != nil {
-		legacy.PlaceTiles(p.setTileInfo, engine.Managers().TilemapMgr.SetLayerIndex, p.PlaceTiles__1)
+		legacy.PlaceTiles(setTileInfo, engine.Managers().TilemapMgr.SetLayerIndex, p.PlaceTiles__1)
 		p.updateTilemapBounds(legacy)
 	}
-	placeDecorators(loaded.DecoratorDir, loaded.Decorators)
+	placeDecorators(loaded.Decorators())
 	if p.camera != nil {
 		p.camera.setLimits()
 	}

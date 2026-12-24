@@ -690,18 +690,17 @@ func TestPrepareProjectReusesSpriteConfigurationAcrossStageEntries(t *testing.T)
 }
 
 func TestPrepareProjectReadsTilemapOnceAndKeepsDecoratorOptional(t *testing.T) {
+	nativeReads := []string{"map/tilemap.json", "map/decorator.json"}
 	for _, test := range []struct {
-		name      string
-		path      string
-		files     map[string]string
-		reads     []string
-		decorator bool
-		missing   bool
+		name, path       string
+		files            map[string]string
+		reads            []string
+		wantErr, missing bool
 	}{
 		{"legacy", "map.json", map[string]string{"map.json": `{}`}, []string{"map.json"}, false, false},
-		{"new", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{}`}, []string{"map/tilemap.json", "map/decorator.json"}, false, false},
-		{"missing decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`}, []string{"map/tilemap.json", "map/decorator.json"}, true, true},
-		{"invalid decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{`}, []string{"map/tilemap.json", "map/decorator.json"}, true, false},
+		{"native", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{}`}, nativeReads, false, false},
+		{"missing decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`}, nativeReads, true, true},
+		{"invalid decorator", "map", map[string]string{"map/tilemap.json": `{"layers":[]}`, "map/decorator.json": `{`}, nativeReads, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			game := &projectTestGame{}
@@ -712,13 +711,13 @@ func TestPrepareProjectReadsTilemapOnceAndKeepsDecoratorOptional(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(fs.reads, test.reads) {
+			if !slices.Equal(fs.reads, test.reads) {
 				t.Fatalf("resource reads = %v, want %v", fs.reads, test.reads)
 			}
-			if (plan.tilemap.DecoratorErr != nil) != test.decorator || test.missing && !errors.Is(plan.tilemap.DecoratorErr, os.ErrNotExist) {
+			if (plan.tilemap.DecoratorErr != nil) != test.wantErr || errors.Is(plan.tilemap.DecoratorErr, os.ErrNotExist) != test.missing {
 				t.Fatalf("decorator error = %v", plan.tilemap.DecoratorErr)
 			}
-			if len(plan.stage) != 1 || plan.tilemap.Native != (test.path == "map") {
+			if len(plan.stage) != 1 || plan.tilemap.IsNative() != (test.path == "map") {
 				t.Fatal("tilemap preparation did not retain its format or proceed to stage preparation")
 			}
 			if test.path == "map.json" && plan.tilemap.Legacy == nil {

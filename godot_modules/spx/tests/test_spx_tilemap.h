@@ -41,34 +41,37 @@
 
 namespace TestSpxTilemap {
 
-static Dictionary map_document() {
-	return JSON::parse_string(R"({
-		"version": 1, "name": "meadow", "node_offset": [-16, 8.5],
-		"tileset": {
-			"tile_size": [8, 8], "tile_shape": "square",
-			"physics_layers": [{"collision_layer": 2, "collision_mask": 5}],
-			"sources": [{"id": 3, "type": "atlas", "texture": "atlas.png",
-				"texture_region_size": [8, 8], "margins": [1, 1], "separation": [1, 1],
-				"tiles": [{"atlas_coords": [0, 0], "size_in_atlas": [1, 1],
-					"physics": [{"layer": 0, "polygons": [[-4, -4, 4, -4, 0, 4]]}]}]}]
-		},
-		"layers": [
-			{"name": "ground", "z_index": -2, "offset": [2.5, -3], "enabled": true, "tile_map_data": ""},
-			{"name": "", "z_index": 4, "offset": [0, 0], "enabled": false, "tile_map_data": ""}
-		]
-	})");
-}
+static constexpr char MAP_DOCUMENT[] = R"({
+	"version": 3, "name": "meadow", "node_offset": [-16, 8.5],
+	"tileset": {
+		"tile_size": [16, 24], "tile_shape": "isometric",
+		"physics_layers": [{"collision_layer": 2, "collision_mask": 5}],
+		"sources": [{"id": 3, "type": "atlas", "texture": "atlas.png",
+			"texture_region_size": [16, 24], "margins": [1, 2], "separation": [3, 4],
+			"tiles": [{"atlas_coords": [3, 5], "size_in_atlas": [2, 4],
+				"physics": [{"layer": 2, "polygons": [[-4, -4, 4, -4, 1.5, 3.5]]}]}]}]
+	},
+	"layers": [
+		{"name": "ground", "z_index": -2, "offset": [2.5, -3], "enabled": true, "tile_map_data": "AQID"},
+		{"name": "background", "enabled": false}
+	]
+})";
 
 TEST_CASE("[SPX] Tilemap JSON preserves nested atlas physics and layer properties") {
-	TestSpx::TempDirectory files("spx_tilemap");
-	files.write("map.json", JSON::stringify(map_document()));
 	SpxTileMapData map;
-	REQUIRE(SpxTileMapData::parse_from_file(files.file("map.json"), map));
-	CHECK(map.version == 1);
+	SUBCASE("Read a JSON file") {
+		TestSpx::TempDirectory files("spx_tilemap");
+		files.write("map.json", MAP_DOCUMENT);
+		REQUIRE(SpxTileMapData::parse_from_file(files.file("map.json"), map));
+	}
+	SUBCASE("Decode a dictionary") {
+		map.from_json(JSON::parse_string(MAP_DOCUMENT));
+	}
+	CHECK(map.version == 3);
 	CHECK(map.name == "meadow");
 	CHECK(map.node_offset == Vector2(-16, 8.5));
-	CHECK(map.tileset.tile_size == Vector2i(8, 8));
-	CHECK(map.tileset.tile_shape == "square");
+	CHECK(map.tileset.tile_size == Vector2i(16, 24));
+	CHECK(map.tileset.tile_shape == "isometric");
 	REQUIRE(map.tileset.physics_layers.size() == 1);
 	CHECK(map.tileset.physics_layers[0].collision_layer == 2);
 	CHECK(map.tileset.physics_layers[0].collision_mask == 5);
@@ -77,78 +80,108 @@ TEST_CASE("[SPX] Tilemap JSON preserves nested atlas physics and layer propertie
 	CHECK(atlas.id == 3);
 	CHECK(atlas.type == "atlas");
 	CHECK(atlas.texture == "atlas.png");
-	CHECK(atlas.texture_region_size == Vector2i(8, 8));
-	CHECK(atlas.margins == Vector2i(1, 1));
-	CHECK(atlas.separation == Vector2i(1, 1));
+	CHECK(atlas.texture_region_size == Vector2i(16, 24));
+	CHECK(atlas.margins == Vector2i(1, 2));
+	CHECK(atlas.separation == Vector2i(3, 4));
 	REQUIRE(atlas.tiles.size() == 1);
-	CHECK(atlas.tiles[0].atlas_coords == Vector2i(0, 0));
-	CHECK(atlas.tiles[0].size_in_atlas == Vector2i(1, 1));
-	REQUIRE(atlas.tiles[0].physics.size() == 1);
-	CHECK(atlas.tiles[0].physics[0].layer == 0);
-	REQUIRE(atlas.tiles[0].physics[0].polygons.size() == 1);
-	CHECK(atlas.tiles[0].physics[0].polygons[0] == Vector<float>({ -4, -4, 4, -4, 0, 4 }));
+	const SpxTileData &tile = atlas.tiles[0];
+	CHECK(tile.atlas_coords == Vector2i(3, 5));
+	CHECK(tile.size_in_atlas == Vector2i(2, 4));
+	REQUIRE(tile.physics.size() == 1);
+	CHECK(tile.physics[0].layer == 2);
+	REQUIRE(tile.physics[0].polygons.size() == 1);
+	CHECK(tile.physics[0].polygons[0] == Vector<float>({ -4, -4, 4, -4, 1.5, 3.5 }));
 	REQUIRE(map.layers.size() == 2);
 	CHECK(map.layers[0].name == "ground");
 	CHECK(map.layers[0].offset == Vector2(2.5, -3));
 	CHECK(map.layers[0].z_index == -2);
 	CHECK(map.layers[0].enabled);
+	CHECK(map.layers[0].tile_map_data_base64 == "AQID");
 	CHECK_FALSE(map.layers[1].enabled);
-
-	map.from_json(map_document());
-	CHECK(map.tileset.sources.size() == 1);
-	CHECK(map.layers.size() == 2);
 }
 
-TEST_CASE("[SPX] Tilemap defaults and empty collections reset optional data") {
+TEST_CASE("[SPX] Tilemap defaults apply to missing fields and short vectors") {
 	SpxTileMapData map;
-	map.from_json(Dictionary());
+	map.from_json(JSON::parse_string(R"({
+		"node_offset": [4],
+		"tileset": {"physics_layers": [{}], "sources": [{"tiles": [{"atlas_coords": [3]}]}]},
+		"layers": [{"offset": [1]}]
+	})"));
 	CHECK(map.version == 1);
+	CHECK(map.name.is_empty());
+	CHECK(map.node_offset == Vector2());
 	CHECK(map.tileset.tile_size == Vector2i(16, 16));
-	CHECK(map.layers.is_empty());
-	SpxPhysicsLayerData physics;
-	physics.from_json(Dictionary());
-	CHECK(physics.collision_layer == 1);
-	CHECK(physics.collision_mask == 1);
-	SpxTileData tile;
-	tile.from_json(Dictionary());
+	CHECK(map.tileset.tile_shape == "square");
+	REQUIRE(map.tileset.physics_layers.size() == 1);
+	CHECK(map.tileset.physics_layers[0].collision_layer == 1);
+	CHECK(map.tileset.physics_layers[0].collision_mask == 1);
+	REQUIRE(map.tileset.sources.size() == 1);
+	REQUIRE(map.tileset.sources[0].tiles.size() == 1);
+	const SpxTileData &tile = map.tileset.sources[0].tiles[0];
+	CHECK(tile.atlas_coords == Vector2i());
 	CHECK(tile.size_in_atlas == Vector2i(1, 1));
 	CHECK(tile.physics.is_empty());
-	Dictionary short_vectors = JSON::parse_string(R"({"atlas_coords":[3],"size_in_atlas":[]})");
-	tile.from_json(short_vectors);
-	CHECK(tile.atlas_coords == Vector2i());
-	CHECK(tile.size_in_atlas == Vector2i());
-	SpxTileMapLayerData layer;
-	layer.from_json(JSON::parse_string(R"({"offset":[1]})"));
-	CHECK(layer.offset == Vector2());
-	CHECK(layer.enabled);
-	CHECK(layer.tile_map_data_base64.is_empty());
-	map.from_json(map_document());
-	map.tileset.sources.write[0].tiles.write[0].physics.write[0].from_json(Dictionary());
-	CHECK(map.tileset.sources[0].tiles[0].physics[0].polygons.is_empty());
-	map.tileset.sources.write[0].tiles.write[0].from_json(Dictionary());
-	CHECK(map.tileset.sources[0].tiles[0].physics.is_empty());
-	map.tileset.sources.write[0].from_json(Dictionary());
-	CHECK(map.tileset.sources[0].tiles.is_empty());
+	SpxTileData empty_size;
+	empty_size.from_json(JSON::parse_string(R"({"size_in_atlas":[]})"));
+	CHECK(empty_size.size_in_atlas == Vector2i());
+	REQUIRE(map.layers.size() == 1);
+	CHECK(map.layers[0].offset == Vector2());
+	CHECK(map.layers[0].enabled);
+	CHECK(map.layers[0].tile_map_data_base64.is_empty());
+}
+
+TEST_CASE("[SPX] Tilemap collections are replaced in order on each parse") {
+	SpxTileMapData map;
+	const Dictionary document = JSON::parse_string(MAP_DOCUMENT);
+	map.from_json(document);
+	map.from_json(document);
+	REQUIRE(map.tileset.sources.size() == 1);
+	REQUIRE(map.tileset.sources[0].tiles.size() == 1);
+	REQUIRE(map.tileset.sources[0].tiles[0].physics.size() == 1);
+	CHECK(map.layers.size() == 2);
+
+	SpxTileSetSourceData &source = map.tileset.sources.write[0];
+	SpxTileData &tile = source.tiles.write[0];
+	tile.physics.write[0].from_json(Dictionary());
+	CHECK(tile.physics[0].polygons.is_empty());
+	tile.from_json(Dictionary());
+	CHECK(tile.physics.is_empty());
+	source.from_json(Dictionary());
+	CHECK(source.tiles.is_empty());
 	map.tileset.from_json(Dictionary());
 	CHECK(map.tileset.sources.is_empty());
 	CHECK(map.tileset.physics_layers.is_empty());
-	map.from_json(Dictionary());
+
+	map.from_json(JSON::parse_string(R"({"layers":[{"name":"second"},{"name":"first"}]})"));
+	REQUIRE(map.layers.size() == 2);
+	CHECK(map.layers[0].name == "second");
+	CHECK(map.layers[1].name == "first");
+	SUBCASE("Missing layers") {
+		map.from_json(Dictionary());
+	}
+	SUBCASE("Empty layers") {
+		map.from_json(JSON::parse_string(R"({"layers":[]})"));
+	}
 	CHECK(map.layers.is_empty());
 }
 
-TEST_CASE("[SPX] Tilemap files reject missing malformed and empty documents") {
+TEST_CASE("[SPX] Tilemap files reject missing malformed and empty documents without overwriting the map") {
 	TestSpx::TempDirectory files("spx_tilemap_invalid");
 	SpxTileMapData map;
-	map.name = "unchanged";
-	ERR_PRINT_OFF;
-	CHECK_FALSE(SpxTileMapData::parse_from_file(files.file("missing.json"), map));
-	ERR_PRINT_ON;
-	for (const String &contents : { String("{"), String(""), String("{}"), String("[]"), String("null") }) {
-		files.write("invalid.json", contents);
+	files.write("map.json", MAP_DOCUMENT);
+	REQUIRE(SpxTileMapData::parse_from_file(files.file("map.json"), map));
+	auto check_rejected = [&](const String &path) {
 		ERR_PRINT_OFF;
-		CHECK_FALSE(SpxTileMapData::parse_from_file(files.file("invalid.json"), map));
+		CHECK_FALSE(SpxTileMapData::parse_from_file(path, map));
 		ERR_PRINT_ON;
-		CHECK(map.name == "unchanged");
+		CHECK(map.name == "meadow");
+		REQUIRE(map.layers.size() == 2);
+		CHECK(map.layers[0].tile_map_data_base64 == "AQID");
+	};
+	check_rejected(files.file("missing.json"));
+	for (const char *contents : { "{", "", "{}", "[]", "null" }) {
+		files.write("map.json", contents);
+		check_rejected(files.file("map.json"));
 	}
 }
 
@@ -246,8 +279,7 @@ TEST_CASE("[SceneTree][SPX] Tilemap replacement preserves active layers on failu
 
 TEST_CASE("[SceneTree][SPX] Tilemap indices tolerate externally removed layers and reload") {
 	TestSpx::TempDirectory files("spx_tilemap_lifetime");
-	files.write_png("atlas.png", Vector2i(16, 16), Color(1, 0, 0));
-	files.write("map.json", JSON::stringify(map_document()));
+	files.write("map.json", R"({"name":"meadow","layers":[{"name":"ground"},{}]})");
 	const CharString path = files.file("map.json").utf8();
 	TestSpx::EngineScene scene;
 	auto *loader = scene.engine->get_tilemapparser();
@@ -282,19 +314,20 @@ TEST_CASE("[SceneTree][SPX] Tilemap indices tolerate externally removed layers a
 TEST_CASE("[SceneTree][SPX] Tilemap loader skips invalid physics layers and preserves valid polygons") {
 	TestSpx::TempDirectory files("spx_tilemap_physics");
 	files.write_png("atlas.png", Vector2i(16, 16), Color(1, 0, 0));
-	Dictionary document = map_document();
-	Dictionary tileset_data = document["tileset"];
-	Array sources = tileset_data["sources"];
-	Dictionary source = sources[0];
-	Array tiles = source["tiles"];
-	Dictionary tile_data = tiles[0];
-	tile_data["physics"] = JSON::parse_string(R"([
-		{"layer": -1, "polygons": [[-4, -4, 4, -4, 0, 4]]},
-		{"layer": 0, "polygons": [[-4, -4, 4, -4, 0, 4], [0, 0, 1, 1]]},
-		{"layer": 0, "polygons": [[-4, -4, 4, -4, 0, 4]]},
-		{"layer": 1, "polygons": [[-4, -4, 4, -4, 0, 4]]}
-	])");
-	files.write("map.json", JSON::stringify(document));
+	files.write("map.json", R"({
+		"name": "meadow",
+		"tileset": {
+			"physics_layers": [{}],
+			"sources": [{"id": 3, "texture": "atlas.png", "texture_region_size": [8, 8],
+				"tiles": [{"atlas_coords": [0, 0], "physics": [
+					{"layer": -1, "polygons": [[-4, -4, 4, -4, 0, 4]]},
+					{"layer": 0, "polygons": [[-4, -4, 4, -4, 0, 4], [0, 0, 1, 1]]},
+					{"layer": 0, "polygons": [[-4, -4, 4, -4, 0, 4]]},
+					{"layer": 1, "polygons": [[-4, -4, 4, -4, 0, 4]]}
+				]}]}]
+		},
+		"layers": [{"name": "ground"}]
+	})");
 	TestSpx::EngineScene scene;
 	const CharString path = files.file("map.json").utf8();
 	ERR_PRINT_OFF;

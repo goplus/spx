@@ -42,7 +42,6 @@ import (
 	"github.com/goplus/spx/v4/internal/core/collision"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	coreruntime "github.com/goplus/spx/v4/internal/core/runtime"
-	"github.com/goplus/spx/v4/internal/core/tilemap"
 	"github.com/goplus/spx/v4/internal/engine"
 	"github.com/goplus/spx/v4/internal/engine/coroutine"
 	"github.com/goplus/spx/v4/internal/engine/wrap"
@@ -279,13 +278,13 @@ func TestLoadGameFailureBeforeStartingScripts(t *testing.T) {
 			}
 			game := setupStageLoadTestGame(t, files)
 			pkgengine.ResMgr = &loadGameResMgr{fontError: test.fontError}
-			parser := setupTilemapParser(t)
+			scene, parser := setupTilemapScene(t), setupTilemapParser(t)
 			parser.reject = true
 			setupLoadGameFlags(t)
 			resource := &loadGameFS{gameTestFS: files}
 			pending := &inputFrame{events: []event{&eventKeyDown{Key: KeySpace}}}
 			game.inputMgr.frame.pending = pending
-			game.activeTilemap = tilemap.Info{Name: "active", JSONPath: "active/tilemap.json", Native: true}
+			game.activeTilemap = "active"
 			game.displayState.WindowWidth = 123
 			if err := game.loadGame(resource, game.lifecycle.generation()); err == nil || !strings.Contains(err.Error(), test.want) {
 				t.Fatalf("loadGame error = %v, want %q", err, test.want)
@@ -293,9 +292,11 @@ func TestLoadGameFailureBeforeStartingScripts(t *testing.T) {
 			if resource.closeCalls != 1 || parser.loadedPath != test.wantPath {
 				t.Fatalf("resource closes = %d, native path = %q", resource.closeCalls, parser.loadedPath)
 			}
-			if game.TilemapName() != "active" || game.displayState.WindowWidth != 123 ||
-				game.inputMgr.frame.pending != pending || scheduler.LastThreadID() != 0 {
-				t.Fatal("failed load changed the map, window, pending input or game loops")
+			if game.activeTilemap != "active" || parser.destroyCalls != 0 || scene.clearCalls != 0 {
+				t.Fatal("failed load replaced the active map or removed its layers or decorators")
+			}
+			if game.displayState.WindowWidth != 123 || game.inputMgr.frame.pending != pending || scheduler.LastThreadID() != 0 {
+				t.Fatal("failed load changed the window, pending input or game loops")
 			}
 		})
 	}
@@ -429,7 +430,7 @@ func TestLoadGameStageFailureClosesResources(t *testing.T) {
 			game.lifecycle.loaded.Store(false)
 			previousFS := &loadGameFS{}
 			game.fs = previousFS
-			game.activeTilemap = tilemap.Info{Name: "previous", JSONPath: "previous.json"}
+			game.activeTilemap = "previous.json"
 			previousTilemap := game.activeTilemap
 			closeErr := errors.New("close failed")
 			resource := &loadGameFS{gameTestFS: files, closeErr: closeErr}

@@ -39,13 +39,13 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 	if err != nil {
 		return err
 	}
-	previousFS, previousTilemap := p.fs, p.activeTilemap
+	previousFS := p.fs
 	defer func() {
 		if opened.FS == nil {
 			return
 		}
 		// Failed loading must not retain the closed resource directory.
-		p.fs, p.activeTilemap = previousFS, previousTilemap
+		p.fs = previousFS
 		if closeErr := opened.FS.Close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close project resources: %w", closeErr))
 		}

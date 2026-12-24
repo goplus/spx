@@ -31,22 +31,45 @@ type DecoratorJSON struct {
 	Decorators []DecoratorNode `json:"decorators"`
 }
 
-// Info is all the game retains after applying a tilemap.
-type Info struct {
-	Name     string
-	JSONPath string
-	Native   bool
+// Path identifies a directory map or a legacy JSON file. The empty path unloads the map.
+type Path string
+
+func (p Path) IsNative() bool {
+	return p != "" && path.Ext(string(p)) != ".json"
 }
 
-func (m Info) IsLoaded() bool { return m.JSONPath != "" }
+func (p Path) Name() string {
+	if p == "" {
+		return ""
+	}
+	name := path.Base(string(p))
+	if p.IsNative() {
+		return name
+	}
+	return strings.TrimSuffix(name, ".json")
+}
+
+func (p Path) ConfigPath() string {
+	if p.IsNative() {
+		return path.Join(string(p), "tilemap.json")
+	}
+	return string(p)
+}
 
 // LoadResult keeps the decoded content alive only until placement.
 type LoadResult struct {
-	Info
-	Legacy       *LegacyMap
-	DecoratorDir string
-	Decorators   []DecoratorNode
-	DecoratorErr error
+	Path
+	Legacy           *LegacyMap
+	DecoratorErr     error
+	nativeDecorators []DecoratorNode
+}
+
+// Decorators returns the texture directory and nodes for the loaded format.
+func (m LoadResult) Decorators() (string, []DecoratorNode) {
+	if m.Legacy != nil {
+		return tilemapRelDir, m.Legacy.Decorators
+	}
+	return string(m.Path), m.nativeDecorators
 }
 
 type WorldBounds struct {
@@ -63,43 +86,35 @@ type ignoredJSONValue struct{}
 func (*ignoredJSONValue) UnmarshalJSON([]byte) error { return nil }
 
 func Load(fs spxfs.Dir, mapPath string) (LoadResult, error) {
+	loaded := LoadResult{Path: Path(mapPath)}
 	if mapPath == "" {
-		return LoadResult{}, nil
+		return loaded, nil
 	}
-
-	if configPath := ConfigPath(mapPath); configPath != mapPath {
-		// Match the non-empty object required by SpxTileMapData::parse_from_file.
-		var fields map[string]ignoredJSONValue
-		if err := coreproject.LoadJSON(&fields, fs, configPath); err != nil {
+	if !loaded.IsNative() {
+		var data LegacyMap
+		if err := coreproject.LoadJSON(&data, fs, mapPath); err != nil {
 			return LoadResult{}, err
 		}
-		if len(fields) == 0 {
-			return LoadResult{}, fmt.Errorf("%s: expected a non-empty tilemap object", configPath)
-		}
-		loaded := LoadResult{
-			Info:         Info{Name: path.Base(mapPath), JSONPath: configPath, Native: true},
-			DecoratorDir: mapPath,
-		}
-		file := path.Join(mapPath, "decorator.json")
-		var data DecoratorJSON
-		if err := coreproject.LoadJSON(&data, fs, file); err != nil {
-			loaded.DecoratorErr = fmt.Errorf("%s: %w", file, err)
-		} else {
-			loaded.Decorators = data.Decorators
-		}
+		loaded.Legacy = &data
 		return loaded, nil
 	}
 
-	var data LegacyMap
-	if err := coreproject.LoadJSON(&data, fs, mapPath); err != nil {
+	config := loaded.ConfigPath()
+	var fields map[string]ignoredJSONValue
+	if err := coreproject.LoadJSON(&fields, fs, config); err != nil {
 		return LoadResult{}, err
 	}
-	return LoadResult{
-		Info:         Info{Name: strings.TrimSuffix(path.Base(mapPath), ".json"), JSONPath: mapPath},
-		Legacy:       &data,
-		DecoratorDir: tilemapRelDir,
-		Decorators:   data.Decorators,
-	}, nil
+	if len(fields) == 0 {
+		return LoadResult{}, fmt.Errorf("%s: expected a non-empty tilemap object", config)
+	}
+	file := path.Join(mapPath, "decorator.json")
+	var data DecoratorJSON
+	if err := coreproject.LoadJSON(&data, fs, file); err != nil {
+		loaded.DecoratorErr = fmt.Errorf("%s: %w", file, err)
+	} else {
+		loaded.nativeDecorators = data.Decorators
+	}
+	return loaded, nil
 }
 
 // WorldBounds reports tile bounds representable by the runtime's int coordinates.
@@ -144,12 +159,4 @@ func (m *LegacyMap) WorldBounds() (WorldBounds, bool) {
 		WorldWidth:  int(width),
 		WorldHeight: int(height),
 	}, true
-}
-
-// ConfigPath returns the JSON file loaded for a configured tilemap file or directory.
-func ConfigPath(mapPath string) string {
-	if mapPath == "" || path.Ext(mapPath) == ".json" {
-		return mapPath
-	}
-	return path.Join(mapPath, "tilemap.json")
 }

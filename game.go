@@ -100,7 +100,7 @@ type Game struct {
 	inputSlot     inputSessionSlot
 	soundMgr      soundManager
 	scene         sceneObjects
-	activeTilemap tilemap.Info
+	activeTilemap tilemap.Path
 
 	syncBuffer    *engine.SpriteSyncBuffer
 	physicsPull   physicsPullBuffer

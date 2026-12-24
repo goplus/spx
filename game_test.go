@@ -628,7 +628,7 @@ func TestDisplaySizesDefaultToBackdropAndPreserveConfiguredValues(t *testing.T) 
 
 func TestSetupWorldAndWindowUsesTilemapDefaults(t *testing.T) {
 	var game Game
-	game.activeTilemap = tilemap.Info{Name: "map", JSONPath: "map/tilemap.json", Native: true}
+	game.activeTilemap = "map"
 	var proj coreproject.ProjectConfig
 	game.setupWorldAndWindow(&proj)
 
@@ -2083,7 +2083,7 @@ func TestLoadTilemapReplacesActiveMapOnlyOnSuccess(t *testing.T) {
 	}
 	parser.reject = false
 	game.LoadTilemap("next")
-	if game.TilemapName() != "next" || !game.activeTilemap.Native ||
+	if game.TilemapName() != "next" || !game.activeTilemap.IsNative() ||
 		parser.destroyCalls != 0 || scene.clearCalls != 1 || pen.canvasCalls != 2 {
 		t.Fatal("native replacement must retire only the previous decorators and refresh the canvas")
 	}
@@ -2155,7 +2155,7 @@ func TestGameTilePlacementAndQueries(t *testing.T) {
 	if game.GetTile__1(4, 5, 2) != "" {
 		t.Fatal("erased layer tile still present")
 	}
-	game.setTileInfo("tile.png", []float64{0, 0, 1, 0, 1, 1})
+	setTileInfo("tile.png", []float64{0, 0, 1, 0, 1, 1})
 	if !reflect.DeepEqual(manager.collision, []float32{0, 0, 1, 0, 1, 1}) {
 		t.Fatalf("collision points=%v", manager.collision)
 	}
@@ -2165,11 +2165,12 @@ func TestUnloadTilemapClearsStateOnce(t *testing.T) {
 	setupImmediateEngineCalls(t)
 	for _, tt := range []struct {
 		name        string
-		current     tilemap.Info
+		current     tilemap.Path
 		wantDestroy int
 	}{
-		{"legacy", tilemap.Info{Name: "map1", JSONPath: "tilemaps/map1.json"}, 0},
-		{"native", tilemap.Info{Name: "map1", JSONPath: "tilemaps/map1/tilemap.json", Native: true}, 1},
+		{"legacy", "tilemaps/map1.json", 0},
+		{"empty basename", "tilemaps/.json", 0},
+		{"native", "tilemaps/map1", 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			scene, parser := setupTilemapScene(t), setupTilemapParser(t)
@@ -2177,7 +2178,7 @@ func TestUnloadTilemapClearsStateOnce(t *testing.T) {
 			game.activeTilemap = tt.current
 			game.UnloadTilemap()
 			game.UnloadTilemap()
-			if game.activeTilemap != (tilemap.Info{}) || game.activeTilemap.IsLoaded() {
+			if game.activeTilemap != "" {
 				t.Fatalf("unloaded map retained state: %+v", game.activeTilemap)
 			}
 			if scene.clearCalls != 1 || parser.destroyCalls != tt.wantDestroy {
