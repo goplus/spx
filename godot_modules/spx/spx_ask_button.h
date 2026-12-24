@@ -40,6 +40,7 @@ class SpxAskButton : public Button {
 
 protected:
 	void _notification(int p_what);
+	void input(const Ref<InputEvent> &p_event) override;
 };
 
 #endif // SPX_ASK_BUTTON_H
