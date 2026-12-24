@@ -256,11 +256,37 @@ TEST_CASE("[SceneTree][SPX] Tilemap replacement preserves active layers on failu
 	CHECK_FALSE(ground->is_queued_for_deletion());
 
 	files.write("map.json", R"({"name":"active","layers":[{"name":"first"},{"name":"second"}]})");
-	scene.engine->set_root_node(SceneTree::get_singleton(), nullptr);
-	ERR_PRINT_OFF;
-	CHECK_FALSE(loader->replace_tilemap(path.get_data()));
-	ERR_PRINT_ON;
-	scene.engine->set_root_node(SceneTree::get_singleton(), scene.root);
+	SUBCASE("The scene has no root") {
+		scene.engine->set_root_node(SceneTree::get_singleton(), nullptr);
+		ERR_PRINT_OFF;
+		CHECK_FALSE(loader->replace_tilemap(path.get_data()));
+		ERR_PRINT_ON;
+		scene.engine->set_root_node(SceneTree::get_singleton(), scene.root);
+	}
+	SUBCASE("Detaching the second layer rolls back both new layers immediately") {
+		struct DetachLayer : Object {
+			ObjectID first_id, second_id;
+
+			void on_child_order_changed(Node *root) {
+				Node *first = root->get_node_or_null(NodePath("first"));
+				Node *second = root->get_node_or_null(NodePath("second"));
+				if (first && second) {
+					first_id = first->get_instance_id();
+					second_id = second->get_instance_id();
+					root->remove_child(second);
+				}
+			}
+		} listener;
+		// Godot emits this signal synchronously before add_child returns.
+		const Callable interrupt = callable_mp(&listener, &DetachLayer::on_child_order_changed).bind(scene.root);
+		REQUIRE(scene.root->connect("child_order_changed", interrupt) == OK);
+		CHECK_FALSE(loader->replace_tilemap(path.get_data()));
+		scene.root->disconnect("child_order_changed", interrupt);
+		REQUIRE(listener.first_id.is_valid());
+		REQUIRE(listener.second_id.is_valid());
+		CHECK(ObjectDB::get_instance(listener.first_id) == nullptr);
+		CHECK(ObjectDB::get_instance(listener.second_id) == nullptr);
+	}
 	CHECK(loader->get_tilemap_layer_count("active") == 1);
 	CHECK_FALSE(ground->is_queued_for_deletion());
 	CHECK(scene.root->get_child_count() == child_count);

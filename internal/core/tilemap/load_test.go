@@ -164,6 +164,18 @@ func TestLoadLegacyMap(t *testing.T) {
 	}
 }
 
+func TestLayerTilesStopsWhenYieldReturnsFalse(t *testing.T) {
+	layer := tilemapLayer{TileData: []int32{1, 2, -3, 0, 0, 4, 5, 6, 0, 0}}
+	calls := 0
+	layer.tiles(func(tileInstance) bool {
+		calls++
+		return false
+	})
+	if calls != 1 {
+		t.Fatalf("yield called %d times, want 1", calls)
+	}
+}
+
 func TestLegacyMapPlaceTilesCompactData(t *testing.T) {
 	type event struct {
 		kind  string
