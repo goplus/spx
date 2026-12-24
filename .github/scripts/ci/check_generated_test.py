@@ -11,11 +11,10 @@ from test_support import run_command, write_executable
 
 
 SCRIPT = Path(__file__).with_name("check_generated.sh")
-SNAPSHOTS = (
-    "pkg/ispx/internal/pkg/github.com/goplus/spx/v4/export.types",
-    "pkg/ispx/internal/pkg/github.com/goplus/spx/v4/pkg/scratchcompat/export.types",
-)
+SPX_TYPES = "pkg/ispx/internal/pkg/github.com/goplus/spx/v4/export.types"
+SCRATCH_TYPES = "pkg/ispx/internal/pkg/github.com/goplus/spx/v4/pkg/scratchcompat/export.types"
 BINDING = "internal/gdengine/manager.gen.go"
+TRACKED_OUTPUTS = (SPX_TYPES, SCRATCH_TYPES, BINDING)
 CODEGEN = "-C internal/cmd/codegen run ."
 GENERATE = "generate ./pkg/ispx"
 
@@ -29,7 +28,7 @@ class GeneratedFilesTest(unittest.TestCase):
         self.script = self.root / ".github/scripts/ci/check_generated.sh"
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(SCRIPT, self.script)
-        for name in (*SNAPSHOTS, BINDING):
+        for name in TRACKED_OUTPUTS:
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("committed\n")
@@ -71,7 +70,7 @@ if [ "$*" = "$FAIL_COMMAND" ]; then exit 17; fi
         self.assertEqual(self.trace.read_text().splitlines(), self.expected_calls)
 
     def test_tracked_drift_fails_and_leaves_changes_for_review(self):
-        for name in (*SNAPSHOTS, BINDING):
+        for name in TRACKED_OUTPUTS:
             with self.subTest(name=name):
                 result = self.run_check(change="write", target=name)
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -89,12 +88,13 @@ if [ "$*" = "$FAIL_COMMAND" ]; then exit 17; fi
         self.assertEqual(result.returncode, 1)
         self.assertIn("?? new-output/file.gen.go", result.stderr)
 
-    def test_staged_changes_are_reported(self):
-        (self.root / BINDING).write_text("staged\n")
-        self.git("add", BINDING)
+    def test_staged_snapshot_is_reported_after_generation(self):
+        (self.root / SPX_TYPES).write_text("staged\n")
+        self.git("add", SPX_TYPES)
         result = self.run_check()
         self.assertEqual(result.returncode, 1)
-        self.assertIn(BINDING, result.stderr)
+        self.assertEqual(self.trace.read_text().splitlines(), self.expected_calls)
+        self.assertIn(SPX_TYPES, result.stderr)
         self.assertIn("+staged", result.stdout)
 
     def test_generator_failure_stops_following_phases(self):
@@ -103,21 +103,6 @@ if [ "$*" = "$FAIL_COMMAND" ]; then exit 17; fi
                 result = self.run_check(fail_command=command)
                 self.assertEqual(result.returncode, 17, result.stderr)
                 self.assertEqual(self.trace.read_text().splitlines(), self.expected_calls[:index])
-
-    def test_local_or_staged_snapshot_edits_are_preserved_before_generation(self):
-        for name in SNAPSHOTS:
-            for staged in (False, True):
-                with self.subTest(name=name, staged=staged):
-                    (self.root / name).write_text("local changes\n")
-                    if staged:
-                        self.git("add", name)
-                    result = self.run_check()
-                    self.assertEqual(result.returncode, 1)
-                    self.assertIn(name, result.stderr)
-                    self.assertFalse(self.trace.exists())
-                    self.assertEqual((self.root / name).read_text(), "local changes\n")
-                    self.assertEqual(self.git("show", f":{name}").stdout, "local changes\n" if staged else "committed\n")
-                    self.git("restore", "--source=HEAD", "--staged", "--worktree", "--", name)
 
     def test_cannot_opt_out_of_snapshot_checks(self):
         result = self.run_check("--check-export-types", "false")

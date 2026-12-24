@@ -9,13 +9,6 @@ fi
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 
-# Generation rewrites embedded types. Preserve local and staged edits.
-dirty=$(git status --porcelain --untracked-files=all -- ':(glob)pkg/ispx/internal/pkg/**/export.types')
-if [ -n "$dirty" ]; then
-  printf 'Commit or stash type snapshot changes before generation:\n%s\n' "$dirty" >&2
-  exit 1
-fi
-
 SPX_MODULE_SRC="$PWD/godot_modules/spx" go -C internal/cmd/codegen run .
 go generate ./pkg/ispx
 

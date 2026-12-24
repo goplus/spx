@@ -73,9 +73,9 @@ consumer together when changing them.
 - Source checks run pinned actionlint and check automation shell syntax.
   CI and release both run `bash .github/scripts/ci/check_generated.sh` to regenerate
   bindings and runtime files, including the SPX and Scratch compatibility
-  `export.types` snapshots. Run it in a clean worktree. It stops before
-  overwriting local or staged snapshot edits. After generation, any tracked
-  change or non-ignored untracked file anywhere in the repository fails the check.
+  `export.types` snapshots. Run it in a clean worktree because generation can
+  overwrite local edits. The check fails if any tracked changes or non-ignored
+  untracked files remain anywhere in the repository.
 - `ci/test_go.sh` runs native Go tests in the root module and forwards Go test arguments.
   Its optional leading `--cover` flag uses the selected test packages as the `-coverpkg` list.
 - `ci/test_go_coverage.sh <suite>` runs the `web`, `web-process`, `tools`, `codegen`, `native`, `macos`, or `windows` suite with atomic coverage. Web suites select `js/wasm` and the Go WebAssembly executor automatically. After all tests succeed, `compact-coverage` merges duplicate blocks in each profile, retaining zero-hit blocks and summing execution counts. Only then does the script report the profiles as newline-separated paths through the `coverage` step output when `GITHUB_OUTPUT` is set.
