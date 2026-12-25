@@ -93,11 +93,18 @@ func resolveLauncherInputs(ctx context.Context, projectDir, goCommand string) (l
 	}
 	graphEnv := launcherGraphEnvironment(env, goWork)
 	spx, verifier, err := resolveLauncherGraph(ctx, launcherGraphQuery{
-		goCommand: goCommand, workDir: projectDir, goWork: goWork,
-		graphFlags: flags, env: graphEnv, files: []string{goMod, project.metadataFile},
+		goCommand:  goCommand,
+		workDir:    projectDir,
+		goWork:     goWork,
+		graphFlags: flags,
+		env:        graphEnv,
+		files:      []string{goMod},
 	})
 	if err != nil {
 		return launcherProject{}, launcherSource{}, fmt.Errorf("buildlauncher: resolve module graph: %w", err)
+	}
+	if err := project.verifyMetadata(); err != nil {
+		return launcherProject{}, launcherSource{}, fmt.Errorf("buildlauncher: %w", err)
 	}
 	root, selectedVersion, effectiveVersion, sourceMode, err := resolveSPXSource(spx)
 	if err != nil {
@@ -108,11 +115,24 @@ func resolveLauncherInputs(ctx context.Context, projectDir, goCommand string) (l
 		effectivePath = spx.Replace.Path
 	}
 	return project, launcherSource{
-		main: spx.Main, sourceMode: sourceMode, root: root, effectivePath: effectivePath,
-		selectedVersion: selectedVersion, effectiveVersion: effectiveVersion,
-		goCommand: goCommand, workDir: projectDir, goWork: goWork, graphFlags: flags,
-		env: graphEnv, protectedFiles: launcherGraphProtectedFiles(verifier.files(), flags),
-		verifyGraph: verifier.verify,
+		main:             spx.Main,
+		sourceMode:       sourceMode,
+		root:             root,
+		effectivePath:    effectivePath,
+		selectedVersion:  selectedVersion,
+		effectiveVersion: effectiveVersion,
+		goCommand:        goCommand,
+		workDir:          projectDir,
+		goWork:           goWork,
+		graphFlags:       flags,
+		env:              graphEnv,
+		protectedFiles:   launcherGraphProtectedFiles(verifier.files(), flags),
+		verifyGraph: func(ctx context.Context) error {
+			if err := verifier.verify(ctx); err != nil {
+				return err
+			}
+			return project.verifyMetadata()
+		},
 	}, nil
 }
 

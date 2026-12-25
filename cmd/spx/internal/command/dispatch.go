@@ -131,7 +131,13 @@ func (cmd *CmdTool) prepareCommand(spec commandSpec, fsRelDir, dstRelDir string)
 		return fmt.Errorf("command %q has an invalid setup", spec.name)
 	}
 	if !util.CheckFileExist(cmd.TargetDir, cmd.FileSuffix, false) {
-		return fmt.Errorf("cannot find %s file, not a valid project directory", cmd.FileSuffix)
+		if spec.setup != webExportSetup {
+			return fmt.Errorf("cannot find %s file, not a valid project directory", cmd.FileSuffix)
+		}
+		// Web projects can declare .spx solely for work classes and have none.
+		if err := checkWebProjectEntry(cmd.TargetDir); err != nil {
+			return fmt.Errorf("not a valid project directory: %w", err)
+		}
 	}
 	// Work around goplus/spx#619.
 	os.Setenv("GODEBUG", "asyncpreemptoff=1")

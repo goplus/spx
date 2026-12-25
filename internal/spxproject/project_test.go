@@ -19,6 +19,7 @@ package spxproject_test
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/goplus/mod/modfile"
@@ -26,7 +27,7 @@ import (
 	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
-func TestNewProjectsAreIndependent(t *testing.T) {
+func TestDefaultMatchesGoxMod(t *testing.T) {
 	data, err := os.ReadFile("../../gox.mod")
 	if err != nil {
 		t.Fatal(err)
@@ -38,26 +39,101 @@ func TestNewProjectsAreIndependent(t *testing.T) {
 	if len(file.Projects) != 1 {
 		t.Fatalf("gox.mod declares %d projects, want 1", len(file.Projects))
 	}
-	want := file.Projects[0]
-
-	base, customized := spxproject.New(), spxproject.New()
-	if !reflect.DeepEqual(base, want) {
-		t.Fatalf("base project = %+v, want %+v", base, want)
+	if got, want := spxproject.Default()[".spx"], file.Projects[0]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("default project = %+v, want %+v", got, want)
 	}
+}
 
-	customized.Ext = ".custom"
-	customized.Class = "CustomGame"
-	customized.Works[0].Class = "CustomSprite"
-	customized.Works[0].Embedded = !base.Works[0].Embedded
-	customized.Works[0] = &modfile.Class{Class: "ReplacementSprite"}
-	customized.PkgPaths[0] = "example.com/custom"
-	customized.Pack.Directory = "custom-assets"
-	customized.Import = []*modfile.Import{{Name: "ai", Path: "example.com/ai"}}
+func TestParse(t *testing.T) {
+	t.Run("WorkClassSelectsProject", func(t *testing.T) {
+		classes, err := spxproject.Parse("gox.mod", []byte(`project main.spx Game example.com/first
+class *_item.gox Item
 
-	if !reflect.DeepEqual(base, want) {
-		t.Fatalf("customization changed an existing base project: %+v", base)
+project main.world Game example.com/second
+class *.spx Sprite
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		project, ok := classes.LookupClass(".spx")
+		if !ok || project.Ext != ".world" || classes[".world"] != project || len(classes) != 2 {
+			t.Fatalf("classes = %v, want only the second project's .world and .spx", classes)
+		}
+	})
+
+	t.Run("WorkClassClaimedByAnotherProject", func(t *testing.T) {
+		classes, err := spxproject.Parse("gox.mod", []byte(`project main.spx Game example.com/first
+class *_item.gox Item
+
+project main.world Game example.com/second
+class *_item.gox Other
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(classes) != 1 || classes[".spx"] == nil {
+			t.Fatalf("classes = %v, want only .spx", classes)
+		}
+	})
+
+	t.Run("ReservedSuffixes", func(t *testing.T) {
+		classes, err := spxproject.Parse("gox.mod", []byte(`project main.xgo Game example.com/game
+class *.spx Sprite
+class *.go Actor
+class *.gop Item
+`))
+		if classes != nil || err == nil {
+			t.Fatalf("Parse() = %v, %v, want errors for all reserved suffixes", classes, err)
+		}
+		lines := strings.Split(err.Error(), "\n")
+		if len(lines) != 3 ||
+			!strings.HasPrefix(lines[0], `gox.mod:1: invalid class framework suffix ".xgo"`) ||
+			!strings.HasPrefix(lines[1], `gox.mod:3: invalid class framework suffix ".go"`) ||
+			!strings.HasPrefix(lines[2], `gox.mod:4: invalid class framework suffix ".gop"`) {
+			t.Fatalf("expected errors in declaration order, got %v", err)
+		}
+	})
+
+	const project = "project main.spx Game example.com/game\n"
+	for _, tt := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{"BareGoxPattern", project + "class *.gox Sprite\n", `gox.mod:2: invalid class framework suffix ".gox"`},
+		{"DottedGoxPattern", project + "class *.actor.gox Sprite\n", `gox.mod:2: invalid class framework suffix ".actor.gox"`},
+		{"InvalidAutoLambda", project + "autolambda (\n\tonStart(\n)\n", "gox.mod:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			classes, err := spxproject.Parse("gox.mod", []byte(tt.data))
+			if classes != nil || err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Parse() = %v, %v, want error containing %q", classes, err, tt.want)
+			}
+		})
 	}
-	if fresh := spxproject.New(); !reflect.DeepEqual(fresh, want) {
-		t.Fatalf("customization changed subsequent base projects: %+v", fresh)
+}
+
+func TestClassesIsSource(t *testing.T) {
+	classes, err := spxproject.Parse("gox.mod", []byte("project main.spx Game example.com/game\nclass *.actor Sprite\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		name string
+		want bool
+	}{
+		{"main.spx", true},
+		{"Hero.actor", true},
+		{"Info.gox", true},
+		{"Other_tool.gox", true},
+		{"helper.xgo", true},
+		{"helper.gop", true},
+		{"helper.go", false},
+		{"gox.mod", false},
+		{"hero.png", false},
+	} {
+		if got := classes.IsSource(tt.name); got != tt.want {
+			t.Errorf("IsSource(%q) = %t, want %t", tt.name, got, tt.want)
+		}
 	}
 }

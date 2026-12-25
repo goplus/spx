@@ -104,6 +104,20 @@ func (cmd *CmdTool) configureWebTemplate() error {
 	})
 }
 
+// checkWebProjectEntry checks for a declared entry in a game without .spx files.
+func checkWebProjectEntry(dir string) error {
+	meta, err := loadProjectMetadata(dir)
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	_, err = meta.findProjectFile(dir, entries)
+	return err
+}
+
 // ExportWeb exports the project for the standard web runtime.
 func (cmd *CmdTool) ExportWeb() error {
 	return cmd.exportWebMode(webmode.Normal)

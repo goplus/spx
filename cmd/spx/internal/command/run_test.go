@@ -1095,6 +1095,7 @@ if [ -e assets/sprites/project/broken ]; then echo "bad asset"; exit 1; fi
 echo generated > project/generated.spx
 echo generated > assets/project/generated.spx
 echo generated > assets/sprite.import
+echo generated > xgo_autogen.go
 `), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -1179,6 +1180,13 @@ echo generated > assets/sprite.import
 	if got := get("game.zip"); got != "changed" {
 		t.Fatalf("missed atomic save: %q", got)
 	}
+
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "helper.xgo"), "func score() int { return 42 }\n")
+	waitFor(4, "")
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "gox.mod"), "project main.spx Game github.com/goplus/spx/v4 math\nclass -embed *.actor SpriteImpl\n")
+	waitFor(5, "")
+	writeCommandTestFile(t, filepath.Join(cmd.TargetDir, "Hero.actor"), "onStart => {}\n")
+	waitFor(6, "")
 }
 
 func mustWriteAssetIndex(t *testing.T, projectDir string) {

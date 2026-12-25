@@ -32,6 +32,7 @@ import (
 	"github.com/goplus/spx/v4"
 	spxfs "github.com/goplus/spx/v4/fs"
 	"github.com/goplus/spx/v4/fs/asset"
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 type interpreterImportFailure struct {
@@ -241,6 +242,96 @@ func TestInterpreterBuildRunAndRebuild(t *testing.T) {
 	}
 }
 
+func TestLoadProject(t *testing.T) {
+	file := func(content string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(content)}
+	}
+	legacy := file("project main.spx Game github.com/goplus/spx/v4 math\nclass -embed *.spx SpriteImpl\nimport words strings\n")
+	for _, tt := range []struct {
+		name    string
+		files   fstest.MapFS
+		wantErr string
+	}{
+		{"Missing", nil, ""},
+		{"Empty", fstest.MapFS{"gox.mod": {}, "gop.mod": legacy}, ""},
+		{"Unrelated", fstest.MapFS{"gox.mod": file("project main.other Game example.com/other\n"), "gop.mod": legacy}, ""},
+		{"PackageOnly", fstest.MapFS{"gox.mod": file("project github.com/goplus/spx/v4\nimport words strings\n")}, ""},
+		{"Unreadable", fstest.MapFS{"gox.mod/child": {}, "gop.mod": legacy}, "gox.mod"},
+		{"InvalidLegacy", fstest.MapFS{"gop.mod": file("class\n")}, "gop.mod:1:"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			classes, err := loadProject(tt.files)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("loadProject() = %v, want error containing %q", err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(classes, spxproject.Default()) {
+				t.Fatalf("loadProject() = %v, %v, want default framework", classes, err)
+			}
+		})
+	}
+}
+
+func TestBuildFSClassFramework(t *testing.T) {
+	const project = "project main.spx Game github.com/goplus/spx/v4 math\n"
+	const config = project + "class -embed *.spx SpriteImpl\n"
+	const source = `onStart => { println(words.TrimSpace(" text ")) }`
+
+	t.Run("PerBuildImports", func(t *testing.T) {
+		initTestInterpreter(t)
+		if err := BuildFS(fstest.MapFS{
+			"gox.mod":  {Data: []byte(config + "import words bytes\n" + config + "import words strings\n")},
+			"gop.mod":  {Data: []byte("class\n")},
+			"main.spx": {Data: []byte(source)},
+		}); err != nil {
+			t.Fatalf("last .spx declaration in gox.mod: %v", err)
+		}
+
+		// Reuse the interpreter context with a different binding for the same alias.
+		if err := Build(map[string][]byte{
+			"gop.mod": []byte(project + "class -embed *_actor.gox SpriteImpl\nautolambda onStart(0)\nimport words bytes\n"),
+			"main.spx": []byte(`var _ *Hero
+
+onStart { println(words.TrimSpace([]byte(" text "))) }`),
+			"Hero_actor.gox": []byte("onStart => {}\n"),
+		}); err != nil {
+			t.Fatalf("legacy framework with a tagged work class: %v", err)
+		}
+
+		if err := Build(map[string][]byte{"main.spx": []byte(source)}); err == nil || !strings.Contains(err.Error(), "undefined: words") {
+			t.Fatalf("build without metadata = %v, want no automatic import", err)
+		}
+	})
+
+	t.Run("SpxWorkClass", func(t *testing.T) {
+		initTestInterpreter(t)
+		if err := Build(map[string][]byte{
+			"gox.mod":    []byte("project main.world Game github.com/goplus/spx/v4 math\nclass -embed *.spx SpriteImpl\nimport words strings\n"),
+			"main.world": []byte("var _ *Hero\n"),
+			"Hero.spx":   []byte(source),
+		}); err != nil {
+			t.Fatalf("framework with .spx work classes: %v", err)
+		}
+	})
+
+	t.Run("InvalidMetadata", func(t *testing.T) {
+		initTestInterpreter(t)
+		if err := Build(map[string][]byte{"main.spx": []byte("onStart => {}\n")}); err != nil {
+			t.Fatal(err)
+		}
+		err := Build(map[string][]byte{
+			"gox.mod":  []byte("class\n"),
+			"gop.mod":  []byte(config),
+			"main.spx": []byte("onStart => {}\n"),
+		})
+		if err == nil || !strings.Contains(err.Error(), "gox.mod:1:") || ixgoInterp != nil {
+			t.Fatalf("invalid gox.mod: error = %v, interpreter retained = %v", err, ixgoInterp != nil)
+		}
+	})
+}
+
 func TestProjectTutorials(t *testing.T) {
 	for _, name := range []string{"01-Weather", "02-Dragon", "03-Clone"} {
 		t.Run(name, func(t *testing.T) {
@@ -301,7 +392,7 @@ func TestBuildAutoClosureConditions(t *testing.T) {
 		}
 	}
 
-	source, err := xgobuild.BuildFSDir(ctx, parserFS{fstest.MapFS{
+	source, err := buildSource(ctx, fstest.MapFS{
 		"main.spx": {Data: []byte(`n := 0
 repeatUntil n > 0, => {
 	n++
@@ -313,7 +404,7 @@ onCond score >= 3, => {
 	score++
 }
 `)},
-	}}, ".")
+	}, spxproject.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

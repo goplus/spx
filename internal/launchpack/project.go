@@ -18,71 +18,41 @@ package launchpack
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	"github.com/goplus/spx/v4/internal/launchpack/assets"
 	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 )
 
+// collectProjectAllowlist checks the selected source paths and resources
+// before the archive reads them.
 func collectProjectAllowlist(cfg Config) ([]string, error) {
-	entries, err := os.ReadDir(cfg.ProjectDir)
-	if err != nil {
-		return nil, fmt.Errorf("launchpack: read project directory: %w", err)
+	if !slices.Contains(cfg.SourceFiles, cfg.ProjectFile) {
+		return nil, fmt.Errorf("launchpack: project file %q is not in the source allowlist", cfg.ProjectFile)
 	}
-	extension := cfg.ProjectExt
-	if extension != "" && !strings.HasPrefix(extension, ".") {
-		extension = "." + extension
-	}
-	var projectFiles []string
-	for _, entry := range entries {
-		if filepath.Ext(entry.Name()) != extension {
-			continue
+	projectFiles := make([]string, len(cfg.SourceFiles))
+	for i, file := range cfg.SourceFiles {
+		if filepath.Dir(file) != cfg.ProjectDir {
+			return nil, fmt.Errorf("launchpack: project source %q is not at the project root", file)
 		}
-		info, err := entry.Info()
-		if err != nil {
-			return nil, fmt.Errorf("launchpack: inspect project source %q: %w", entry.Name(), err)
+		if err := regularPath("project source", file, false); err != nil {
+			return nil, err
 		}
-		if entry.Type()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("launchpack: project source %q is not a regular non-symlink file", entry.Name())
-		}
-		projectFiles = append(projectFiles, entry.Name())
-	}
-	if len(projectFiles) == 0 {
-		return nil, fmt.Errorf("launchpack: project has no top-level %s source files", extension)
-	}
-	projectBase, err := topLevelProjectName(cfg.ProjectDir, cfg.ProjectFile)
-	if err != nil {
-		return nil, err
-	}
-	if !slices.Contains(projectFiles, projectBase) {
-		return nil, fmt.Errorf("launchpack: project file %q is not in the source allowlist", projectBase)
+		projectFiles[i] = filepath.Base(file)
 	}
 
-	if err := assets.Validate(assets.Config{ProjectDir: cfg.ProjectDir, PackDir: cfg.PackDir, PackIndex: cfg.PackIndex}); err != nil {
+	if err := assets.Validate(assets.Config{
+		ProjectDir: cfg.ProjectDir,
+		PackDir:    cfg.PackDir,
+		PackIndex:  cfg.PackIndex,
+	}); err != nil {
 		return nil, fmt.Errorf("launchpack: validate typed project resources: %w", err)
 	}
 	return projectFiles, nil
 }
 
-func topLevelProjectName(projectDir, projectFile string) (string, error) {
-	root, err := filepath.Abs(projectDir)
-	if err != nil {
-		return "", fmt.Errorf("launchpack: resolve project directory: %w", err)
-	}
-	file, err := filepath.Abs(projectFile)
-	if err != nil {
-		return "", fmt.Errorf("launchpack: resolve project file: %w", err)
-	}
-	rel, err := filepath.Rel(root, file)
-	if err != nil || rel == "." || filepath.Dir(rel) != "." {
-		return "", fmt.Errorf("launchpack: project file %q is not at the project root", projectFile)
-	}
-	return rel, nil
-}
-
+// prepareProjectArchiveConfig combines the selected sources, metadata, and portable configuration.
 func prepareProjectArchiveConfig(cfg Config) (projectarchive.Config, error) {
 	files, err := collectProjectAllowlist(cfg)
 	if err != nil {
@@ -91,7 +61,13 @@ func prepareProjectArchiveConfig(cfg Config) (projectarchive.Config, error) {
 	if err := cfg.PortableConfig.Verify(cfg.ProjectDir); err != nil {
 		return projectarchive.Config{}, fmt.Errorf("launchpack: %w", err)
 	}
-	return projectarchive.Config{ProjectDir: cfg.ProjectDir, ProjectFiles: files,
-		IncludeConfig: cfg.PortableConfig.Present(), ConfigBytes: cfg.PortableConfig.Bytes(), PackDir: cfg.PackDir,
-		Output: cfg.Output}, nil
+	return projectarchive.Config{
+		ProjectDir:    cfg.ProjectDir,
+		ProjectFiles:  files,
+		Metadata:      cfg.Metadata,
+		IncludeConfig: cfg.PortableConfig.Present(),
+		ConfigBytes:   cfg.PortableConfig.Bytes(),
+		PackDir:       cfg.PackDir,
+		Output:        cfg.Output,
+	}, nil
 }

@@ -748,6 +748,49 @@ func TestImportAssetsUsesRecoveryModeWithoutBuilding(t *testing.T) {
 	}
 }
 
+func TestPrepareCommandWebProjectEntry(t *testing.T) {
+	const (
+		sprite = "class -embed *.spx SpriteImpl\n"
+		world  = "project main.world Game github.com/goplus/spx/v4 math\n" + sprite
+		tagged = "project *_game.gox Game github.com/goplus/spx/v4 math\n" + sprite
+	)
+	for _, tt := range []struct {
+		name, command string
+		files         map[string]string
+		wantErr       string
+	}{
+		{"RunWeb", "runweb", map[string]string{"gox.mod": world, "main.world": ""}, ""},
+		{"LegacyMetadata", "exportminigame", map[string]string{"gop.mod": world, "main.world": ""}, ""},
+		{"TaggedEntry", "exportminiprogram", map[string]string{"gox.mod": tagged, "App_game.gox": ""}, ""},
+		{"MetadataOnly", "exportweb", map[string]string{"gox.mod": world}, "no project file matching"},
+		{"WrongEntry", "exportweb", map[string]string{"gox.mod": world, "Other.world": ""}, "main.world"},
+		{"UnrelatedSource", "exportweb", map[string]string{"gox.mod": tagged, "helper.gox": ""}, "no project file matching"},
+		{"InvalidPreferredMetadata", "exportweb", map[string]string{"gox.mod": "class\n", "gop.mod": world, "main.world": ""}, "gox.mod:1:"},
+		{"NativeBuild", "build", map[string]string{"gox.mod": world, "main.world": ""}, "cannot find spx file"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, data := range tt.files {
+				writeCommandTestFile(t, filepath.Join(root, name), data)
+			}
+			t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
+			cmd := &CmdTool{FileSuffix: "spx", Args: ExtraArgs{Path: root}}
+			spec, ok := findCommand(tt.command)
+			if !ok {
+				t.Fatalf("command %q not found", tt.command)
+			}
+			err := cmd.prepareCommand(spec, "template/project", "project")
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("prepareCommand error = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestPrepareCommandRejectsProjectWithoutSource(t *testing.T) {
 	for _, name := range []string{"build", "exportweb"} {
 		t.Run(name, func(t *testing.T) {

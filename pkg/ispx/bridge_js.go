@@ -25,6 +25,8 @@ import (
 
 	"github.com/goplus/spx/v4"
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
+	"github.com/goplus/spx/v4/internal/spxproject"
+	"github.com/goplus/spx/v4/pkg/ispx/internal/memfs"
 )
 
 // JavaScript built-in types.
@@ -43,7 +45,8 @@ func init() {
 	registerJSFunc("ispx_input_session_status", ispxInputSessionStatus)
 }
 
-// ispxBuild is the JavaScript interface for [Build].
+// ispxBuild accepts source files and an optional map of other root files.
+// Only XGo sources for the selected framework are copied from the second map.
 func ispxBuild(args []js.Value) any {
 	if len(args) == 0 {
 		return errors.New("missing files argument")
@@ -54,12 +57,22 @@ func ispxBuild(args []js.Value) any {
 		return errors.New("invalid files argument type")
 	}
 
-	files, err := filesFromJS(filesArg)
-	if err != nil {
+	files := make(memfs.FS)
+	if err := copyFilesFromJS(files, filesArg, nil); err != nil {
 		return fmt.Errorf("failed to convert files: %w", err)
 	}
 
-	if err := Build(files); err != nil {
+	var loadSources func(spxproject.Classes) error
+	if len(args) > 1 && !isJSNil(args[1]) {
+		candidates := args[1]
+		if !hasJSObjectTag(candidates) {
+			return errors.New("invalid source candidates")
+		}
+		loadSources = func(classes spxproject.Classes) error {
+			return copyFilesFromJS(files, candidates, classes)
+		}
+	}
+	if err := buildFS(files, loadSources); err != nil {
 		return fmt.Errorf("failed to build: %w", err)
 	}
 	return nil
@@ -120,23 +133,21 @@ func registerJSFunc(name string, fn func([]js.Value) any) {
 	}))
 }
 
-// filesFromJS converts a JavaScript object mapping file paths to
-// Uint8Array or ArrayBuffer into a Go map.
-func filesFromJS(input js.Value) (map[string][]byte, error) {
+// copyFilesFromJS copies input into WASM, filtering for source files when classes is non-nil.
+func copyFilesFromJS(files map[string][]byte, input js.Value, classes spxproject.Classes) error {
 	keys := jsTypeObject.Call("keys", input)
-	n := keys.Length()
-	files := make(map[string][]byte, n)
-	for i := range n {
+	for i := range keys.Length() {
 		name := keys.Index(i).String()
-
+		if classes != nil && !classes.IsSource(name) {
+			continue
+		}
 		data, ok := copyBytesFromJS(input.Get(name))
 		if !ok {
-			return nil, fmt.Errorf("unsupported file value type for %q", name)
+			return fmt.Errorf("unsupported file value type for %q", name)
 		}
-
 		files[name] = data
 	}
-	return files, nil
+	return nil
 }
 
 func prepareInputSessionFromJS(args []js.Value) (spx.InputSessionPreparation, error) {

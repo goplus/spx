@@ -48,9 +48,11 @@ func TestArchiveCanonicalAndDeterministic(t *testing.T) {
 	writeArchiveTestFile(t, output, "keep-output", 0o600)
 	writeArchiveTestFile(t, finalOutput, "keep-final", 0o600)
 
+	const metadata = "xgo 1.8.0\n"
 	config := Config{
 		ProjectDir:    projectDir,
 		ProjectFiles:  []string{"z.go", "main.go"},
+		Metadata:      &Metadata{Name: "gop.mod", Data: []byte(metadata)},
 		IncludeConfig: true,
 		PackDir:       "assets",
 		Output:        output,
@@ -60,8 +62,8 @@ func TestArchiveCanonicalAndDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantNames := []string{".config", "assets/nested/a.txt", "assets/z.txt", "main.go", "z.go"}
-	wantSizes := []int64{6, 7, 7, 4, 1}
+	wantNames := []string{".config", "assets/nested/a.txt", "assets/z.txt", "gop.mod", "main.go", "z.go"}
+	wantSizes := []int64{6, 7, 7, int64(len(metadata)), 4, 1}
 	if len(snapshot.entries) != len(wantNames) {
 		t.Fatalf("entries = %#v, want %d entries", snapshot.entries, len(wantNames))
 	}
@@ -119,7 +121,7 @@ func TestArchiveCanonicalAndDeterministic(t *testing.T) {
 		}
 		contents[file.Name] = string(content)
 	}
-	if contents["assets/nested/a.txt"] != "asset-a" {
+	if contents["assets/nested/a.txt"] != "asset-a" || contents["gop.mod"] != metadata {
 		t.Fatalf("unexpected ZIP contents: %#v", contents)
 	}
 

@@ -8,15 +8,15 @@ spx buildlauncher --path ./game
 spx buildlauncher --path ./game -o ./bin/game
 ```
 
-默认输出为 `./game/.builds/game`（Windows 自动加 `.exe`）。相对 `-o` 路径
-相对于当前目录解析。命令在目标目录内私有 staging 目录构建，验证成功后原子
-替换旧文件；构建失败不会破坏旧产物。输出不能覆盖 `.spx` 源码、项目配置、
-module 元数据、选中的 bridge 源码或 pack 目录。
+默认输出为 `./game/.builds/game`（Windows 自动加 `.exe`）。相对 `-o` 路径相对于当前目录解析。命令在目标目录内私有 staging 目录构建，验证成功后原子替换旧文件。构建失败不会破坏旧产物。输出不能覆盖项目源码、项目配置、module 元数据、选中的 bridge 源码或 pack 目录。
 
-目标 module 必须包含 `gox.mod` 或 `gop.mod`，其中声明 `.spx` project 和
-`pack`。所有顶层 `.spx` 文件以及 pack 目录下的文件都会进入 launcher。
-bridge 使用当前 Go graph 选中的 SPX module 构建，支持 module cache、main
-module 和 local replacement，不依赖本地 XGo driver。
+命令从当前 Go module 根目录读取 `gox.mod`，仅在文件不存在时读取 `gop.mod`。最后一个将 `.spx` 声明为项目类或工作类的 project 必须指定入口和 `pack`。
+
+游戏目录中必须恰好有一个项目类文件。显式指定 `main.spx` 时，该文件必须存在。声明 `class -embed *.spx SpriteImpl` 后，其他 `.spx` 文件都是工作类文件。如果项目类使用 `*.spx`，工作类使用 `*.actor`，两个 `.spx` 文件就会造成入口冲突，即使其中一个名为 `main.spx`。
+
+launcher 会打包选中的元数据文件、游戏目录顶层的项目类和工作类文件、`.xgo`、`.gop` 和 `.gox` 文件，以及 pack 目录下的所有文件。
+
+bridge 使用当前 Go graph 选中的 spx module 构建，支持 module cache、main module 和 local replacement，不依赖本地 XGo driver。
 命令固定本次调用的 `GOWORK` 和 `GOFLAGS`，并在 bridge 与 launcher 构建前后
 校验 module 选择和 graph 元数据；bridge 与 payload 通过内容摘要绑定。
 

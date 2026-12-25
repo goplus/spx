@@ -26,6 +26,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/goplus/spx/v4/internal/launchpack/projectarchive"
 	"github.com/goplus/spx/v4/internal/portableconfig"
 	"github.com/goplus/spx/v4/internal/release"
 )
@@ -218,21 +219,32 @@ func TestRuntimeAcquisitionRejectsInvalidLockBeforeMaterialization(t *testing.T)
 	}
 }
 
-func TestProjectArchiveIncludesSortedSourcesAndPackDir(t *testing.T) {
+func TestProjectArchiveUsesSelectedSourcesAndMetadata(t *testing.T) {
 	cfg := validLaunchpackConfig(t)
-	for _, name := range []string{"Hero.spx", "outside.png", "assets/hero.png"} {
-		writeProjectTestFile(t, filepath.Join(cfg.ProjectDir, name), name)
+	actor := filepath.Join(cfg.ProjectDir, "Hero.actor")
+	writeProjectTestFile(t, actor, "onStart => {}\n")
+	cfg.SourceFiles = []string{actor, cfg.ProjectFile}
+	cfg.Metadata = &projectarchive.Metadata{
+		Name: "gop.mod",
+		Data: []byte("project *.spx Game github.com/goplus/spx/v4 math\nclass -embed *.actor SpriteImpl\npack assets index.json\n"),
 	}
+
+	// A second project file created during the build was never validated.
+	writeProjectTestFile(t, filepath.Join(cfg.ProjectDir, "Extra.spx"), "onStart => {}\n")
+	writeProjectTestFile(t, filepath.Join(cfg.ProjectDir, "assets", "hero.png"), "asset")
 	writeProjectTestFile(t, filepath.Join(cfg.ProjectDir, "assets", "index.json"), `{"backdrops":[{"path":"hero.png"},{"path":"./hero.png"}]}`)
-	archiveConfig, err := prepareProjectArchiveConfig(cfg)
+	archive, err := prepareProjectArchiveConfig(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if archiveConfig.IncludeConfig || archiveConfig.ConfigBytes != nil {
-		t.Fatal("archive includes absent .config")
+	if want := []string{"Hero.actor", "main.spx"}; !slices.Equal(archive.ProjectFiles, want) {
+		t.Fatalf("archive sources = %q, want %q", archive.ProjectFiles, want)
 	}
-	if archiveConfig.PackDir != "assets" || !slices.Equal(archiveConfig.ProjectFiles, []string{"Hero.spx", "main.spx"}) {
-		t.Fatalf("archive inputs = %q and %q", archiveConfig.PackDir, archiveConfig.ProjectFiles)
+	if !reflect.DeepEqual(archive.Metadata, cfg.Metadata) {
+		t.Fatalf("archive metadata = %+v, want %+v", archive.Metadata, cfg.Metadata)
+	}
+	if archive.PackDir != "assets" || archive.IncludeConfig || archive.ConfigBytes != nil {
+		t.Fatalf("archive resources = %q, included config = %t, config = %q", archive.PackDir, archive.IncludeConfig, archive.ConfigBytes)
 	}
 }
 
@@ -260,41 +272,38 @@ func TestProjectArchiveUsesCapturedPortableConfig(t *testing.T) {
 	}
 }
 
-func TestProjectArchiveRejectsNestedProjectFile(t *testing.T) {
-	projectDir := t.TempDir()
-	writeProjectTestFile(t, filepath.Join(projectDir, "main.spx"), "main")
-	writeProjectTestFile(t, filepath.Join(projectDir, "nested", "main.spx"), "nested")
-	cfg := Config{
-		ProjectDir: projectDir, ProjectFile: filepath.Join(projectDir, "nested", "main.spx"),
-		ProjectExt: ".spx", PackDir: "assets", PackIndex: "index.json",
-	}
-	if _, err := collectProjectAllowlist(cfg); err == nil {
-		t.Fatal("collectProjectAllowlist accepted a nested project file")
-	}
-}
-
 func TestProjectAllowlistRejectsUnsafeOrIncompleteProjects(t *testing.T) {
 	for _, tt := range []struct {
 		name, want string
 		change     func(*testing.T, *Config)
 	}{
-		{"missing directory", "read project directory", func(t *testing.T, c *Config) { c.ProjectDir += ".missing" }},
-		{"no matching sources", "no top-level", func(t *testing.T, c *Config) { c.ProjectExt = "gmx" }},
-		{"entry not allowlisted", "not in the source allowlist", func(t *testing.T, c *Config) { c.ProjectFile = filepath.Join(c.ProjectDir, "other.spx") }},
-		{"directory source", "not a regular non-symlink file", func(t *testing.T, c *Config) {
-			if err := os.Mkdir(filepath.Join(c.ProjectDir, "folder.spx"), 0700); err != nil {
+		{"EntryNotAllowlisted", "not in the source allowlist", func(t *testing.T, c *Config) { c.SourceFiles = nil }},
+		{"NestedSource", "not at the project root", func(t *testing.T, c *Config) {
+			nested := filepath.Join(c.ProjectDir, "nested", "main.spx")
+			writeProjectTestFile(t, nested, "nested")
+			c.SourceFiles = append(c.SourceFiles, nested)
+		}},
+		{"MissingSource", "cannot be inspected", func(t *testing.T, c *Config) {
+			c.SourceFiles = append(c.SourceFiles, filepath.Join(c.ProjectDir, "missing.spx"))
+		}},
+		{"DirectorySource", "invalid file type", func(t *testing.T, c *Config) {
+			dir := filepath.Join(c.ProjectDir, "folder.spx")
+			if err := os.Mkdir(dir, 0700); err != nil {
 				t.Fatal(err)
 			}
+			c.SourceFiles = append(c.SourceFiles, dir)
 		}},
-		{"symlink source", "not a regular non-symlink file", func(t *testing.T, c *Config) {
-			if err := os.Symlink(c.ProjectFile, filepath.Join(c.ProjectDir, "alias.spx")); err != nil {
+		{"SymlinkSource", "invalid file type", func(t *testing.T, c *Config) {
+			alias := filepath.Join(c.ProjectDir, "alias.spx")
+			if err := os.Symlink(c.ProjectFile, alias); err != nil {
 				t.Skip(err)
 			}
+			c.SourceFiles = append(c.SourceFiles, alias)
 		}},
-		{"invalid resources", "validate typed project resources", func(t *testing.T, c *Config) {
+		{"InvalidResources", "validate typed project resources", func(t *testing.T, c *Config) {
 			writeProjectTestFile(t, filepath.Join(c.ProjectDir, c.PackDir, c.PackIndex), "{")
 		}},
-		{"config appeared", "changed after validation", func(t *testing.T, c *Config) { writeProjectTestFile(t, filepath.Join(c.ProjectDir, ".config"), "{}") }},
+		{"ConfigAppeared", "changed after validation", func(t *testing.T, c *Config) { writeProjectTestFile(t, filepath.Join(c.ProjectDir, ".config"), "{}") }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg := validLaunchpackConfig(t)
@@ -303,11 +312,6 @@ func TestProjectAllowlistRejectsUnsafeOrIncompleteProjects(t *testing.T) {
 				t.Fatalf("prepareProjectArchiveConfig error = %v, want %q", err, tt.want)
 			}
 		})
-	}
-	cfg := validLaunchpackConfig(t)
-	cfg.ProjectExt = "spx"
-	if files, err := collectProjectAllowlist(cfg); err != nil || !slices.Equal(files, []string{"main.spx"}) {
-		t.Fatalf("extension normalization: %q, %v", files, err)
 	}
 }
 
@@ -329,11 +333,20 @@ func validLaunchpackConfig(t *testing.T) Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Config{ProjectDir: project, ProjectFile: filepath.Join(project, "main.spx"), ProjectExt: ".spx",
-		PackDir: "assets", PackIndex: "index.json", PortableConfig: snapshot,
-		GoCommand: executable, WorkDir: root, GoWork: "off", BridgePackage: "./bridge",
-		Output: filepath.Join(root, "launcher"), RuntimeLock: release.DefaultRuntimeLock(),
-		IO: IO{Env: []string{}},
+	return Config{
+		ProjectDir:     project,
+		ProjectFile:    filepath.Join(project, "main.spx"),
+		PackDir:        "assets",
+		PackIndex:      "index.json",
+		SourceFiles:    []string{filepath.Join(project, "main.spx")},
+		PortableConfig: snapshot,
+		RuntimeLock:    release.DefaultRuntimeLock(),
+		GoCommand:      executable,
+		WorkDir:        root,
+		GoWork:         "off",
+		Output:         filepath.Join(root, "launcher"),
+		BridgePackage:  "./bridge",
+		IO:             IO{Env: []string{}},
 	}
 }
 

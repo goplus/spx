@@ -210,6 +210,34 @@ func TestExportWebUsesInstalledRuntimeWithoutProjectBuild(t *testing.T) {
 	}
 }
 
+func TestExportWebWithoutSpxWorkFiles(t *testing.T) {
+	cmd := newWebExportFixture(t, webmode.Normal)
+	root := cmd.TargetDir
+	if err := os.Rename(filepath.Join(root, "main.spx"), filepath.Join(root, "main.world")); err != nil {
+		t.Fatal(err)
+	}
+	const metadata = "project main.world Game github.com/goplus/spx/v4 math\nclass -embed *.spx SpriteImpl\n"
+	writeCommandTestFile(t, filepath.Join(root, "gox.mod"), metadata)
+	t.Setenv("SPX_BIN", cmd.BinDir)
+	t.Setenv("GODEBUG", os.Getenv("GODEBUG"))
+	setTestCommandLine(t, "spx", "exportweb", "--path", root)
+	if err := cmd.RunCmd("spx", "spx", "test", webExportTestFS, "template/project", "project"); err != nil {
+		t.Fatal(err)
+	}
+
+	archive, err := zip.OpenReader(filepath.Join(cmd.WebDir, "game.zip"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	for name, want := range map[string]string{"gox.mod": metadata, "main.world": "onStart => {}\n"} {
+		got, err := fs.ReadFile(archive, name)
+		if err != nil || string(got) != want {
+			t.Errorf("game.zip entry %s = %q, %v, want %q", name, got, err, want)
+		}
+	}
+}
+
 func TestExportWebAcceptsSymlinkProjectPath(t *testing.T) {
 	for _, pathKind := range []string{"absolute", "relative"} {
 		t.Run(pathKind, func(t *testing.T) {

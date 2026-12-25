@@ -21,11 +21,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 type launcherOutputInputs struct {
 	ProjectDir string
-	ProjectExt string
+	Classes    spxproject.Classes
 	PackDir    string
 	Protection launcherOutputProtection
 }
@@ -70,8 +72,8 @@ func resolveLauncherOutput(inputs launcherOutputInputs, requested string) (strin
 	if err != nil {
 		return "", fmt.Errorf("buildlauncher: compare output with project directory: %w", err)
 	}
-	if insideProject && inputs.ProjectExt != "" && filepath.Ext(requested) == inputs.ProjectExt {
-		return "", fmt.Errorf("buildlauncher: output must not use project source extension %q", inputs.ProjectExt)
+	if insideProject && inputs.Classes.IsSource(filepath.Base(requested)) {
+		return "", fmt.Errorf("buildlauncher: output must not use project source extension %q", filepath.Ext(requested))
 	}
 	if err := validateLauncherOutputProtection(requested, inputs.Protection); err != nil {
 		return "", err

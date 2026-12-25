@@ -72,14 +72,20 @@ def project_snapshot(since_ns=0):
             return None
         # PackProject excludes project and .git only in the first two levels.
         parts = os.path.normpath(root).split(os.sep, 1)
+        watch_all = parts[0] == "assets"
+        suffixes = (".spx",)
         if len(parts) == 1:
             ignored = {".git", "project"}
             if root == ".":
-                ignored.update({".temp", ".spx"})
+                # Only ispx knows which custom suffixes the framework declares.
+                # Watch all root candidates except transient files skipped by PackProject.
+                watch_all = "gox.mod" in names or "gop.mod" in names
+                suffixes = (".spx", ".xgo", ".gop", ".gox")
+                ignored.update({".temp", ".spx", ".gdspx_web_server.pid", "go.sum", "xgo_autogen.go"})
+                names = [name for name in names if name not in ignored]
             dirs[:] = [d for d in dirs if d not in ignored]
-        assets = parts[0] == "assets"
         for name in names:
-            if name.endswith(".import") or not (assets or name.endswith(".spx")):
+            if name.endswith(".import") or not (watch_all or name.endswith(suffixes)):
                 continue
             path = os.path.join(root, name)
             try:

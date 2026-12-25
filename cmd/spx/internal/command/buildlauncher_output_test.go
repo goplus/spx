@@ -24,6 +24,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/goplus/spx/v4/internal/spxproject"
 )
 
 func TestResolveLauncherOutputProtectsBuildInputs(t *testing.T) {
@@ -50,7 +52,9 @@ func TestResolveLauncherOutputProtectsBuildInputs(t *testing.T) {
 		}
 	}
 	inputs := launcherOutputInputs{
-		ProjectDir: projectDir, ProjectExt: ".spx", PackDir: "assets",
+		ProjectDir: projectDir,
+		Classes:    spxproject.Classes{".spx": {}, ".actor": {}},
+		PackDir:    "assets",
 		Protection: launcherOutputProtection{
 			Files: []string{
 				projectFile, heroFile,
@@ -64,6 +68,11 @@ func TestResolveLauncherOutputProtectsBuildInputs(t *testing.T) {
 	for _, path := range []string{
 		projectFile, heroFile,
 		filepath.Join(projectDir, "Future.spx"),
+		filepath.Join(projectDir, "Future.actor"),
+		filepath.Join(projectDir, "Future_item.gox"),
+		filepath.Join(projectDir, "Info.gox"),
+		filepath.Join(projectDir, "helper.xgo"),
+		filepath.Join(projectDir, "helper.gop"),
 		filepath.Join(projectDir, ".config"),
 		filepath.Join(moduleRoot, "gox.mod"),
 		filepath.Join(moduleRoot, "gop.mod"),

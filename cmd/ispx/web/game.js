@@ -319,12 +319,19 @@ class GameRunner {
         }
         /** @type {{ [path: string]: Uint8Array }} */
         const nonAssetFiles = {};
+        // Only the interpreter knows which extra extensions the framework declares.
+        const hasMetadata = files['gox.mod'] != null || files['gop.mod'] != null;
+        let candidates = null;
         for (const [path, file] of Object.entries(files)) {
-            if (path.endsWith(".spx") || path.endsWith(".xgo") || path.endsWith('.json')) {
+            if (path.endsWith('.spx') || path.endsWith('.xgo') || path.endsWith('.json') ||
+                path === 'gox.mod' || path === 'gop.mod') {
                 nonAssetFiles[path] = new Uint8Array(file.content);
+            } else if (!path.includes('/') && (hasMetadata || path.endsWith('.gox') || path.endsWith('.gop'))) {
+                candidates ??= Object.create(null);
+                candidates[path] = new Uint8Array(file.content);
             }
         }
-        const result = window.ispx_build(nonAssetFiles);
+        const result = window.ispx_build(nonAssetFiles, candidates);
         if (result instanceof Error) throw result;
     }
 

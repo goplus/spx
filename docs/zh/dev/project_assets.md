@@ -18,7 +18,7 @@ XBuilder、sb2xbp 等项目生成工具须在创建角色、声音或字体族�
 | --- | --- |
 | Linux、macOS 桌面 | 源项目从选定的 `assets/` 读取和列举文件。从生成的 `project/` 启动且本地没有 `assets/` 时，使用 `../assets/`。原生 POSIX 源索引可以引用名为 `res:image.png` 的文件。 |
 | Windows 桌面 | 素材根的选择与其他桌面平台相同。项目配置统一用 `/`，运行时在访问磁盘时转换为 Windows 路径。磁盘文件名不能含冒号或反斜杠。 |
-| Web 预览和导出（`ispx`） | 解释器从内存读取源码和 JSON，Godot 从已挂载的项目文件读取图片和音频。造型路径 `res:image.png` 指向角色目录下的同名文件。 |
+| Web 预览和导出（`ispx`） | 解释器从内存读取源码、class framework 声明和 JSON，Godot 从已挂载的项目文件读取图片和音频。造型路径 `res:image.png` 指向角色目录下的同名文件。 |
 | Android、iOS | 移动端素材接口以 `assets` 为固定入口。Android 通过 AssetManager 读取应用素材，iOS 从应用包读取；导出的游戏还可通过下述 `packmode` 读取 Godot 资源。 |
 
 桌面直接读取会解析符号链接并校验目标仍在素材根内。桌面解释器逐段拒绝符号链接。导出采用 `packmode` 时，引擎将相对资源路径映射为 `res://assets/…`（默认素材根），项目 JSON 里仍写相对路径。桌面文件名匹配遵循所在卷的规则，SPX 的 ZIP 读取器按条目名精确匹配，因此配置中的大小写应与文件一致。
