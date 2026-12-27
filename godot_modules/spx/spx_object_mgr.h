@@ -85,7 +85,7 @@ protected:
 		get_spx_root()->add_child(root);
 	}
 
-	void _destroy_objects_and_root();
+	void _destroy_objects(void (T::*cleanup)() = &T::on_destroy);
 
 	void _update_all(float delta);
 
@@ -123,7 +123,7 @@ public:
 };
 
 template <typename T>
-void SpxObjectMgr<T>::_destroy_objects_and_root() {
+void SpxObjectMgr<T>::_destroy_objects(void (T::*cleanup)()) {
 	if (unlikely(!_require_main_thread(__func__))) {
 		return;
 	}
@@ -134,14 +134,11 @@ void SpxObjectMgr<T>::_destroy_objects_and_root() {
 	id_objects.clear();
 
 	for (T *object : objects) {
-		object->on_destroy();
+		(object->*cleanup)();
 		memdelete(object);
 	}
 
-	if (root) {
-		root->queue_free();
-		root = nullptr;
-	}
+	root = nullptr;
 }
 
 template <typename T>

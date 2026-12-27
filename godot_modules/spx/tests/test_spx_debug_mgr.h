@@ -75,7 +75,7 @@ TEST_CASE("[SceneTree][SPX] Debug shapes convert SPX coordinates and expire afte
 	manager->on_destroy();
 	manager->on_reset(0);
 	manager->on_destroy();
-	CHECK(root->is_queued_for_deletion());
+	CHECK_FALSE(root->is_queued_for_deletion());
 }
 } // namespace TestSpxDebugMgr
 #endif

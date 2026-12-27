@@ -1325,7 +1325,7 @@ TEST_CASE("[SceneTree][SPX] UI teardown tolerates a detached canvas and repeated
 	canvas->get_parent()->remove_child(canvas);
 	ui->on_destroy();
 	CHECK(ui->get_node(id) == nullptr);
-	CHECK(canvas->is_queued_for_deletion());
+	CHECK_FALSE(canvas->is_queued_for_deletion());
 	CHECK(button->get_parent() == canvas);
 	CHECK_FALSE(button->is_queued_for_deletion());
 	ui->on_destroy();

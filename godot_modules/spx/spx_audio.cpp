@@ -89,6 +89,16 @@ void SpxAudio::on_destroy() {
 	on_reset(0);
 }
 
+void SpxAudio::on_shutdown() {
+	// The scene owns the players. Stop playback before the bus pool shuts down.
+	for (const auto &entry : voices) {
+		if (auto *player = _get_aid_audio(entry.key)) {
+			player->stop();
+		}
+	}
+	voices.clear();
+}
+
 void SpxAudio::on_update(float delta) {
 	Vector<GdInt> finished_aids;
 	for (const KeyValue<GdInt, Voice> &entry : voices) {

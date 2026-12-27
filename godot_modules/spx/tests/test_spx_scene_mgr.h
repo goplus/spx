@@ -318,7 +318,8 @@ TEST_CASE("[SceneTree][SPX] Scene bounds and export snapshots include nested tra
 	auto *last = Object::cast_to<SubViewport>(scene.root->get_child(-1, true));
 	REQUIRE(last);
 	manager->on_destroy();
-	CHECK(last->is_queued_for_deletion());
+	CHECK(last->get_parent() == scene.root);
+	CHECK_FALSE(last->is_queued_for_deletion());
 	manager->on_update(1.0);
 	memdelete(last);
 }

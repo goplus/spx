@@ -107,7 +107,7 @@ Error SpxUi::set_control_item(Control *p_control, SpxUiBindingListener *p_listen
 	return OK;
 }
 
-void SpxUi::detach_control_binding(ObjectID p_destroying_binding) {
+void SpxUi::detach_control_binding(ObjectID p_destroying_binding, bool p_queue_binding) {
 	const ObjectID old_binding_id = binding_id;
 	binding_id = ObjectID();
 	control_id = ObjectID();
@@ -118,7 +118,9 @@ void SpxUi::detach_control_binding(ObjectID p_destroying_binding) {
 	SpxUiBinding *binding = Object::cast_to<SpxUiBinding>(ObjectDB::get_instance(old_binding_id));
 	if (binding != nullptr) {
 		binding->detach();
-		binding->queue_free();
+		if (p_queue_binding) {
+			binding->queue_free();
+		}
 	}
 }
 

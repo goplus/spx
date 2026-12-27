@@ -479,14 +479,8 @@ void SpxSpriteMgr::_clear_sprite_registry() {
 
 void SpxSpriteMgr::on_destroy() {
 	_clear_sprite_registry();
-	if (sprite_root != nullptr) {
-		sprite_root->queue_free();
-		sprite_root = nullptr;
-	}
-	if (dont_destroy_root != nullptr) {
-		dont_destroy_root->queue_free();
-		dont_destroy_root = nullptr;
-	}
+	sprite_root = nullptr;
+	dont_destroy_root = nullptr;
 }
 
 void SpxSpriteMgr::on_update(float delta) {

@@ -50,7 +50,7 @@ private:
 	CanvasLayer *canvas_layer = nullptr;
 
 	Control *create_control(GdString path);
-	void _clear_nodes(bool emit_destroyed, bool queue_controls);
+	void _clear_nodes(bool resetting);
 	void _create_canvas_layer();
 	void _release_canvas_layer();
 	void on_spx_ui_clicked(GdObj p_gid, ObjectID p_binding_id) override;

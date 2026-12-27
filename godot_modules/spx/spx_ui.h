@@ -87,7 +87,7 @@ public:
 
 	Control *get_control_item() const;
 	Error set_control_item(Control *p_control, SpxUiBindingListener *p_listener);
-	void detach_control_binding(ObjectID p_destroying_binding = ObjectID());
+	void detach_control_binding(ObjectID p_destroying_binding = ObjectID(), bool p_queue_binding = true);
 	bool owns_binding(ObjectID p_binding_id) const;
 
 public:

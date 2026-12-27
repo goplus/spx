@@ -73,7 +73,7 @@ Control *SpxUiMgr::create_control(GdString path) {
 	return control;
 }
 
-void SpxUiMgr::_clear_nodes(bool emit_destroyed, bool queue_controls) {
+void SpxUiMgr::_clear_nodes(bool resetting) {
 	Vector<SpxUi *> nodes;
 	for (const auto &entry : id_objects) {
 		nodes.push_back(entry.value);
@@ -86,16 +86,14 @@ void SpxUiMgr::_clear_nodes(bool emit_destroyed, bool queue_controls) {
 			continue;
 		}
 
-		if (emit_destroyed) {
+		if (resetting) {
 			SPX_CALLBACK->func_on_ui_destroyed(node->get_gid());
 		}
 
-		Control *control = node->get_control_item();
-		node->detach_control_binding();
-		if (control != nullptr) {
-			if (queue_controls) {
-				control->queue_free();
-			}
+		Control *control = resetting ? node->get_control_item() : nullptr;
+		node->detach_control_binding(ObjectID(), resetting);
+		if (control) {
+			control->queue_free();
 		}
 
 		memdelete(node);
@@ -153,12 +151,12 @@ void SpxUiMgr::on_awake() {
 }
 
 void SpxUiMgr::on_destroy() {
-	_clear_nodes(false, false);
-	_release_canvas_layer();
+	_clear_nodes(false);
+	canvas_layer = nullptr;
 }
 
 void SpxUiMgr::on_reset(int reset_code) {
-	_clear_nodes(true, true);
+	_clear_nodes(true);
 	_release_canvas_layer();
 	_create_canvas_layer();
 }

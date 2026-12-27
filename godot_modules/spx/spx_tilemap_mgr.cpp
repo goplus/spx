@@ -34,7 +34,7 @@
 #include "spx_draw_tiles.h"
 
 void SpxTilemapMgr::on_destroy() {
-	close_draw_tiles();
+	draw_tiles = nullptr;
 }
 
 void SpxTilemapMgr::on_reset(int reset_code) {

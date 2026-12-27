@@ -86,7 +86,7 @@ void SpxInputProxy::release_key(const Vector2i &p_id) {
 	const GdInt code = *key;
 	keys_awaiting_release.erase(p_id);
 	// Go and the Web cache track the event code, not individual physical keys.
-	if (!is_game_key_pressed(code)) {
+	if (SpxEngine::is_initialized() && !is_game_key_pressed(code)) {
 		SPX_CALLBACK->func_on_key_released(code);
 	}
 }
@@ -105,6 +105,9 @@ void SpxInputProxy::_notification(int p_what) {
 }
 
 void SpxInputProxy::input(const Ref<InputEvent> &p_event) {
+	if (!SpxEngine::is_initialized()) {
+		return;
+	}
 	Ref<InputEventKey> key_event = p_event;
 	if (key_event.is_valid()) {
 		if (!key_event->is_pressed()) {
@@ -129,6 +132,9 @@ void SpxInputProxy::input(const Ref<InputEvent> &p_event) {
 }
 
 void SpxInputProxy::unhandled_input(const Ref<InputEvent> &p_event) {
+	if (!SpxEngine::is_initialized()) {
+		return;
+	}
 	Ref<InputEventKey> key_event = p_event;
 	if (key_event.is_valid() && key_event->is_pressed()) {
 		// Key events that the text control does not consume, including modifier

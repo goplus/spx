@@ -48,10 +48,17 @@ protected:
 
 public:
 	virtual ~SpxManager() = default;
+	// Initialize engine-lifetime state and shared nodes once before the first start.
 	virtual void on_awake() {}
+	// Prepare the first game and each subsequent restart after a reset.
 	virtual void on_start() {}
 	virtual void on_update(float delta) {}
+	// Final engine teardown. Previously attached nodes may already be gone.
+	// Godot reclaims nodes still in the tree. Release manager resources, disconnect
+	// callbacks and free only detached nodes explicitly owned by this manager.
 	virtual void on_destroy() {}
+	// Clear the current game while keeping the engine, SceneTree, root and
+	// managers alive for a possible restart.
 	virtual void on_reset(int reset_code) {}
 };
 

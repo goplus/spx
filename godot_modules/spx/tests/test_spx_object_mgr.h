@@ -74,7 +74,7 @@ public:
 	void create_root() { _create_root("managed_values"); }
 	GdObj create_object() { return _create_object(); }
 	void reset_objects(int p_code) { _reset_objects(p_code); }
-	void clear() { _destroy_objects_and_root(); }
+	void clear() { _destroy_objects(); }
 };
 
 struct WorkerProbe {
@@ -259,7 +259,7 @@ TEST_CASE("[SceneTree][SPX] Object manager callbacks observe cleared ownership a
 	manager.clear();
 	CHECK(ManagedValue::destroy_count == 3);
 	CHECK(manager.get_object(created_during_reset) == nullptr);
-	CHECK(root->is_queued_for_deletion());
+	CHECK_FALSE(root->is_queued_for_deletion());
 	manager.clear();
 	CHECK(ManagedValue::destroy_count == 3);
 }

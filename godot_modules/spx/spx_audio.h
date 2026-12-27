@@ -63,6 +63,7 @@ private:
 public:
 	void on_create(GdInt p_id, Node *p_root);
 	void on_destroy();
+	void on_shutdown();
 	void on_update(float delta);
 	void on_reset(int reset_code);
 

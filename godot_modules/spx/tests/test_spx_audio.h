@@ -174,6 +174,16 @@ TEST_CASE("[SceneTree][SPX] Audio effects preserve playback lifetimes") {
 	CHECK(player->get_bus() != "Master");
 	CHECK(player->get_stream_playback() == playing_stream);
 	audio->pause(playback);
+	SUBCASE("Shutdown stops the voice and leaves the player attached") {
+		audio->resume(playback);
+		REQUIRE(player->is_playing());
+		Node *parent = player->get_parent();
+		REQUIRE(parent);
+		audio->on_destroy();
+		CHECK_FALSE(player->is_playing());
+		CHECK_FALSE(player->is_queued_for_deletion());
+		CHECK(player->get_parent() == parent);
+	}
 	SUBCASE("Seek and restart an existing playback") {
 		audio->resume(playback);
 		audio->set_timer(playback, 0.75f);

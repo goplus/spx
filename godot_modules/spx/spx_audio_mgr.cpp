@@ -70,7 +70,7 @@ void SpxAudioMgr::on_destroy() {
 		return;
 	}
 	aid_owners.clear();
-	_destroy_objects_and_root();
+	_destroy_objects(&SpxAudio::on_shutdown);
 	SpxAudioBusPool::shutdown();
 }
 

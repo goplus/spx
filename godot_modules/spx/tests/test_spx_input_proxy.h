@@ -78,9 +78,11 @@ struct InputFixture {
 	}
 
 	~InputFixture() {
-		input->on_destroy();
-		SpxEngine::shutdown();
-		memdelete(root);
+		if (root) {
+			input->on_destroy();
+			SpxEngine::shutdown();
+			memdelete(root);
+		}
 		key_presses.clear();
 		key_releases.clear();
 	}
@@ -497,7 +499,7 @@ TEST_CASE("[SceneTree][SPX] Input proxy does not latch text-only IME input") {
 	CHECK_FALSE(fixture.input->get_key(-1));
 }
 
-TEST_CASE("[SceneTree][SPX] Input proxy clears KeyAny and releases held keys on focus loss, reset and destroy") {
+TEST_CASE("[SceneTree][SPX] Input proxy releases keys on focus loss and reset") {
 	InputFixture fixture;
 	Ref<InputEventKey> key;
 	key.instantiate();
@@ -518,10 +520,31 @@ TEST_CASE("[SceneTree][SPX] Input proxy clears KeyAny and releases held keys on 
 	CHECK_EQ(key_releases.size(), 2);
 	fixture.input->on_start();
 	CHECK_FALSE(fixture.input->get_key(-1));
+}
+
+TEST_CASE("[SceneTree][SPX] Input proxy with a held key stays silent after engine shutdown") {
+	InputFixture fixture;
+	Ref<InputEventKey> key;
+	key.instantiate();
+	key->set_pressed(true);
+	key->set_keycode(Key::A);
 	fixture.window->push_input(key, true);
+	REQUIRE(fixture.input->get_key(-1));
 	fixture.input->on_destroy();
 	CHECK_FALSE(fixture.input->get_key(-1));
-	CHECK_EQ(key_releases.size(), 3);
+	CHECK(key_releases.is_empty());
+	SpxEngine::shutdown();
+	const ObjectID proxy_id = fixture.root->get_node(NodePath("input_proxy"))->get_instance_id();
+	SUBCASE("Window loses focus after shutdown") {
+		fixture.root->propagate_notification(Node::NOTIFICATION_WM_WINDOW_FOCUS_OUT);
+		fixture.window->push_input(key, true);
+	}
+	SUBCASE("Parent exits with a held key") {}
+	memdelete(fixture.root);
+	fixture.root = nullptr;
+	CHECK_EQ(key_presses.size(), 1);
+	CHECK(key_releases.is_empty());
+	CHECK(ObjectDB::get_instance(proxy_id) == nullptr);
 }
 
 TEST_CASE("[SceneTree][SPX] Input proxy reuses its node across reset and releases it on destroy") {
@@ -576,26 +599,10 @@ TEST_CASE("[SceneTree][SPX] Input proxy reuses its node across reset and release
 	CHECK_EQ(key_presses[0], (GdInt)Key::A);
 	CHECK_EQ(key_releases[0], (GdInt)Key::A);
 
+	const ObjectID id = old_proxy->get_instance_id();
+	input->on_reset(0);
 	input->on_destroy();
-	CHECK(old_proxy->is_queued_for_deletion());
-	CHECK_FALSE(old_proxy->is_inside_tree());
-	input->on_start();
-	Node *new_proxy = root->get_node_or_null(NodePath("input_proxy"));
-	REQUIRE(new_proxy != nullptr);
-	CHECK(new_proxy != old_proxy);
-	CHECK_EQ(root->get_child_count(), 1);
-	push_mouse_button(window, MouseButton::LEFT, true, MouseButtonMask::LEFT, Vector2(100, 100));
-	push_mouse_button(window, MouseButton::LEFT, false, MouseButtonMask::NONE, Vector2(100, 100));
-	CHECK_EQ(mouse_presses[(int)MouseButton::LEFT], 3);
-	CHECK_EQ(mouse_releases[(int)MouseButton::LEFT], 2);
-	key->set_pressed(true);
-	window->push_input(key, true);
-	key->set_pressed(false);
-	window->push_input(key, true);
-	REQUIRE_EQ(key_presses.size(), 2);
-	REQUIRE_EQ(key_releases.size(), 2);
-	CHECK_EQ(key_presses[1], (GdInt)Key::A);
-	CHECK_EQ(key_releases[1], (GdInt)Key::A);
+	CHECK(ObjectDB::get_instance(id) == nullptr);
 }
 
 } // namespace TestSpxInputProxy

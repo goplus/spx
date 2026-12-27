@@ -135,7 +135,9 @@ struct EngineScene {
 		} else {
 			SpxEngine::shutdown();
 		}
-		memdelete(root);
+		if (root) {
+			memdelete(root);
+		}
 	}
 };
 

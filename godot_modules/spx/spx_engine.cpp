@@ -152,8 +152,8 @@ Window *SpxEngine::get_root() {
 void SpxEngine::set_root_node(SceneTree *p_tree, Node *p_node) {
 	tree = p_tree;
 	spx_root = p_node;
-	if (tree != nullptr && tree->get_root() != nullptr && delay_proxy == nullptr) {
-		delay_proxy = memnew(SpxCallbackProxy);
+	if (tree != nullptr && tree->get_root() != nullptr && !on_timeout_callable.get_object()) {
+		auto *delay_proxy = memnew(SpxCallbackProxy);
 		tree->get_root()->add_child(delay_proxy);
 		on_timeout_callable = Callable(delay_proxy, "_on_timeout");
 	}
@@ -217,18 +217,13 @@ void SpxEngine::on_update(float delta) {
 
 void SpxEngine::on_destroy() {
 	_disconnect_reset_timer();
-	clear_frozen_frame();
+	freeze_layer = nullptr;
 
 	if (managers_awake) {
 		_notify_managers(&SpxManager::on_destroy);
 		managers_awake = false;
 	}
 
-	if (delay_proxy) {
-		delay_proxy->clear_callback();
-		delay_proxy->queue_free();
-		delay_proxy = nullptr;
-	}
 	on_timeout_callable = Callable();
 
 	callbacks = get_default_spx_callbacks();
@@ -363,6 +358,7 @@ void SpxEngine::_invoke_runtime_reset(int reset_code) {
 }
 
 void SpxEngine::_invoke_runtime_reset_delayed(int reset_code) {
+	auto *delay_proxy = Object::cast_to<SpxCallbackProxy>(on_timeout_callable.get_object());
 	if (!tree || !delay_proxy) {
 		return;
 	}
@@ -380,7 +376,7 @@ void SpxEngine::_disconnect_reset_timer() {
 		reset_timer->disconnect("timeout", on_timeout_callable);
 	}
 	reset_timer.unref();
-	if (delay_proxy != nullptr) {
+	if (auto *delay_proxy = Object::cast_to<SpxCallbackProxy>(on_timeout_callable.get_object())) {
 		delay_proxy->clear_callback();
 	}
 }

@@ -46,6 +46,8 @@ public:
 
 protected:
 	SpxInputProxy *input_proxy = nullptr;
+	// Only a proxy retained across reset outlives its parent.
+	bool proxy_detached = false;
 	Vector<StringName> action_names;
 	HashMap<StringName, GdInt> action_ids;
 
