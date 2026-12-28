@@ -460,14 +460,29 @@ void SpxSpriteMgr::on_start() {
 	auto nodes = get_root()->find_children("*", "SpxSprite", true, false);
 	for (int i = 0; i < nodes.size(); i++) {
 		auto sprite = Object::cast_to<SpxSprite>(nodes[i]);
-		if (sprite != nullptr) {
-			sprite->set_gid(get_unique_id());
-			sprite->on_start();
-			_register_sprite(sprite);
-			auto value = sprite->get_spx_type_name();
-			CharString data = value.utf8();
-			SPX_CALLBACK->func_on_scene_sprite_instantiated(sprite->get_gid(), data.get_data());
+		if (sprite == nullptr) {
+			continue;
 		}
+		Node *node = sprite;
+
+		while (node != nullptr) {
+			if (node->is_queued_for_deletion()) {
+				break;
+			}
+
+			node = node->get_parent();
+		}
+
+		if (node != nullptr) {
+			continue;
+		}
+
+		sprite->set_gid(get_unique_id());
+		sprite->on_start();
+		_register_sprite(sprite);
+		auto value = sprite->get_spx_type_name();
+		CharString data = value.utf8();
+		SPX_CALLBACK->func_on_scene_sprite_instantiated(sprite->get_gid(), data.get_data());
 	}
 }
 

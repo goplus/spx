@@ -47,7 +47,7 @@
 	return (Spx##VALUE *)get_control_item();
 
 SpxUi::~SpxUi() {
-	detach_control_binding();
+	destroy_control_binding();
 }
 
 SpxControl *SpxUi::get_control() {
@@ -88,7 +88,7 @@ Control *SpxUi::get_control_item() const {
 
 Error SpxUi::set_control_item(Control *p_control, SpxUiBindingListener *p_listener) {
 	ERR_FAIL_NULL_V(p_control, ERR_INVALID_PARAMETER);
-	detach_control_binding();
+	destroy_control_binding();
 	text_custom_minimum_size = Size2();
 	text_custom_minimum_size_initialized = false;
 
@@ -107,20 +107,34 @@ Error SpxUi::set_control_item(Control *p_control, SpxUiBindingListener *p_listen
 	return OK;
 }
 
-void SpxUi::detach_control_binding(ObjectID p_destroying_binding, bool p_queue_binding) {
-	const ObjectID old_binding_id = binding_id;
+void SpxUi::clear_control_binding_ids() {
 	binding_id = ObjectID();
 	control_id = ObjectID();
-	if (old_binding_id.is_null() || old_binding_id == p_destroying_binding) {
+}
+
+void SpxUi::detach_control_binding() {
+	const ObjectID old_binding_id = binding_id;
+	clear_control_binding_ids();
+	if (old_binding_id.is_null()) {
 		return;
 	}
 
 	SpxUiBinding *binding = Object::cast_to<SpxUiBinding>(ObjectDB::get_instance(old_binding_id));
 	if (binding != nullptr) {
 		binding->detach();
-		if (p_queue_binding) {
-			binding->queue_free();
-		}
+	}
+}
+
+void SpxUi::destroy_control_binding() {
+	const ObjectID old_binding_id = binding_id;
+	if (old_binding_id.is_null()) {
+		return;
+	}
+
+	detach_control_binding();
+	SpxUiBinding *binding = Object::cast_to<SpxUiBinding>(ObjectDB::get_instance(old_binding_id));
+	if (binding != nullptr && !binding->is_queued_for_deletion()) {
+		binding->queue_free();
 	}
 }
 

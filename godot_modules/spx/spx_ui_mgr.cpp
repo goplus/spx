@@ -73,29 +73,27 @@ Control *SpxUiMgr::create_control(GdString path) {
 	return control;
 }
 
-void SpxUiMgr::_clear_nodes(bool resetting) {
+Vector<SpxUi *> SpxUiMgr::_take_ui_objects() {
 	Vector<SpxUi *> nodes;
 	for (const auto &entry : id_objects) {
 		nodes.push_back(entry.value);
 	}
 	id_objects.clear();
 	list_queues.clear();
+	return nodes;
+}
 
-	for (SpxUi *node : nodes) {
-		if (node == nullptr) {
-			continue;
-		}
+void SpxUiMgr::_reset_nodes() {
+	for (SpxUi *node : _take_ui_objects()) {
+		SPX_CALLBACK->func_on_ui_destroyed(node->get_gid());
+		node->detach_control_binding();
+		memdelete(node);
+	}
+}
 
-		if (resetting) {
-			SPX_CALLBACK->func_on_ui_destroyed(node->get_gid());
-		}
-
-		Control *control = resetting ? node->get_control_item() : nullptr;
-		node->detach_control_binding(ObjectID(), resetting);
-		if (control) {
-			control->queue_free();
-		}
-
+void SpxUiMgr::_destroy_nodes() {
+	for (SpxUi *node : _take_ui_objects()) {
+		node->detach_control_binding();
 		memdelete(node);
 	}
 }
@@ -142,7 +140,7 @@ void SpxUiMgr::on_spx_ui_destroyed(GdObj p_gid, ObjectID p_binding_id) {
 	if (id_objects.erase(p_gid)) {
 		SPX_CALLBACK->func_on_ui_destroyed(p_gid);
 	}
-	node->detach_control_binding(p_binding_id);
+	node->clear_control_binding_ids();
 	memdelete(node);
 }
 
@@ -151,12 +149,12 @@ void SpxUiMgr::on_awake() {
 }
 
 void SpxUiMgr::on_destroy() {
-	_clear_nodes(false);
+	_destroy_nodes();
 	canvas_layer = nullptr;
 }
 
 void SpxUiMgr::on_reset(int reset_code) {
-	_clear_nodes(true);
+	_reset_nodes();
 	_release_canvas_layer();
 	_create_canvas_layer();
 }
