@@ -57,7 +57,6 @@ class SpxNavigationMgr;
 class SpxPenMgr;
 class SpxTilemapMgr;
 class SpxTilemapparserMgr;
-class SpxCallbackProxy;
 
 // msg is borrowed for this synchronous callback; copy it to retain it, and do not free it.
 typedef void (*GDExtensionSpxGlobalRuntimePanicCallback)(GdString msg);
@@ -71,6 +70,7 @@ public:
 	static SpxEngine *get_singleton() { return singleton; }
 	static bool is_initialized() { return singleton != nullptr; }
 	static void register_callbacks(GDExtensionSpxCallbackInfoPtr callback);
+	// Final engine teardown only. Use reset and restart for ordinary game sessions.
 	static void shutdown();
 	static void register_runtime_panic_callbacks(GDExtensionSpxGlobalRuntimePanicCallback callback);
 	static void register_runtime_exit_callbacks(GDExtensionSpxGlobalRuntimeExitCallback callback);
@@ -93,8 +93,6 @@ private:
 	SpxPenMgr *pen = nullptr;
 	SpxTilemapMgr *tilemap = nullptr;
 	SpxTilemapparserMgr *tilemapparser = nullptr;
-
-	SpxCallbackProxy *delay_proxy = nullptr;
 
 	template <typename T>
 	T *_create_manager() {

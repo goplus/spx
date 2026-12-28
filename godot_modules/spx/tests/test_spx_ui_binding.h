@@ -316,6 +316,31 @@ TEST_CASE("[SceneTree][SPX] UI wrapper resolves controls by ObjectID and uses st
 	CHECK(ui.get_control_item() == nullptr);
 }
 
+TEST_CASE("[SceneTree][SPX] Detaching a UI wrapper keeps the control and its inactive binding") {
+	BindingListener listener;
+	Button *button = memnew(Button);
+	SpxUi ui;
+	ui.set_gid(48);
+	REQUIRE(ui.set_control_item(button, &listener) == OK);
+	auto *binding = Object::cast_to<SpxUiBinding>(button->get_child(0, true));
+	REQUIRE(binding != nullptr);
+	const ObjectID id = binding->get_instance_id();
+	ui.detach_control_binding();
+	CHECK_FALSE(ui.owns_binding(id));
+	CHECK(ui.get_control_item() == nullptr);
+	CHECK(binding->get_control() == nullptr);
+	CHECK(binding->get_gid() == 0);
+	List<Object::Connection> connections;
+	button->get_signal_connection_list(SNAME("pressed"), &connections);
+	CHECK(connections.is_empty());
+	button->emit_signal(SNAME("pressed"));
+	SceneTree::get_singleton()->process(0);
+	CHECK(ObjectDB::get_instance(id) == binding);
+	memdelete(button);
+	CHECK(ObjectDB::get_instance(id) == nullptr);
+	CHECK(listener.events.is_empty());
+}
+
 TEST_CASE("[SceneTree][SPX] Rebinding a UI wrapper disconnects the previous control without destroying it") {
 	BindingListener listener;
 	SpxUi ui;

@@ -1077,6 +1077,114 @@ TEST_CASE("[SceneTree][SPX] Authored UI scenes forward clicks and invalidate des
 	CHECK(ui->create_node("") == 0);
 }
 
+struct BindingExitProbe : Object {
+	bool exited = false;
+
+	void on_exit(Node *p_binding) {
+		exited = true;
+		CHECK_FALSE(p_binding->is_queued_for_deletion());
+	}
+};
+
+TEST_CASE("[SceneTree][SPX] UI deletion notifies once without queuing the dying binding") {
+	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
+	auto *ui = scene.engine->get_ui();
+	const GdObj id = ui->create_button("", "Delete");
+	Button *button = ui->get_node(id)->get_button();
+	Node *binding = button->get_child(0, true);
+	REQUIRE(Object::cast_to<SpxUiBinding>(binding) != nullptr);
+	const ObjectID binding_id = binding->get_instance_id();
+	const ObjectID button_id = button->get_instance_id();
+	static int notifications;
+	notifications = 0;
+	scene.engine->get_callbacks()->func_on_ui_destroyed = [](GdObj) { ++notifications; };
+	BindingExitProbe probe;
+	binding->connect(SNAME("tree_exiting"), callable_mp(&probe, &BindingExitProbe::on_exit).bind(binding));
+
+	SUBCASE("Binding alone") {
+		memdelete(binding);
+		CHECK(ObjectDB::get_instance(button_id) == button);
+		CHECK_FALSE(button->is_queued_for_deletion());
+	}
+	SUBCASE("Control through destroy_node") {
+		CHECK(ui->destroy_node(id));
+		CHECK(button->is_queued_for_deletion());
+		CHECK_FALSE(binding->is_queued_for_deletion());
+		SceneTree::get_singleton()->process(0);
+		CHECK(ObjectDB::get_instance(button_id) == nullptr);
+	}
+	CHECK(probe.exited);
+	CHECK(ObjectDB::get_instance(binding_id) == nullptr);
+	CHECK(ui->get_node(id) == nullptr);
+	CHECK(notifications == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] UI reset reclaims nested and repeated bindings through the old canvas") {
+	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
+	auto *ui = scene.engine->get_ui();
+	scene.engine->restart();
+	static GdObj notified[3];
+	static int count;
+	scene.engine->get_callbacks()->func_on_ui_destroyed = [](GdObj p_id) {
+		if (count < 3) {
+			notified[count] = p_id;
+		}
+		++count;
+	};
+
+	for (int cycle = 0; cycle < 3; ++cycle) {
+		count = 0;
+		Control *parent = memnew(Control);
+		SpxUi *wrapper = ui->on_create_node(parent, (int)ESpxUiType::Control);
+		REQUIRE(wrapper != nullptr);
+		Node *canvas = parent->get_parent();
+		Node *panel = memnew(Control);
+		panel->set_name("Panel");
+		parent->add_child(panel);
+		Button *button = memnew(Button);
+		button->set_name("Choice");
+		panel->add_child(button);
+		const GdObj root = wrapper->get_gid();
+		const GdObj first = ui->bind_node(root, "Panel/Choice");
+		const GdObj second = ui->bind_node(root, "Panel/Choice");
+		REQUIRE(first != NULL_OBJECT_ID);
+		REQUIRE(second != NULL_OBJECT_ID);
+		REQUIRE(button->get_child_count(true) == 2);
+		Node *bindings[] = { parent->get_child(-1, true), button->get_child(0, true), button->get_child(1, true) };
+		Vector<ObjectID> old_ids;
+		for (Node *binding : bindings) {
+			REQUIRE(Object::cast_to<SpxUiBinding>(binding) != nullptr);
+			old_ids.push_back(binding->get_instance_id());
+		}
+		old_ids.push_back(canvas->get_instance_id());
+		old_ids.push_back(parent->get_instance_id());
+		old_ids.push_back(panel->get_instance_id());
+		old_ids.push_back(button->get_instance_id());
+
+		scene.engine->on_reset(73);
+		REQUIRE(count == 3);
+		CHECK(notified[0] == root);
+		CHECK(notified[1] == first);
+		CHECK(notified[2] == second);
+		for (GdObj id : notified) {
+			CHECK(ui->get_node(id) == nullptr);
+		}
+		CHECK(canvas->get_parent() == nullptr);
+		CHECK(canvas->is_queued_for_deletion());
+		CHECK_FALSE(parent->is_queued_for_deletion());
+		CHECK_FALSE(button->is_queued_for_deletion());
+		for (Node *binding : bindings) {
+			CHECK_FALSE(binding->is_queued_for_deletion());
+		}
+		scene.engine->restart();
+		SceneTree::get_singleton()->process(0.0);
+		for (ObjectID id : old_ids) {
+			CHECK(ObjectDB::get_instance(id) == nullptr);
+		}
+		CHECK(count == 3);
+	}
+}
+
 TEST_CASE("[SceneTree][SPX] UI reset tolerates control deletion from its destruction callback") {
 	TestSpx::EngineScene scene(TestSpx::EngineScene::FULL_RUNTIME);
 	auto *ui = scene.engine->get_ui();
@@ -1325,7 +1433,7 @@ TEST_CASE("[SceneTree][SPX] UI teardown tolerates a detached canvas and repeated
 	canvas->get_parent()->remove_child(canvas);
 	ui->on_destroy();
 	CHECK(ui->get_node(id) == nullptr);
-	CHECK(canvas->is_queued_for_deletion());
+	CHECK_FALSE(canvas->is_queued_for_deletion());
 	CHECK(button->get_parent() == canvas);
 	CHECK_FALSE(button->is_queued_for_deletion());
 	ui->on_destroy();

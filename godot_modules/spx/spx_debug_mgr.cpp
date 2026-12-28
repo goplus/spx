@@ -63,11 +63,7 @@ void SpxDebugMgr::on_update(float delta) {
 
 void SpxDebugMgr::on_destroy() {
 	lock.lock();
-	_clear_debug_nodes();
-	if (debug_root) {
-		debug_root->queue_free();
-		debug_root = nullptr;
-	}
+	debug_root = nullptr;
 	lock.unlock();
 }
 

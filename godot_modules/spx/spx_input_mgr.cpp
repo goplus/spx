@@ -42,29 +42,31 @@ void SpxInputMgr::on_start() {
 		input_proxy = memnew(SpxInputProxy);
 		input_proxy->set_name("input_proxy");
 	}
-	if (input_proxy->get_parent()) {
-		return;
+	if (!input_proxy->get_parent()) {
+		get_spx_root()->add_child(input_proxy);
 	}
-	get_spx_root()->add_child(input_proxy);
+	proxy_detached = !input_proxy->get_parent();
 }
 
 void SpxInputMgr::on_reset(int reset_code) {
 	// Stop input immediately while keeping the proxy for the next run.
 	if (input_proxy && input_proxy->get_parent()) {
 		input_proxy->get_parent()->remove_child(input_proxy);
+		proxy_detached = !input_proxy->get_parent();
 	}
 	action_names.clear();
 	action_ids.clear();
 }
 
 void SpxInputMgr::on_destroy() {
-	if (input_proxy) {
-		if (input_proxy->get_parent()) {
-			input_proxy->get_parent()->remove_child(input_proxy);
-		}
-		input_proxy->queue_free();
-		input_proxy = nullptr;
+	// An attached proxy may already have been destroyed with the window.
+	if (proxy_detached) {
+		memdelete(input_proxy);
 	}
+	input_proxy = nullptr;
+	proxy_detached = false;
+	action_names.clear();
+	action_ids.clear();
 }
 
 GdVec2 SpxInputMgr::get_global_mouse_pos() {

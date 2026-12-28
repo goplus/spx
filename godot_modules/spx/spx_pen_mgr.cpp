@@ -89,7 +89,7 @@ void SpxPenMgr::on_update(float delta) {
 
 void SpxPenMgr::on_destroy() {
 	surface = nullptr;
-	_destroy_objects_and_root();
+	_destroy_objects();
 }
 
 void SpxPenMgr::on_reset(int reset_code) {

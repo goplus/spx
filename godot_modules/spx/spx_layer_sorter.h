@@ -71,6 +71,7 @@ public:
 	bool is_enabled() const { return sort_mode != LayerSortMode::NONE; }
 	void update(const Vector<ISortableSprite *> &sortables);
 	void reset();
+	void forget_drawer() { drawer_id = ObjectID(); }
 };
 
 class LayerSorterDebugDrawer : public Node2D {

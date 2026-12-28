@@ -39,7 +39,6 @@ class Camera2D;
 class SpxCameraMgr : public SpxManager {
 private:
 	Camera2D *camera = nullptr;
-	bool owns_camera = false;
 
 public:
 	void on_awake() override;

@@ -105,13 +105,9 @@ void SpxSceneMgr::on_update(float delta) {
 }
 
 void SpxSceneMgr::on_destroy() {
-	_cancel_export();
-	// Clear pure sprites without recreating the root node (we're destroying)
-	_clear_pure_sprites();
-	SpxLayerSorter::instance().reset();
-	if (pure_sprite_root) {
-		pure_sprite_root->queue_free();
-	}
+	viewport_to_export = ObjectID();
+	id_pure_sprites.clear();
+	SpxLayerSorter::instance().forget_drawer();
 	pure_sprite_root = nullptr;
 }
 

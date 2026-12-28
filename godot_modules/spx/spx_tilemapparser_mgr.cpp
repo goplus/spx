@@ -185,7 +185,7 @@ static void free_tilemap_layers(const Vector<ObjectID> &layers, bool immediate =
 }
 
 void SpxTilemapparserMgr::on_destroy() {
-	destroy_all_tilemaps();
+	tilemap_layers.clear();
 }
 
 void SpxTilemapparserMgr::on_reset(int reset_code) {

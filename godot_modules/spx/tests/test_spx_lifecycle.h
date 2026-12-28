@@ -37,6 +37,7 @@
 #include "../spx_ext_mgr.h"
 #include "../spx_layer_sorter.h"
 #include "../spx_platform_mgr.h"
+#include "../spx_tilemap_mgr.h"
 #include "../spx_ui_mgr.h"
 #include "../recorder/movie_recorder_manager.h"
 #include "main/main_loop_phase_callback_bus.h"
@@ -49,7 +50,52 @@
 
 namespace TestSpxLifecycle {
 
-TEST_CASE("[SceneTree][SPX] Managers release owned nodes and preserve an authored camera") {
+TEST_CASE("[SceneTree][SPX] Window children destroyed before engine shutdown") {
+	TestSpx::EngineScene scene;
+	auto *engine = scene.engine;
+	engine->restart();
+	engine->set_delay_runtime_reset(true);
+	auto *tree = SceneTree::get_singleton();
+	auto *proxy = Object::cast_to<SpxCallbackProxy>(tree->get_root()->get_child(-1));
+	REQUIRE(proxy);
+	static int received;
+	received = 0;
+	SpxEngine::register_runtime_reset_callbacks([](GdInt code) { received = code; });
+	const ObjectID id = scene.root->get_node(NodePath("input_proxy"))->get_instance_id();
+	bool detached = false;
+	SUBCASE("Running") {}
+	SUBCASE("Detached with a pending timer") {
+		engine->on_reset(71);
+		detached = true;
+		CHECK_FALSE(scene.root->has_node(NodePath("input_proxy")));
+	}
+	SUBCASE("Restarted") {
+		engine->on_reset(72);
+		engine->restart();
+		CHECK(scene.root->get_node(NodePath("input_proxy"))->get_instance_id() == id);
+	}
+	SUBCASE("Repeated restarts") {
+		for (int i = 0; i < 3; ++i) {
+			engine->on_reset(73);
+			engine->restart();
+			CHECK(scene.root->get_node(NodePath("input_proxy"))->get_instance_id() == id);
+		}
+	}
+	engine->get_tilemap()->open_draw_tiles();
+	const ObjectID root_id = scene.root->get_instance_id();
+	memdelete(scene.root);
+	scene.root = nullptr;
+	CHECK(ObjectDB::get_instance(root_id) == nullptr);
+	CHECK((ObjectDB::get_instance(id) != nullptr) == detached);
+	memdelete(proxy);
+	SpxEngine::shutdown();
+	CHECK(ObjectDB::get_instance(id) == nullptr);
+	SpxEngine::shutdown();
+	tree->process(6.0);
+	CHECK(received == 0);
+}
+
+TEST_CASE("[SceneTree][SPX] Parent reclaims SPX nodes after engine shutdown") {
 	if (AudioServer::get_singleton() == nullptr) {
 		AudioDriverManager::initialize(AudioDriverManager::get_driver_count() - 1);
 		memnew(AudioServer)->init();
@@ -58,7 +104,7 @@ TEST_CASE("[SceneTree][SPX] Managers release owned nodes and preserve an authore
 	Node *root = memnew(Node);
 	tree->get_root()->add_child(root);
 	Camera2D *authored_camera = nullptr;
-	SUBCASE("Generated camera belongs to the manager") {}
+	SUBCASE("Generated camera belongs to the SPX subtree") {}
 	SUBCASE("Authored camera belongs to the scene") {
 		authored_camera = memnew(Camera2D);
 		root->add_child(authored_camera);
@@ -85,22 +131,35 @@ TEST_CASE("[SceneTree][SPX] Managers release owned nodes and preserve an authore
 	CHECK(Object::cast_to<CanvasLayer>(replacement) != nullptr);
 	CHECK(ui_layer->is_queued_for_deletion());
 
-	Vector<Node *> owned;
+	engine->get_tilemap()->open_draw_tiles();
+	auto *ui = engine->get_ui();
+	const GdObj button_gid = ui->create_button("", "shutdown");
+	REQUIRE(ui->get_node(button_gid));
+	auto *button = ui->get_node(button_gid)->get_control();
+	auto *binding = button->get_node_or_null(NodePath("_spx_ui_binding"));
+	REQUIRE(binding);
+	const ObjectID binding_id = binding->get_instance_id();
+	const ObjectID button_id = button->get_instance_id();
+	Vector<ObjectID> children;
 	for (int i = 0; i < root->get_child_count(); i++) {
-		Node *child = root->get_child(i);
-		if (child != authored_camera) {
-			owned.push_back(child);
-		}
+		children.push_back(root->get_child(i)->get_instance_id());
 	}
 	SpxEngine::shutdown();
-	for (Node *node : owned) {
-		CHECK(node->is_queued_for_deletion());
+	for (ObjectID id : children) {
+		auto *child = Object::cast_to<Node>(ObjectDB::get_instance(id));
+		REQUIRE(child);
+		CHECK(child->get_parent() == root);
+		CHECK_FALSE(child->is_queued_for_deletion());
 	}
-	if (authored_camera != nullptr) {
-		CHECK_FALSE(authored_camera->is_queued_for_deletion());
-		CHECK(authored_camera->get_parent() == root);
-	}
+	// The listener must be detached even while the button is still alive.
+	CHECK_FALSE(binding->is_queued_for_deletion());
+	button->emit_signal(SNAME("pressed"));
 	memdelete(root);
+	for (ObjectID id : children) {
+		CHECK(ObjectDB::get_instance(id) == nullptr);
+	}
+	CHECK(ObjectDB::get_instance(button_id) == nullptr);
+	CHECK(ObjectDB::get_instance(binding_id) == nullptr);
 }
 
 static int shutdown_callback_count = 0;
@@ -523,6 +582,8 @@ TEST_CASE("[SceneTree][SPX] Delayed resets fire once and are canceled by restart
 	TestSpx::EngineScene scene;
 	auto *engine = scene.engine;
 	auto *tree = SceneTree::get_singleton();
+	auto *proxy = Object::cast_to<SpxCallbackProxy>(tree->get_root()->get_child(-1));
+	REQUIRE(proxy);
 	struct RestorePause {
 		SceneTree *tree;
 		bool paused = tree->is_paused();
@@ -548,6 +609,7 @@ TEST_CASE("[SceneTree][SPX] Delayed resets fire once and are canceled by restart
 	engine->restart();
 	engine->on_reset(73);
 	SpxEngine::shutdown();
+	proxy->call(SNAME("_on_timeout"));
 	tree->process(6.0);
 	CHECK(received == 72);
 }
