@@ -311,6 +311,7 @@ typedef void (*GDExtensionSpxPhysicsCheckCollisionRect)(GdVec2 pos, GdVec2 size,
 typedef void (*GDExtensionSpxPhysicsCheckCollisionCircle)(GdVec2 pos, GdFloat radius, GdInt collision_mask, GdArray *ret_value);
 typedef void (*GDExtensionSpxPhysicsRaycastWithDetails)(GdVec2 from, GdVec2 to, GdArray ignore_sprites, GdInt collision_mask, GdBool collide_with_areas, GdBool collide_with_bodies, GdArray *ret_value);
 // SpxPlatform
+typedef void (*GDExtensionSpxPlatformSetStageMetrics)(GdVec2 logical_size, GdFloat window_scale);
 typedef void (*GDExtensionSpxPlatformSetStretch)(GdBool enabled, GdInt content_width, GdInt content_height);
 typedef void (*GDExtensionSpxPlatformSetWindowPosition)(GdVec2 pos);
 typedef void (*GDExtensionSpxPlatformGetWindowPosition)(GdVec2 *ret_value);
@@ -528,7 +529,7 @@ typedef void (*GDExtensionSpxUiDestroyNode)(GdObj obj, GdBool *ret_value);
 typedef void (*GDExtensionSpxUiGetType)(GdObj obj, GdInt *ret_value);
 typedef void (*GDExtensionSpxUiSetText)(GdObj obj, GdString text);
 typedef void (*GDExtensionSpxUiSetTextMaxWidth)(GdObj obj, GdString text, GdFloat max_width, GdFloat *ret_value);
-typedef void (*GDExtensionSpxUiSetSayBubbleText)(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence);
+typedef void (*GDExtensionSpxUiSetSayBubbleText)(GdObj obj, GdObj speaker, GdInt style, GdString text, GdInt speech_sequence);
 typedef void (*GDExtensionSpxUiSetListItems)(GdObj obj, GdString label, GdArray items, GdColor color);
 typedef void (*GDExtensionSpxUiSetListState)(GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable);
 typedef void (*GDExtensionSpxUiTakeListOperations)(GdObj obj, GdBool finish_edit, GdString *ret_value);

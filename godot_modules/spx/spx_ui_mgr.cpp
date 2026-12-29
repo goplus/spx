@@ -42,6 +42,7 @@
 #include "spx_object_access.h"
 #include "spx_res_mgr.h"
 #include "spx_say_bubble.h"
+#include "spx_sprite_mgr.h"
 
 #define SPX_CALLBACK SpxEngine::get_singleton()->get_callbacks()
 
@@ -353,14 +354,15 @@ GdFloat SpxUiMgr::set_text_max_width(GdObj obj, GdString text, GdFloat max_width
 	return node->set_text_max_width(text, max_width);
 }
 
-void SpxUiMgr::set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text,
+void SpxUiMgr::set_say_bubble_text(GdObj obj, GdObj speaker, GdInt style, GdString text,
 		GdInt speech_sequence) {
 	SPX_REQUIRE_UI_VOID()
-	ERR_FAIL_INDEX(bubble_type, 4);
+	ERR_FAIL_COND(style != 1 && style != 2);
+	SpxSprite *sprite = SpxEngine::get_singleton()->get_sprite()->get_sprite(speaker);
+	ERR_FAIL_NULL(sprite);
 	SpxSayBubble *bubble = Object::cast_to<SpxSayBubble>(node->get_control_item());
 	ERR_FAIL_NULL_MSG(bubble, "The UI node is not an SpxSayBubble.");
-	bubble->set_label_text(static_cast<SpxSayBubbleType>(bubble_type), SpxStr(text),
-			speech_sequence);
+	bubble->set_speech(sprite, style == 2, SpxStr(text), speech_sequence);
 }
 
 static void update_list(SpxListMonitor *monitor, GdString label, GdArray items, GdColor color, bool reset, bool editable) {

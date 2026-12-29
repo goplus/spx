@@ -60,6 +60,7 @@ void SpxPlatformMgr::on_awake() {
 
 void SpxPlatformMgr::on_reset(int reset_code) {
 	window_size_uses_content_scale = false;
+	set_stage_metrics(Vector2(480, 360), 1);
 	set_stretch(false, 0, 0);
 }
 
@@ -69,6 +70,11 @@ void SpxPlatformMgr::_set_persistent_data_dir(String path) {
 
 String SpxPlatformMgr::_get_persistent_data_dir() {
 	return persistent_data_dir;
+}
+
+void SpxPlatformMgr::set_stage_metrics(GdVec2 logical_size, GdFloat window_scale) {
+	logical_stage_size = logical_size;
+	stage_window_scale = window_scale > 0 ? window_scale : 1;
 }
 
 void SpxPlatformMgr::set_stretch(GdBool enabled, GdInt content_width, GdInt content_height) {

@@ -35,6 +35,8 @@
 #include <cstdint>
 #include <memory>
 
+class SpxSprite;
+
 enum class SpxSayBubbleType {
 	LeftSay,
 	RightSay,
@@ -48,6 +50,10 @@ class SpxSayBubble : public Control {
 public:
 	SpxSayBubble();
 	~SpxSayBubble();
+
+	void set_speech(SpxSprite *p_sprite, bool p_think, const String &p_text, int64_t p_sequence);
+	void set_adaptive_placement_enabled(bool p_enabled);
+	bool is_adaptive_placement_enabled() const;
 
 	void set_label_text(SpxSayBubbleType type, const String &text, int64_t speech_sequence);
 	int64_t get_speech_sequence() const;

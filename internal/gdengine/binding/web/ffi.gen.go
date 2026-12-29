@@ -135,6 +135,7 @@ type GDExtensionInterface struct {
 	SpxPhysicsCheckCollisionRect                js.Value
 	SpxPhysicsCheckCollisionCircle              js.Value
 	SpxPhysicsRaycastWithDetails                js.Value
+	SpxPlatformSetStageMetrics                  js.Value
 	SpxPlatformSetStretch                       js.Value
 	SpxPlatformSetWindowPosition                js.Value
 	SpxPlatformGetWindowPosition                js.Value
@@ -483,6 +484,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxPhysicsCheckCollisionRect = resolveJSFunc("gdspx_physics_check_collision_rect")
 	x.SpxPhysicsCheckCollisionCircle = resolveJSFunc("gdspx_physics_check_collision_circle")
 	x.SpxPhysicsRaycastWithDetails = resolveJSFunc("gdspx_physics_raycast_with_details")
+	x.SpxPlatformSetStageMetrics = resolveJSFunc("gdspx_platform_set_stage_metrics")
 	x.SpxPlatformSetStretch = resolveJSFunc("gdspx_platform_set_stretch")
 	x.SpxPlatformSetWindowPosition = resolveJSFunc("gdspx_platform_set_window_position")
 	x.SpxPlatformGetWindowPosition = resolveJSFunc("gdspx_platform_get_window_position")

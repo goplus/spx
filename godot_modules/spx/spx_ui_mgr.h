@@ -81,7 +81,7 @@ public:
 	SPX_BIND GdInt get_type(GdObj obj);
 	SPX_BIND void set_text(GdObj obj, GdString text);
 	SPX_BIND GdFloat set_text_max_width(GdObj obj, GdString text, GdFloat max_width);
-	SPX_BIND void set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence);
+	SPX_BIND void set_say_bubble_text(GdObj obj, GdObj speaker, GdInt style, GdString text, GdInt speech_sequence);
 	SPX_BIND void set_list_items(GdObj obj, GdString label, GdArray items, GdColor color);
 	SPX_BIND void set_list_state(GdObj obj, GdString label, GdArray items, GdColor color, GdBool editable);
 	SPX_BIND GdString take_list_operations(GdObj obj, GdBool finish_edit);

@@ -2484,14 +2484,16 @@ type bubbleRenderTestUiMgr struct {
 	positionUpdates int
 	scaleUpdates    int
 	sayUpdates      int
+	speaker         pkgengine.Object
 }
 
 func (m *bubbleRenderTestUiMgr) SetScale(pkgengine.Object, mathf.Vec2) {
 	m.scaleUpdates++
 }
 
-func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id pkgengine.Object, _ int64, text string, _ int64) {
+func (m *bubbleRenderTestUiMgr) SetSayBubbleText(id, speaker pkgengine.Object, _ int64, text string, _ int64) {
 	m.sayUpdates++
+	m.speaker = speaker
 	m.SetText(id, text)
 }
 
@@ -3080,11 +3082,11 @@ func TestCloneBubbleIsLazyAndIndependent(t *testing.T) {
 	}
 }
 
-func TestBubbleObservesCameraChangesAfterDirtyFlagIsCleared(t *testing.T) {
+func TestQuoteBubbleObservesCameraChangesAfterDirtyFlagIsCleared(t *testing.T) {
 	sprite := &SpriteImpl{}
 	sprite.spriteState.isVisible = true
 	camera := &cameraImpl{}
-	bubble := bubbleBase{sprite: sprite, camera: camera, isDirty: true}
+	bubble := quoteBubble{bubbleBase: bubbleBase{sprite: sprite, isDirty: true}, camera: camera}
 
 	if !bubble.needsUpdate() {
 		t.Fatal("new bubble should need an initial update")
@@ -3106,11 +3108,11 @@ func TestBubbleObservesCameraChangesAfterDirtyFlagIsCleared(t *testing.T) {
 	}
 }
 
-func TestBubbleObservesSpriteChangesAfterProxySync(t *testing.T) {
+func TestQuoteBubbleObservesSpriteChangesAfterProxySync(t *testing.T) {
 	installTouchingSyncSpriteMgr(t, newTouchingSyncSpriteMgr())
 	sprite := newTouchingTestSprite("sprite", 0, 0, 1)
 	camera := &cameraImpl{}
-	bubble := bubbleBase{sprite: sprite, camera: camera, isDirty: true}
+	bubble := quoteBubble{bubbleBase: bubbleBase{sprite: sprite, isDirty: true}, camera: camera}
 	bubble.markClean()
 
 	sprite.markProxyDirty()
@@ -3133,10 +3135,11 @@ func TestBubbleVisualsAreDeferredUntilFrameEnd(t *testing.T) {
 	sprite := &SpriteImpl{}
 	sprite.spriteState.isVisible = true
 	quote := &quoteBubble{
-		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		camera:     &cameraImpl{},
+		bubbleBase: bubbleBase{sprite: sprite, isDirty: true},
 	}
 	text := &textBubble{
-		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		bubbleBase: bubbleBase{sprite: sprite, isDirty: true},
 	}
 	component := &bubbleComponent{sprite: sprite, textObj: text}
 	sprite.components.bubble = component
@@ -3156,7 +3159,7 @@ func TestBubbleVisualsAreDeferredUntilFrameEnd(t *testing.T) {
 	}
 }
 
-func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
+func TestBubbleRefreshWaitsForSpeakerAndPreservesQuoteBounds(t *testing.T) {
 	mgr := &bubbleRenderTestUiMgr{
 		askTestUiMgr: installAskTestUiMgr(t),
 		positions:    make(map[pkgengine.Object]mathf.Vec2), sizes: make(map[pkgengine.Object]mathf.Vec2),
@@ -3170,7 +3173,7 @@ func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
 	sprite.spriteState.isVisible = true
 	bubble := &textBubble{
-		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		bubbleBase: bubbleBase{sprite: sprite, isDirty: true},
 		panel:      ui.NewUiSay(),
 		msg:        "first",
 		style:      ui.StyleSay,
@@ -3178,10 +3181,15 @@ func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	manager := sceneObjects{}
 	sprite.spriteState.isVisible = false
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
-	if bubble.hasPlacement || !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
+	if !bubble.isDirty || slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatal("hidden bubble initialized or rendered its placement")
 	}
 	sprite.spriteState.isVisible = true
+	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
+	if !bubble.isDirty || mgr.sayUpdates != 0 {
+		t.Fatal("speech sent without proxy")
+	}
+	sprite.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: 42}}
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
 	if bubble.isDirty || !slices.Contains(bubbleRenderedTexts(mgr.text), "first") {
 		t.Fatalf("text bubble was not rendered: dirty=%v text=%v", bubble.isDirty, mgr.text)
@@ -3210,7 +3218,7 @@ func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	bubble.markDirty()
 	manager.bubbles.flushBubbleVisuals([]Shape{bubble})
 	bubble.panel = panel
-	quote := &quoteBubble{bubbleBase: bubbleBase{sprite: sprite, camera: bubble.camera, isDirty: true}, panel: ui.NewUiQuote(), message: "quotation", description: "speaker"}
+	quote := &quoteBubble{camera: &cameraImpl{}, bubbleBase: bubbleBase{sprite: sprite, isDirty: true}, panel: ui.NewUiQuote(), message: "quotation", description: "speaker"}
 	quote.onUpdate()
 	container := mgr.bound[askTestBinding{parent: quote.panel.GetId(), path: "C"}]
 	_, size := quote.getBounds()
@@ -3219,7 +3227,103 @@ func TestBubbleRefreshUsesCurrentPlacementAndQuoteBounds(t *testing.T) {
 	}
 }
 
-func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
+func TestSpeechOffsetsMatchOriginalBubbleBounds(t *testing.T) {
+	sprite, _ := newColliderTestSprite(t)
+	sprite.transform().setPositionRaw(31.25, -17.125)
+	sprite.costumes[0].atlas = false
+	previous := cachedBounds
+	cachedBounds = map[string]mathf.Rect2{sprite.costumes[0].path: mathf.NewRect2(7, 12, 23, 31)}
+	t.Cleanup(func() { cachedBounds = previous })
+	for _, tc := range []struct {
+		kind   int64
+		params []float64
+	}{
+		{collision.ColliderNone, nil},
+		{collision.ColliderAuto, nil},
+		{collision.ColliderRect, []float64{19, 37}},
+		{collision.ColliderCircle, []float64{0.001}},
+		{collision.ColliderCapsule, []float64{15, 7}},
+		{collision.ColliderPolygon, []float64{1, 2, 3, 4, 5, 6}},
+	} {
+		cfg := &sprite.physics().triggerCollider
+		cfg.Type, cfg.Pivot, cfg.Params = tc.kind, mathf.NewVec2(2.5, -3.25), tc.params
+		if tc.kind == collision.ColliderAuto {
+			cfg.updateAutoBounds(sprite, true)
+		}
+		for _, heading := range []float64{90, 37, -90} {
+			sprite.SetHeading(heading)
+			for _, scale := range []float64{.5, 1.25, 2} {
+				sprite.runtimeState.scale = scale
+				old := sprite.bubbleBounds()
+				center, anchor := sprite.speechOffsets()
+				body := mathf.NewVec2(sprite.getXY())
+				wantAnchor := old.Center().Add(mathf.NewVec2(0, old.Size.Y/2))
+				for _, delta := range []mathf.Vec2{body.Add(center).Sub(old.Center()), body.Add(anchor).Sub(wantAnchor)} {
+					if math.Abs(delta.X) > 1e-10 || math.Abs(delta.Y) > 1e-10 {
+						t.Fatalf("kind=%d heading=%v scale=%v: reference differs from legacy by %v", tc.kind, heading, scale, delta)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestSpeechReferencesShareOnlyChangedSpriteBatches(t *testing.T) {
+	mgr := &bubbleRenderTestUiMgr{askTestUiMgr: installAskTestUiMgr(t)}
+	pkgengine.UiMgr = mgr
+	sprite, _ := newColliderTestSprite(t)
+	sprite.spriteState.isVisible = true
+	sprite.physics().triggerCollider.Type = collision.ColliderNone
+	bubble := &textBubble{bubbleBase: sprite.newBubbleBase(), panel: &ui.UiSay{}, style: ui.StyleSay, msg: "hello"}
+	buffer := engine.NewSpriteSyncBuffer(1)
+	collect := func(want bool) {
+		t.Helper()
+		buffer.Clear()
+		var batch proxyBatch
+		sprite.g.scene.proxies.collectProxyChanges([]Shape{bubble}, buffer, &batch)
+		data := buffer.Serialize()
+		if want {
+			center, anchor := sprite.speechOffsets()
+			expected := []float32{0, 0, 1, 1, float32(center.X), float32(center.Y), float32(anchor.X), float32(anchor.Y)}
+			if !slices.Equal(data, expected) {
+				t.Fatalf("references %v, want %v", data, expected)
+			}
+		} else if len(data) != 0 {
+			t.Fatalf("redundant sprite packet %v", data)
+		}
+		bubble.onUpdate()
+	}
+	collect(true)
+	collect(false)
+	sprite.SetXYpos(20, 40)
+	collect(false)
+	sprite.SetPhysicsMode(DynamicPhysics)
+	sprite.transform().pendingPosition = positionVersions{}
+	sprite.mergeEnginePosition(30, 50)
+	collect(false)
+	sprite.SetHeading(45)
+	collect(true)
+	sprite.SetSize(1.5)
+	collect(true)
+	next := *sprite.costumes[0]
+	next.frame.Height += 20
+	sprite.costumes = append(sprite.costumes, &next)
+	sprite.SetCostume__2(1)
+	collect(true)
+	if err := sprite.SetColliderShape(true, collision.ColliderRect, []float64{8, 10}); err != nil {
+		t.Fatal(err)
+	}
+	collect(true)
+	sprite.SetColliderPivot(true, 4, 3)
+	collect(true)
+	sprite.SetHeading(25) // Explicit triggers keep the same axis-aligned pivot.
+	collect(false)
+	if mgr.sayUpdates != 1 || mgr.positionUpdates != 0 || mgr.scaleUpdates != 0 {
+		t.Fatalf("geometry changes reached UI manager: %+v", mgr)
+	}
+}
+
+func TestTextBubbleDoesNotSyncPlacementWhenSpriteMoves(t *testing.T) {
 	renderMgr := &bubbleRenderTestUiMgr{
 		askTestUiMgr: installAskTestUiMgr(t),
 		positions:    make(map[pkgengine.Object]mathf.Vec2),
@@ -3237,8 +3341,9 @@ func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
 	sprite := newRenderOffsetTestSprite()
 	sprite.spriteState.isVisible = true
 	sprite.g.displayState.WindowWidth, sprite.g.displayState.WindowHeight = 480, 360
+	sprite.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: 71}}
 	bubble := &textBubble{
-		bubbleBase: bubbleBase{sprite: sprite, camera: &cameraImpl{}, isDirty: true},
+		bubbleBase: bubbleBase{sprite: sprite, isDirty: true},
 		panel:      &ui.UiSay{},
 		msg:        "hello",
 		style:      ui.StyleSay,
@@ -3247,54 +3352,23 @@ func TestTextBubbleRecomputesPlacementWhenSpriteMoves(t *testing.T) {
 	initialSayUpdates := renderMgr.sayUpdates
 	initialPositionUpdates := renderMgr.positionUpdates
 	initialScaleUpdates := renderMgr.scaleUpdates
-	previous := bubble.placement
-	sameSideX := 80.0
-	if previous.TailOnLeft() {
-		sameSideX = -80
+	for _, x := range []float64{80, -80} {
+		sprite.SetXYpos(x, 60)
+		bubble.onUpdate()
 	}
-	sprite.SetXYpos(sameSideX, 60)
-	bubble.onUpdate()
-	if bubble.placement.Equal(previous) {
-		t.Fatal("moving bubble owner did not refresh its placement")
+	if renderMgr.sayUpdates != initialSayUpdates || renderMgr.positionUpdates != initialPositionUpdates || renderMgr.scaleUpdates != initialScaleUpdates {
+		t.Fatal("movement sent UI updates")
 	}
-	if bubble.placement.TailOnLeft() != previous.TailOnLeft() {
-		t.Fatal("same-side movement unexpectedly changed the bubble direction")
-	}
-	if renderMgr.sayUpdates != initialSayUpdates {
-		t.Fatal("moving bubble owner resent unchanged speech content")
-	}
-	if renderMgr.positionUpdates != initialPositionUpdates+1 {
-		t.Fatalf("moving bubble owner updated position %d times, want 1",
-			renderMgr.positionUpdates-initialPositionUpdates)
-	}
-	if renderMgr.scaleUpdates != initialScaleUpdates+1 {
-		t.Fatalf("moving bubble owner updated scale %d times, want 1",
-			renderMgr.scaleUpdates-initialScaleUpdates)
-	}
-
-	previous = bubble.placement
-	sprite.SetXYpos(-sameSideX, 60)
-	bubble.onUpdate()
-	if bubble.placement.TailOnLeft() == previous.TailOnLeft() {
-		t.Fatal("crossing the stage center did not change the bubble direction")
-	}
-	if renderMgr.sayUpdates != initialSayUpdates+1 {
-		t.Fatal("changing the bubble direction did not update its content variant")
-	}
-
-	positionUpdates := renderMgr.positionUpdates
-	scaleUpdates := renderMgr.scaleUpdates
 	bubble.speechSequence++
 	bubble.markDirty()
 	bubble.onUpdate()
-	if renderMgr.sayUpdates != initialSayUpdates+2 {
-		t.Fatal("new speech sequence did not update bubble content")
+	if renderMgr.sayUpdates != initialSayUpdates+1 {
+		t.Fatal("missing new speech")
 	}
-	if renderMgr.positionUpdates != positionUpdates {
-		t.Fatal("new speech sequence rewrote unchanged bubble placement")
-	}
-	if renderMgr.scaleUpdates != scaleUpdates {
-		t.Fatal("new speech sequence rewrote unchanged bubble scale")
+	sprite.runtimeState.proxy = &engine.Sprite{Sprite: pkgengine.Sprite{Id: 72}}
+	bubble.onUpdate()
+	if renderMgr.speaker != 72 || renderMgr.sayUpdates != initialSayUpdates+2 {
+		t.Fatal("replacement sprite was not rebound")
 	}
 }
 

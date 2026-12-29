@@ -582,6 +582,12 @@ void cgo_callfn_GDExtensionSpxPhysicsRaycastWithDetails(const GDExtensionSpxPhys
 	}
 	fn(from, to, ignore_sprites, collision_mask, collide_with_areas, collide_with_bodies, ret_val);
 }
+void cgo_callfn_GDExtensionSpxPlatformSetStageMetrics(const GDExtensionSpxPlatformSetStageMetrics fn, GdVec2 logical_size, GdFloat window_scale) {
+	if (!fn) {
+		return;
+	}
+	fn(logical_size, window_scale);
+}
 void cgo_callfn_GDExtensionSpxPlatformSetStretch(const GDExtensionSpxPlatformSetStretch fn, GdBool enabled, GdInt content_width, GdInt content_height) {
 	if (!fn) {
 		return;
@@ -1848,11 +1854,11 @@ void cgo_callfn_GDExtensionSpxUiSetTextMaxWidth(const GDExtensionSpxUiSetTextMax
 	}
 	fn(obj, text, max_width, ret_val);
 }
-void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBubbleText fn, GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence) {
+void cgo_callfn_GDExtensionSpxUiSetSayBubbleText(const GDExtensionSpxUiSetSayBubbleText fn, GdObj obj, GdObj speaker, GdInt style, GdString text, GdInt speech_sequence) {
 	if (!fn) {
 		return;
 	}
-	fn(obj, bubble_type, text, speech_sequence);
+	fn(obj, speaker, style, text, speech_sequence);
 }
 void cgo_callfn_GDExtensionSpxUiSetListItems(const GDExtensionSpxUiSetListItems fn, GdObj obj, GdString label, GdArray items, GdColor color) {
 	if (!fn) {

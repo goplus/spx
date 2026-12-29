@@ -517,6 +517,10 @@ void gdspx_physics_raycast_with_details(GdVec2 *from, GdVec2 *to, GdArray *ignor
 	}
 }
 EMSCRIPTEN_KEEPALIVE
+void gdspx_platform_set_stage_metrics(GdVec2 *logical_size, GdFloat window_scale) {
+	 platformMgr->set_stage_metrics(*logical_size, window_scale);
+}
+EMSCRIPTEN_KEEPALIVE
 void gdspx_platform_set_stretch(GdBool enabled, GdInt content_width, GdInt content_height) {
 	 platformMgr->set_stretch(enabled, content_width, content_height);
 }
@@ -1734,12 +1738,12 @@ void gdspx_ui_set_text_max_width(GdObj obj, GdString *text, GdFloat max_width, G
 	*ret_val = uiMgr->set_text_max_width(obj, gdspx_string_arg_1, max_width);
 }
 EMSCRIPTEN_KEEPALIVE
-void gdspx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString *text, GdInt speech_sequence) {
-	GdString gdspx_string_arg_2 = nullptr;
-	if (!gdspx_get_string_value(text, &gdspx_string_arg_2)) {
+void gdspx_ui_set_say_bubble_text(GdObj obj, GdObj speaker, GdInt style, GdString *text, GdInt speech_sequence) {
+	GdString gdspx_string_arg_3 = nullptr;
+	if (!gdspx_get_string_value(text, &gdspx_string_arg_3)) {
 		return;
 	}
-	 uiMgr->set_say_bubble_text(obj, bubble_type, gdspx_string_arg_2, speech_sequence);
+	 uiMgr->set_say_bubble_text(obj, speaker, style, gdspx_string_arg_3, speech_sequence);
 }
 EMSCRIPTEN_KEEPALIVE
 void gdspx_ui_set_list_items(GdObj obj, GdString *label, GdArray *items, GdColor *color) {

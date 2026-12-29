@@ -4,6 +4,7 @@ package impl
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -17,6 +18,49 @@ import (
 )
 
 var webManagerCacheTestID atomic.Uint64
+
+func TestWebTransformBatchPreservesSpeechReferences(t *testing.T) {
+	previousSprite := gdx.SpriteMgr
+	t.Cleanup(func() { gdx.SpriteMgr = previousSprite })
+	t.Cleanup(wrap.BindManagers([]gdx.IManager{new(spriteMgr)}))
+	inside := false
+	useWebManagerDispatch(t, func(call func()) {
+		inside = true
+		defer func() { inside = false }()
+		call()
+	})
+	useWebArrayStorage(t, &inside)
+	// One transform and the same optional reference record as the native test.
+	packet := []float32{1, 0, 7, 50, 60, 0, 1, 1, 0, 0, 1, 1, 7, -3, 4, -3, 11}
+	var expected bytes.Buffer
+	if err := binary.Write(&expected, binary.LittleEndian, packet); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	previous := webffi.API.SpxSpriteBatchUpdateTransforms
+	write := js.FuncOf(func(_ js.Value, args []js.Value) any {
+		calls++
+		if len(args) != 1 || args[0].Get("count").Int() != len(packet) || args[0].Get("type").Int() != 2 {
+			t.Errorf("unexpected transform batch metadata: %v", args)
+			return nil
+		}
+		data := make([]byte, expected.Len())
+		js.CopyBytesToGo(data, args[0].Get("data"))
+		if !bytes.Equal(data, expected.Bytes()) {
+			t.Error("Web binding changed the transform or speech reference bytes")
+		}
+		return nil
+	})
+	webffi.API.SpxSpriteBatchUpdateTransforms = write.Value
+	t.Cleanup(func() {
+		webffi.API.SpxSpriteBatchUpdateTransforms = previous
+		write.Release()
+	})
+	gdx.SpriteMgr.BatchUpdateTransforms(packet)
+	if calls != 1 {
+		t.Fatalf("got %d Web calls, want one", calls)
+	}
+}
 
 func TestBatchRetrievePositionsUpdatesCallerBuffer(t *testing.T) {
 	previousSprite := gdx.SpriteMgr

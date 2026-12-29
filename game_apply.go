@@ -19,6 +19,8 @@ package spx
 import (
 	"reflect"
 
+	"github.com/goplus/spbase/mathf"
+
 	spxlog "github.com/goplus/spx/v4/internal/base/log"
 	coreproject "github.com/goplus/spx/v4/internal/core/project"
 	"github.com/goplus/spx/v4/internal/engine"
@@ -115,7 +117,7 @@ func (p *Game) setupPlatformAndCamera(display coreproject.DisplaySettings) {
 	p.camera.init(p)
 
 	engine.SetWindowScale(layout.WindowScale)
-	ui.SetBaseScreenSize(baseScreenWidth, baseScreenHeight)
+	platformMgr.SetStageMetrics(mathf.NewVec2(float64(p.displayState.WindowWidth), float64(p.displayState.WindowHeight)), layout.WindowScale)
 
 	p.runtimeState.proxy = engine.NewBackdropProxy(p, p.getCostumePath(), p.getCostumeRenderScale())
 	p.applyBackdropLayout()

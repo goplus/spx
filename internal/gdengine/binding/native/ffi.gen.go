@@ -131,6 +131,7 @@ type GDExtensionInterface struct {
 	SpxPhysicsCheckCollisionRect                GDExtensionSpxPhysicsCheckCollisionRect
 	SpxPhysicsCheckCollisionCircle              GDExtensionSpxPhysicsCheckCollisionCircle
 	SpxPhysicsRaycastWithDetails                GDExtensionSpxPhysicsRaycastWithDetails
+	SpxPlatformSetStageMetrics                  GDExtensionSpxPlatformSetStageMetrics
 	SpxPlatformSetStretch                       GDExtensionSpxPlatformSetStretch
 	SpxPlatformSetWindowPosition                GDExtensionSpxPlatformSetWindowPosition
 	SpxPlatformGetWindowPosition                GDExtensionSpxPlatformGetWindowPosition
@@ -479,6 +480,7 @@ func (x *GDExtensionInterface) resolveAPIFunctions() {
 	x.SpxPhysicsCheckCollisionRect = (GDExtensionSpxPhysicsCheckCollisionRect)(resolveCFunc("spx_physics_check_collision_rect"))
 	x.SpxPhysicsCheckCollisionCircle = (GDExtensionSpxPhysicsCheckCollisionCircle)(resolveCFunc("spx_physics_check_collision_circle"))
 	x.SpxPhysicsRaycastWithDetails = (GDExtensionSpxPhysicsRaycastWithDetails)(resolveCFunc("spx_physics_raycast_with_details"))
+	x.SpxPlatformSetStageMetrics = (GDExtensionSpxPlatformSetStageMetrics)(resolveCFunc("spx_platform_set_stage_metrics"))
 	x.SpxPlatformSetStretch = (GDExtensionSpxPlatformSetStretch)(resolveCFunc("spx_platform_set_stretch"))
 	x.SpxPlatformSetWindowPosition = (GDExtensionSpxPlatformSetWindowPosition)(resolveCFunc("spx_platform_set_window_position"))
 	x.SpxPlatformGetWindowPosition = (GDExtensionSpxPlatformGetWindowPosition)(resolveCFunc("spx_platform_get_window_position"))

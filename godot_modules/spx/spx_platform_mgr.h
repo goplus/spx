@@ -37,9 +37,13 @@
 class SpxPlatformMgr : public SpxManager {
 	String persistent_data_dir = "res://";
 	bool window_size_uses_content_scale = false;
+	Vector2 logical_stage_size = Vector2(480, 360);
+	real_t stage_window_scale = 1;
 
 public:
 
+	Vector2 get_logical_stage_size() const { return logical_stage_size; }
+	real_t get_stage_window_scale() const { return stage_window_scale; }
 	void on_awake() override;
 	void on_reset(int reset_code) override;
 	void _set_persistent_data_dir(String path);
@@ -47,6 +51,7 @@ public:
 
 public:
 	// Stretching preserves the content aspect ratio on every platform.
+	SPX_BIND void set_stage_metrics(GdVec2 logical_size, GdFloat window_scale);
 	SPX_BIND void set_stretch(GdBool enabled, GdInt content_width, GdInt content_height);
 
 	SPX_BIND void set_window_position(GdVec2 pos);

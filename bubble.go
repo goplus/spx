@@ -43,11 +43,8 @@ type bubbleShape interface {
 
 // bubbleBase provides common functionality for all bubble types.
 type bubbleBase struct {
-	sprite                *SpriteImpl
-	camera                *cameraImpl
-	isDirty               bool
-	observedSpriteVersion uint64
-	observedCameraVersion uint64
+	sprite  *SpriteImpl
+	isDirty bool
 
 	// Removal state is protected by the owning bubbleComponent.mu.
 	timedRemovalPending bool
@@ -68,24 +65,20 @@ type textBubble struct {
 	speechSequence int64
 	panel          *ui.UiSay
 
-	placement          ui.SayBubblePlacement
-	hasPlacement       bool
-	renderedContent    textBubbleContent
-	hasRenderedContent bool
-}
-
-type textBubbleContent struct {
-	message        string
-	style          int
-	tailOnLeft     bool
-	speechSequence int64
+	speaker                    engine.Object
+	observedSpriteVersion      uint64
+	centerOffset, anchorOffset mathf.Vec2
+	offsetsPending             bool
 }
 
 type quoteBubble struct {
-	bubbleBase  // Embedded common bubble functionality
-	message     string
-	description string
-	panel       *ui.UiQuote
+	camera                *cameraImpl
+	observedSpriteVersion uint64
+	observedCameraVersion uint64
+	bubbleBase            // Embedded common bubble functionality
+	message               string
+	description           string
+	panel                 *ui.UiQuote
 }
 
 // bubbleVisuals tracks the bubble shapes rendered at the end of each frame.
@@ -136,6 +129,7 @@ func (b *bubbleComponent) upsertQuote(message, description string) bubbleToken {
 	created := quoteObj == nil
 	if created {
 		quoteObj = &quoteBubble{
+			camera:      b.sprite.g.camera,
 			bubbleBase:  b.sprite.newBubbleBase(),
 			message:     message,
 			description: description,
@@ -283,7 +277,7 @@ func (b *bubbleBase) removalDue(frame int64) bool {
 }
 
 // needsUpdate checks if the bubble needs to be refreshed.
-func (b *bubbleBase) needsUpdate() bool {
+func (b *quoteBubble) needsUpdate() bool {
 	if !b.sprite.Visible() {
 		return false
 	}
@@ -293,14 +287,14 @@ func (b *bubbleBase) needsUpdate() bool {
 }
 
 // getBounds returns the sprite's bounds information.
-func (b *bubbleBase) getBounds() (center, size mathf.Vec2) {
+func (b *quoteBubble) getBounds() (center, size mathf.Vec2) {
 	bound := b.sprite.bubbleBounds()
 	center = bound.Center()
 	size = bound.Size
 	return
 }
 
-func (b *bubbleBase) markClean() {
+func (b *quoteBubble) markClean() {
 	b.observedSpriteVersion = b.sprite.spriteState.visualVersion
 	b.observedCameraVersion = b.camera.dirtyVersion
 	b.isDirty = false
@@ -322,55 +316,45 @@ func (p *textBubble) flushPendingRemoval(frame int64) {
 	p.sprite.bubble().flushPendingTextRemoval(p, frame)
 }
 
+// Collect after costume/trigger preparation and before the single transform
+// batch is sent. Pure translations change neither world-axis offset.
+func (p *textBubble) collectSpeechOffsets(buffer *engine.SpriteSyncBuffer) {
+	sprite := p.sprite
+	if p.panel == nil || !sprite.Visible() || sprite.runtimeState.proxy == nil {
+		return
+	}
+	id := sprite.proxyID()
+	if p.speaker != id || p.observedSpriteVersion != sprite.spriteState.visualVersion {
+		center, anchor := sprite.speechOffsets()
+		p.offsetsPending = p.offsetsPending || p.speaker != id || center != p.centerOffset || anchor != p.anchorOffset
+		p.centerOffset, p.anchorOffset = center, anchor
+		p.observedSpriteVersion = sprite.spriteState.visualVersion
+	}
+	if p.offsetsPending {
+		buffer.AddSpeechOffsets(id, p.centerOffset, p.anchorOffset)
+	}
+}
+
 func (p *textBubble) onUpdate() {
 	if !p.sprite.Visible() {
 		return
 	}
 	if p.panel == nil {
-		if p.needsUpdate() {
-			p.markClean()
-		}
+		p.isDirty = false
 		return
 	}
-
-	width, height := p.sprite.g.windowSize()
-	center, size := p.getBounds()
-	placement := ui.NewSayBubblePlacement(
-		mathf.NewVec2(float64(width), float64(height)),
-		center,
-		size,
-		p.style,
-	).StabilizeDirection(p.placement, p.hasPlacement)
-	transformChanged := p.setPlacement(placement)
-	if !p.needsUpdate() {
+	if p.sprite.runtimeState.proxy == nil {
 		return
 	}
-	if transformChanged {
-		p.panel.UpdatePlacement(p.placement)
+	// This phase only runs after successful transform submission.
+	p.offsetsPending = false
+	speaker := p.sprite.proxyID()
+	if !p.isDirty && p.speaker == speaker {
+		return
 	}
-	content := textBubbleContent{
-		message:        p.msg,
-		style:          p.style,
-		tailOnLeft:     p.placement.TailOnLeft(),
-		speechSequence: p.speechSequence,
-	}
-	if !p.hasRenderedContent || p.renderedContent != content {
-		p.panel.UpdateContent(content.message, content.style, content.tailOnLeft, content.speechSequence)
-		p.renderedContent = content
-		p.hasRenderedContent = true
-	}
-	p.markClean()
-}
-
-func (p *textBubble) setPlacement(placement ui.SayBubblePlacement) bool {
-	transformChanged := !p.hasPlacement || !p.placement.SameTransform(placement)
-	renderChanged := !p.hasPlacement || !p.placement.Equal(placement)
-	p.placement = placement
-	p.hasPlacement = true
-	if renderChanged {
-		p.markDirty()
-	}
-	return transformChanged
+	p.panel.UpdateContent(speaker, p.msg, p.style, p.speechSequence)
+	p.speaker = speaker
+	p.isDirty = false
 }
 
 func (p *quoteBubble) destroyPanel() {

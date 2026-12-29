@@ -126,6 +126,9 @@ void SpxSpriteMgr::batch_update_transforms(const float *buffer_data, int len) {
 	// - Header: [updateCount, deleteCount]
 	// - Update section: [id, x, y, rotation, scaleX, scaleY, renderOffsetX, renderOffsetY, visible, ...] (9 fields per sprite)
 	// - Delete section: [id1, id2, id3, ...] (1 field per sprite)
+	// Optional suffix: [speakerCount, (id, centerX, centerY, anchorX, anchorY)...].
+	// No suffix or extra fields for ordinary transforms.
+	const int SPEECH_FIELDS = 5;
 	const int FIELDS_PER_SPRITE = 9;
 	const int HEADER_SIZE = 2;
 
@@ -144,8 +147,25 @@ void SpxSpriteMgr::batch_update_transforms(const float *buffer_data, int len) {
 		return;
 	}
 
-	if (!validate_batch_length(len, HEADER_SIZE, update_count, FIELDS_PER_SPRITE, op_name, delete_count)) {
+	const int64_t base_length = HEADER_SIZE + int64_t(update_count) * FIELDS_PER_SPRITE + delete_count;
+	if (base_length > len) {
+		print_error(String(op_name) + ": truncated transform batch.");
 		return;
+	}
+	int speaker_count = 0;
+	if (base_length < len) {
+		if (!decode_batch_count(buffer_data[base_length], speaker_count, op_name, "speaker count") ||
+				speaker_count == 0 || !validate_batch_length(len, int(base_length) + 1, speaker_count, SPEECH_FIELDS, op_name)) {
+			return;
+		}
+		for (int offset = int(base_length) + 1; offset < len; offset += SPEECH_FIELDS) {
+			GdObj id = 0;
+			if (!decode_legacy_gd_obj(buffer_data[offset], id, op_name) ||
+					!SpxBatchValidation::all_finite(&buffer_data[offset + 1], SPEECH_FIELDS - 1)) {
+				print_error(String(op_name) + ": invalid speech reference.");
+				return;
+			}
+		}
 	}
 
 	// Validate every record before mutating nodes. This keeps malformed packets
@@ -201,6 +221,13 @@ void SpxSpriteMgr::batch_update_transforms(const float *buffer_data, int len) {
 		}
 
 		_apply_transform(sprite, GdVec2(x, y), rotation, GdVec2(scale_x, scale_y), visible, GdVec2(render_offset_x, render_offset_y));
+	}
+	for (int i = 0; i < speaker_count; ++i) {
+		const float *record = buffer_data + base_length + 1 + i * SPEECH_FIELDS;
+		if (SpxSprite *sprite = get_sprite(legacy_gd_obj_from_float(record[0]))) {
+			sprite->set_speech_offsets(spx_to_godot_vec2(Vector2(record[1], record[2])),
+					spx_to_godot_vec2(Vector2(record[3], record[4])));
+		}
 	}
 }
 
