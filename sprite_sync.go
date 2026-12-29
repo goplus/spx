@@ -375,6 +375,30 @@ func (p *SpriteImpl) captureProxyVisual() preparedProxyVisual {
 	}
 }
 
+func (p *Game) syncInitialSpriteStates() {
+	engine.WaitMainThread(func() {
+		p.syncBuffer.Clear()
+		for _, shape := range p.scene.getTempShapes() {
+			sprite, ok := shape.(*SpriteImpl)
+			if !ok || sprite.isDestroyed() || sprite.runtimeState.proxy == nil {
+				continue
+			}
+			sprite.applyLayerUpdate()
+			transform := sprite.snapshotProxy().transform
+			if sprite.shouldPullPhysicsPosition() {
+				transform.Position = sprite.runtimeState.proxy.GetPosition()
+			}
+			if sprite.runtimeState.isCostumeDirty {
+				rotation, flipX, flipY := renderRotationAndFlipForCostume(sprite, sprite.spriteState.defaultCostumeIndex)
+				transform.Rotation = engine.DegToRad(rotation)
+				transform.Scale = mathf.NewVec2(flipX, flipY)
+			}
+			p.syncBuffer.AddTransform(sprite.runtimeState.proxy.Id, transform)
+		}
+		p.flushSyncBuffer()
+	})
+}
+
 // Frame Sync.
 // Color queries sample every native scene sprite, so synchronize all queued
 // proxy changes before querying.

@@ -215,7 +215,49 @@ func setupSyncBufferCapture(t *testing.T) (*Game, *captureFlushSpriteMgr) {
 	return &Game{syncBuffer: engine.NewSpriteSyncBuffer(1)}, mgr
 }
 
+func TestInitialSyncSkipsNonSpritesAndUnavailableProxies(t *testing.T) {
+	active, mgr := setupPositionSyncSprite(t)
+	destroyed := newPullPhysicsSprite(2, NoPhysics, 0, 0)
+	destroyed.markDestroyed()
+	missing := &SpriteImpl{}
+	active.g.scene.items = []Shape{struct{}{}, destroyed, missing, active}
+
+	active.g.syncInitialSpriteStates()
+
+	if len(mgr.batches) != 1 || len(mgr.batches[0]) != 2+engine.SyncFieldsPerSprite {
+		t.Fatalf("expected a single transform, got %v", mgr.batches)
+	}
+	if got := mgr.batches[0][:3]; !slices.Equal(got, []float32{1, 0, float32(active.runtimeState.proxy.Id)}) {
+		t.Fatalf("unexpected update count, delete count or sprite ID: %v", got)
+	}
+}
+
 // Physics position pulls and explicit axis writes.
+
+func TestInitialSyncPreservesPhysicsPosition(t *testing.T) {
+	sprite, mgr := setupPositionSyncSprite(t)
+	mgr.position = mathf.NewVec2(70, 0)
+	sprite.physics().physicsMode = KinematicPhysics
+	sprite.transform().x, sprite.transform().y = 12, 90
+	sprite.transform().rotationStyle = LeftRight
+	sprite.transform().direction = -90
+	sprite.g.syncInitialSpriteStates()
+	if mgr.position != mathf.NewVec2(70, 0) {
+		t.Fatalf("initial sync moved physics proxy to %v", mgr.position)
+	}
+	if len(mgr.batches) != 1 || mgr.batches[0][6] != -1 {
+		t.Fatalf("missing initial physics sprite flip: %v", mgr.batches)
+	}
+	if x, y := sprite.getXY(); x != 12 || y != 90 {
+		t.Fatalf("premature physics pull: (%v, %v)", x, y)
+	}
+	pull := setupPullPositionSpriteMgr(t)
+	pull.positions = []float32{73, -4}
+	sprite.g.pullPhysicsPositions()
+	if x, y := sprite.getXY(); x != 73 || y != -4 {
+		t.Fatalf("first physics pull: (%v, %v)", x, y)
+	}
+}
 
 func TestPullPhysicsPositionsFiltersAndKeepsIDOrder(t *testing.T) {
 	mgr := setupPullPositionSpriteMgr(t)

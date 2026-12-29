@@ -472,6 +472,81 @@ type preflightLoadSprite struct {
 
 func (*preflightLoadSprite) Main() {}
 
+type initialSpriteMgr struct {
+	*gameTestSpriteMgr
+	batches [][]float32
+}
+
+func (m *initialSpriteMgr) BatchUpdateTransforms(data []float32) {
+	m.batches = append(m.batches, slices.Clone(data))
+}
+
+func TestLoadGameCommitsSpritesBeforeFirstUpdate(t *testing.T) {
+	const visible = `{"visible":true,"heading":90,"rotationStyle":"normal","size":1,
+		"costumes":[
+			{"name":"default","path":"sprite.png","imageWidth":10,"imageHeight":10,"x":5,"y":5,"bitmapResolution":1},
+			{"name":"alternate","path":"alt.png","imageWidth":10,"imageHeight":10,"x":3,"y":5,"bitmapResolution":1}
+		]}`
+	files := gameTestFS{
+		"index.json": `{"camera":{"on":"First"},"zorder":[
+			{"type":"sprite","target":"Second","costumeIndex":1},
+			{"type":"sprite","target":"First","x":12,"y":34,"heading":45,"costumeIndex":3}
+		]}`,
+		"sprites/First/index.json":  visible,
+		"sprites/Second/index.json": visible,
+	}
+	game := &preflightLoadGame{}
+	base := setupGameTestRuntime(t, files, game, nil, false)
+	for _, name := range []string{"First", "Second"} {
+		base.spriteTypes[name] = reflect.TypeFor[preflightLoadSprite]()
+	}
+	mgr := &initialSpriteMgr{gameTestSpriteMgr: pkgengine.SpriteMgr.(*gameTestSpriteMgr)}
+	pkgengine.SpriteMgr = mgr
+	camera := &cameraTestMgr{limits: make(map[int64]int64)}
+	pkgengine.CameraMgr = camera
+	pkgengine.PlatformMgr = &loadGamePlatformMgr{}
+	pkgengine.ResMgr = &loadGameResMgr{}
+	previousAudio := pkgengine.AudioMgr
+	pkgengine.AudioMgr = &loadGameAudioMgr{}
+	t.Cleanup(func() { pkgengine.AudioMgr = previousAudio })
+	setupLoadGameFlags(t)
+
+	if err := base.loadGame(&loadGameFS{gameTestFS: files}, base.lifecycle.generation()); err != nil {
+		t.Fatal(err)
+	}
+	first, second := game.First.runtimeState.proxy.GetId(), game.Second.runtimeState.proxy.GetId()
+	for i, id := range []pkgengine.Object{second, first} {
+		if got, want := mgr.zIndex(id), int64(firstSpriteLayer+i); got != want {
+			t.Errorf("sprite %d ZIndex before first update = %d, want %d", id, got, want)
+		}
+	}
+	want := []float32{2, 0,
+		float32(second), 0, 0, 0, 1, 1, 0, 0, 1,
+		float32(first), 12, 34, float32(engine.DegToRad(-45)), 1, 1, 0, 0, 1,
+	}
+	if len(mgr.batches) != 1 || !slices.Equal(mgr.batches[0], want) {
+		t.Errorf("initial transforms = %v, want one batch %v", mgr.batches, want)
+	}
+	if !base.camera.isDirty || camera.positionWrites != 0 {
+		t.Fatal("sprite sync consumed the pending camera update")
+	}
+	if game.First.CostumeIndex() != 3 || game.Second.CostumeIndex() != 1 {
+		t.Fatal("initial sync changed stage costume overrides")
+	}
+	game.First.awake()
+	game.Second.awake()
+	if game.First.CostumeIndex() != 0 || game.Second.CostumeIndex() != 0 {
+		t.Fatal("awake did not restore original costumes")
+	}
+	base.OnEngineRender(0)
+	if base.camera.isDirty || camera.position != mathf.NewVec2(12, 34) {
+		t.Errorf("first camera update: dirty=%v position=%v", base.camera.isDirty, camera.position)
+	}
+	if len(mgr.batches) != 2 || !slices.Equal(mgr.batches[1], want) {
+		t.Errorf("unexpected transforms after awake: %v", mgr.batches)
+	}
+}
+
 type singleReadProjectFS struct {
 	loadGameFS
 	reads map[string]int
