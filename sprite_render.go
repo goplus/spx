@@ -195,11 +195,15 @@ func getWorldRenderOffset(p *SpriteImpl) (float64, float64) {
 }
 
 func renderRotationAndFlip(p *SpriteImpl) (rotation, flipX, flipY float64) {
+	return renderRotationAndFlipForCostume(p, p.costumeIndex)
+}
+
+func renderRotationAndFlipForCostume(p *SpriteImpl, index int) (rotation, flipX, flipY float64) {
 	transform := p.transform()
 	if transform.rotationStyle == None {
 		return 0, 1.0, 1.0
 	}
-	cs := p.costumes[p.costumeIndex]
+	cs := p.costumes[index]
 	rotation = p.Heading() + cs.faceRight
 	rotation -= 90
 	flipX = 1.0

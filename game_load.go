@@ -75,6 +75,7 @@ func (p *Game) loadGame(resource any, generation uint64) (err error) {
 	p.startLoad(opened.FS)
 	p.applySpriteFields(gamer, &plan)
 	p.applyPreparedStage(gamer, &opened.Project, generation, &plan)
+	p.syncInitialSpriteStates()
 	opened.FS = nil // The game now owns the directory.
 
 	scheduler.Create("logicLoop", p.logicLoop)
