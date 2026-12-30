@@ -31,11 +31,13 @@
 #include "spx_say_bubble_overlap_manager.h"
 #include "spx_engine.h"
 #include "spx_platform_mgr.h"
+#include "spx_pixel_query.h"
 #include "spx_sprite.h"
 
 #include "scene/gui/label.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/2d/shape_2d.h"
 #include "scene/resources/text_paragraph.h"
 
 namespace spx_say_bubble_detail
@@ -694,11 +696,41 @@ SpxSayBubbleType SpxSayBubble::Internal::speech_type() const
 	return tail_on_left ? SpxSayBubbleType::LeftSay : SpxSayBubbleType::RightSay;
 }
 
+static void get_speech_geometry(SpxSprite *p_sprite, Vector2 &r_center, Vector2 &r_anchor)
+{
+	Transform2D transform;
+	Rect2 rect;
+	const Ref<Shape2D> shape = p_sprite->get_collision_shape(true, transform);
+	if (shape.is_valid())
+	{
+		rect = shape->get_rect();
+	}
+	else
+	{
+		AnimatedSprite2D *anim = p_sprite->get_anim2d();
+		const Ref<Texture2D> texture = SpxPixelQuery::frame_texture(anim);
+		if (texture.is_null())
+		{
+			// Follow the body until the first frame is available.
+			r_center = r_anchor = p_sprite->get_global_position();
+			return;
+		}
+		rect = SpxPixelQuery::local_rect(anim, texture->get_size());
+		transform = anim->get_global_transform();
+	}
+
+	r_center = transform.xform(rect.get_center());
+	// Measure local height in world units, then move along world up.
+	const real_t height = rect.size.y * transform.columns[1].length();
+	r_anchor = r_center - Vector2(0, height * 0.5);
+}
+
 bool SpxSayBubble::Internal::read_placement(SpxSprite *p_sprite, bool p_initial)
 {
 	const Transform2D canvas = p_sprite->get_canvas_transform();
-	const Vector2 center = p_sprite->get_speech_center();
-	const Vector2 origin = canvas.xform(p_sprite->get_speech_anchor());
+	Vector2 center, anchor;
+	get_speech_geometry(p_sprite, center, anchor);
+	const Vector2 origin = canvas.xform(anchor);
 	const Rect2 viewport = owner->get_viewport_rect();
 	const bool inside = viewport.has_point(canvas.xform(center));
 	SpxEngine *engine = SpxEngine::get_singleton();
@@ -802,6 +834,8 @@ void SpxSayBubble::Internal::notification(int p_what)
 		connect_layout_signals();
 		queue_layout();
 		break;
+	// Single steps commit sprite transforms after idle processing, just before pausing.
+	case NOTIFICATION_PAUSED:
 	case NOTIFICATION_INTERNAL_PROCESS:
 		refresh_placement();
 		break;
@@ -1105,7 +1139,7 @@ void SpxSayBubble::Internal::perform_layout()
 }
 
 // The legacy solver already probes word wrapping and expansion. Its history
-// and result remain authoritative if neither complete candidate fits.
+// and result remain authoritative if no complete candidate fits.
 void SpxSayBubble::Internal::try_adaptive_layout(Control *p_variant, int p_index,
 		const layout_engine::FitRequest &p_request, const Transform2D &p_original,
 		layout_state::BubbleLayoutResult &r_result, real_t &r_dy) const
@@ -1171,13 +1205,13 @@ void SpxSayBubble::Internal::try_adaptive_layout(Control *p_variant, int p_index
 	};
 
 	const real_t ideal = text_fitter.get_ideal_text_width();
+	const real_t limit = text_fitter.get_max_auto_expand_width();
+	const real_t maximum = limit > 0 ? MIN(available, MAX(limit, ideal)) : available;
 	if (p_request.has_viewport_space && p_request.available_text_height > 0 &&
 			r_result.truncated && text_fitter.is_auto_expand_to_fit())
 	{
 		// Word wrapping may have failed at maximum width while grapheme
 		// wrapping at a wider width still allows the original origin.
-		const real_t limit = text_fitter.get_max_auto_expand_width();
-		const real_t maximum = limit > 0 ? MIN(available, MAX(limit, ideal)) : available;
 		text_layout::TextMeasurer arbitrary(p_request.label, p_request.text, TextServer::AUTOWRAP_ARBITRARY);
 		const real_t width = arbitrary.find_minimum_width(MIN(ideal, maximum), maximum, p_request.available_text_height);
 		if (width > 0 && try_width(arbitrary, width, TextServer::AUTOWRAP_ARBITRARY, false))
@@ -1188,7 +1222,20 @@ void SpxSayBubble::Internal::try_adaptive_layout(Control *p_variant, int p_index
 
 	text_layout::TextMeasurer words(p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
 	const real_t natural = MAX(MINIMUM_TEXT_WIDTH, Math::ceil(words.get_non_wrapped_width()));
-	try_width(words, MIN(available, MIN(ideal, natural)), TextServer::AUTOWRAP_WORD_SMART, true);
+	const real_t preferred = MIN(available, MIN(ideal, natural));
+	if (try_width(words, preferred, TextServer::AUTOWRAP_WORD_SMART, true) ||
+			!text_fitter.is_auto_expand_to_fit() || preferred >= maximum || preferred >= natural)
+	{
+		return;
+	}
+
+	// Once the origin can move, the entire viewport height is available.
+	const real_t height = viewport.size.y / scale.y - decoration.y;
+	const real_t width = words.find_minimum_width(Math::floor(preferred) + 1, maximum, height);
+	if (width > 0)
+	{
+		try_width(words, width, TextServer::AUTOWRAP_WORD_SMART, true);
+	}
 }
 
 Size2 SpxSayBubble::Internal::get_target_variant_size(

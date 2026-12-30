@@ -33,6 +33,13 @@
 
 #include "../spx_say_bubble.h"
 #include "../spx_sprite.h"
+#include "../spx_sprite_mgr.h"
+#include "../spx_image_texture.h"
+#include "../spx_res_mgr.h"
+#include "../spx_platform_mgr.h"
+#include "spx_test_fixtures.h"
+#include "scene/2d/animated_sprite_2d.h"
+#include "scene/resources/atlas_texture.h"
 #include "scene/main/canvas_layer.h"
 #include "scene/2d/camera_2d.h"
 #include "../spx_say_bubble_overlap_manager.h"
@@ -160,12 +167,15 @@ struct SayBubbleFixture {
 
 // Match UiSay.tscn: the bottom corner of each variant is the origin.
 struct SpeakerFixture : SayBubbleFixture {
-	SpxSprite *sprite = memnew(SpxSprite);
+	TestSpx::EngineScene scene;
+	SpxSpriteMgr *sprites = scene.engine->get_sprite();
+	GdObj id = sprites->create_bare_sprite(Vector2());
+	SpxSprite *sprite = sprites->get_sprite(id);
 
 	SpeakerFixture() {
-		viewport->add_child(sprite);
+		sprite->reparent(viewport, false);
 		sprite->set_position(Vector2(100, 180));
-		sprite->set_speech_offsets(Vector2(), Vector2(0, -20));
+		sprite->set_trigger_rect(Vector2(), Size2(10, 40));
 	}
 
 	SpxSayBubble *speech(bool adaptive = true) {
@@ -192,28 +202,251 @@ struct SpeakerFixture : SayBubbleFixture {
 	}
 };
 
-TEST_CASE("[SceneTree][SPX] Speaker consumes world-axis references without applying rotation or scaling again") {
+TEST_CASE("[SceneTree][SPX] Speaker placement catches the final transform before a single step pauses") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	bubble->set_speech(f.sprite, false, "hello", 1);
+	f.flush_layout();
+	auto *engine = f.scene.engine;
+	engine->pause();
+	engine->next_frame();
+	bubble->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	// The script commits its transform after the scene has processed this frame.
+	f.sprite->set_position(Vector2(380, 210));
+	engine->on_update(0.016f);
+	CHECK(bubble->get_tree()->is_paused());
+	CHECK(bubble->get_position() == Vector2(380, 190));
+	CHECK(f.variant(bubble, SpxSayBubbleType::RightSay)->is_visible_in_tree());
+	engine->resume();
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker recovers from an empty inset or negligible display scale") {
+	SpeakerFixture f;
+	auto *platform = f.scene.engine->get_platform();
+	auto *bubble = f.speech();
+	f.sprite->set_position(Vector2(100, 21));
+	SUBCASE("Viewport height equals both insets") {
+		f.viewport->set_size(Size2i(480, 8));
+		f.sprite->set_position(Vector2(100, 4));
+	}
+	SUBCASE("Tiny logical stage") {
+		platform->set_stage_metrics(Vector2(1, 1), 1);
+	}
+	bubble->set_speech(f.sprite, false, "hello", 1);
+	f.flush_layout();
+	CHECK(bubble->get_position() == f.sprite->get_position() - Vector2(0, 20));
+
+	f.viewport->set_size(Size2i(480, 360));
+	platform->set_stage_metrics(Vector2(480, 360), 1);
+	f.sprite->set_position(Vector2(100, 21));
+	f.flush_layout();
+	CHECK(bubble->get_position().y > 1);
+	CHECK(f.viewport->get_visible_rect().encloses(bubble->get_target_global_rect()));
+}
+
+TEST_CASE("[SceneTree][SPX] Speech scales uniformly by the limiting stage dimension") {
+	SpeakerFixture f;
+	auto *platform = f.scene.engine->get_platform();
+	auto *bubble = f.speech();
+	platform->set_stage_metrics(Vector2(960, 540), 1);
+	bubble->set_speech(f.sprite, false, "hello", 1);
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(1.5, 1.5)));
+	platform->set_stage_metrics(Vector2(240, 360), 1);
+	f.flush_layout();
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(0.5, 0.5)));
+	bubble->set_speech(f.sprite, true, "hello", 2);
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(0.4, 0.4)));
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker follows trigger centers but lifts by local height along world up") {
 	SpeakerFixture f;
 	auto *bubble = f.speech(false);
 	f.sprite->set_render_offset(Vector2(10, 5));
 	f.sprite->set_rotation(Math_PI / 2);
 	f.sprite->set_scale(Vector2(-1, 1));
-	f.sprite->set_velocity(Vector2(17, -3));
-	const Transform2D before = f.sprite->get_transform();
-	f.sprite->set_speech_offsets(Vector2(-5, -10), Vector2(-5, -90));
-	bubble->set_speech(f.sprite, false, "none", 1);
-	CHECK(bubble->get_position().is_equal_approx(Vector2(95, 90)));
-	f.sprite->set_speech_offsets(Vector2(1, -2), Vector2(1, -34));
+	f.sprite->set_trigger_enabled(false);
+	// Local (6, -8) becomes (8, -6). The padded height is already in sprite units.
+	f.sprites->set_auto_trigger_rect(f.id, Vector2(6, 8), Size2(80, 40), 2);
+	bubble->set_speech(f.sprite, false, "auto", 1);
+	CHECK(bubble->get_position().is_equal_approx(Vector2(108, 154)));
+	f.sprite->set_trigger_circle(Vector2(6, 8), 5);
 	f.flush_layout();
-	CHECK(bubble->get_position().is_equal_approx(Vector2(101, 146)));
-	for (const real_t height : { 20.f, 0.002f, 5.f }) {
-		f.sprite->set_speech_offsets(Vector2(6, 8), Vector2(6, 8 - height));
-		bubble->set_speech(f.sprite, true, "custom", 2);
-		CHECK(bubble->get_position().is_equal_approx(Vector2(106, 188 - height)));
-		CHECK(bubble->get_scale().is_equal_approx(Vector2(0.8, 0.8)));
+	CHECK(bubble->get_position().is_equal_approx(Vector2(108, 169)));
+	f.sprite->set_trigger_capsule(Vector2(6, 8), Size2(8, 24));
+	bubble->set_speech(f.sprite, true, "custom", 2);
+	CHECK(bubble->get_position().is_equal_approx(Vector2(108, 162)));
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(0.8, 0.8)));
+
+	float vertices[] = { 0, 0, 40, 0, 0, 20 };
+	GdArrayInfo points{ 6, GD_ARRAY_TYPE_FLOAT, vertices };
+	f.sprite->set_trigger_polygon(Vector2(), &points);
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(110, 150)));
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker follows the full current frame through missing textures and trigger changes") {
+	SpeakerFixture f;
+	auto *bubble = f.speech(false);
+	f.sprite->clear_collider_shape(true);
+	bubble->set_speech(f.sprite, false, "loading", 1);
+	CHECK(bubble->get_position() == Vector2(100, 180));
+
+	Ref<Image> image = Image::create_empty(80, 40, false, Image::FORMAT_RGBA8);
+	image->fill(Color(0, 0, 0, 0));
+	image->set_pixel(0, 0, Color(1, 1, 1));
+	Ref<Texture2D> texture = SpxImageTexture::create_from_image(image);
+	Ref<AtlasTexture> atlas;
+	atlas.instantiate();
+	atlas->set_atlas(texture);
+	atlas->set_region(Rect2(4, 6, 20, 12));
+	Ref<SpriteFrames> frames;
+	frames.instantiate();
+	frames->add_frame("default", texture);
+	frames->add_frame("default", atlas);
+	AnimatedSprite2D *anim = f.sprite->get_anim2d();
+	anim->set_sprite_frames(frames);
+	f.sprite->set_dynamic_frame_offset_enabled(false);
+	f.sprite->set_render_offset(Vector2(10, 5));
+	f.sprite->set_render_scale(Vector2(0.5, 0.5));
+	f.sprite->set_anim_offset(Vector2(5, -8));
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(112.5, 171)));
+	anim->set_frame(1);
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(112.5, 178)));
+	f.sprite->set_scale(Vector2(-2, 3));
+	f.sprite->set_rotation(Math_PI / 2);
+	f.flush_layout();
+	// Center offset (12.5, 1) becomes (-3, -25), half-height is 12 * 0.5 * 3 / 2.
+	CHECK(bubble->get_position().is_equal_approx(Vector2(97, 146)));
+	f.sprite->set_trigger_rect(Vector2(), Size2(80, 10));
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(100, 165)));
+	f.sprite->clear_collider_shape(true);
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(97, 146)));
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker follows fractional SVG frame heights and dynamic drawing offsets") {
+	SpeakerFixture f;
+	TestSpx::TempDirectory files("speech_frames");
+	files.write("a.svg", R"(<svg width="10" height="6.25"><rect width="10" height="6.25"/></svg>)");
+	files.write("b.svg", R"(<svg width="10" height="9.75"><rect width="10" height="9.75"/></svg>)");
+	const String clip = vformat(R"({"frames":[{"path":"%s","bitmap":1,"offset":[4,6]},{"path":"%s","bitmap":1,"offset":[-2,3]}],"max_bitmap":1})",
+			files.file("a.svg"), files.file("b.svg"));
+	f.scene.engine->get_res()->create_animation("Speaker", "talk", clip.utf8().get_data(), 10, false);
+	f.sprite->clear_collider_shape(true);
+	f.sprite->set_type_name("Speaker");
+	f.sprite->play_anim("talk", 1, false, false);
+	auto *bubble = f.speech(false);
+	bubble->set_speech(f.sprite, false, "talk", 1);
+	CHECK(bubble->get_position().is_equal_approx(Vector2(104, 186 - 6.25 / 2)));
+	f.sprite->set_anim_frame(1);
+	f.flush_layout();
+	CHECK(bubble->get_position().is_equal_approx(Vector2(98, 183 - 9.75 / 2)));
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker uses default stage metrics without a running SPX engine") {
+	SayBubbleFixture f;
+	auto *sprite = memnew(SpxSprite);
+	f.viewport->add_child(sprite);
+	sprite->set_position(Vector2(380, 180));
+	auto *bubble = f.add_uninitialized_bubble(Vector2(), 1, false);
+	bubble->set_speech(sprite, true, "preview", 1);
+	f.flush_layout();
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(0.8, 0.8)));
+	CHECK(f.variant(bubble, SpxSayBubbleType::RightThink)->is_visible_in_tree());
+	sprite->queue_free();
+	bubble->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	CHECK_FALSE(bubble->is_visible());
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker reevaluates visibility and direction at a stationary anchor") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	f.sprite->set_position(Vector2(100, 2));
+	bubble->set_speech(f.sprite, false, "hello", 1);
+	f.flush_layout();
+	CHECK(bubble->get_position().y > 0);
+	// Moving the center up by ten and halving the height keeps the anchor at -18.
+	f.sprite->set_trigger_rect(Vector2(0, 10), Size2(10, 20));
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(100, -18));
+	bubble->set_fit_text_to_viewport(false);
+	f.sprite->set_trigger_rect(Vector2(), Size2(10, 40));
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(100, -18));
+
+	auto *platform = f.scene.engine->get_platform();
+	platform->set_stage_metrics(Vector2(960, 720), 2);
+	f.sprite->set_position(Vector2(252, 180));
+	f.flush_layout();
+	CHECK(f.variant(bubble, SpxSayBubbleType::LeftSay)->is_visible_in_tree());
+	platform->set_stage_metrics(Vector2(480, 0), 1);
+	f.flush_layout();
+	CHECK(f.variant(bubble, SpxSayBubbleType::RightSay)->is_visible_in_tree());
+	CHECK(bubble->get_scale() == Vector2(1, 1));
+	CHECK(bubble->get_speech_sequence() == 1);
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker binding tolerates delayed tree entry and removal") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	bubble->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	f.viewport->remove_child(bubble);
+	f.viewport->remove_child(f.sprite);
+	bubble->set_speech(f.sprite, true, "pending", 1);
+	bubble->notification(Node::NOTIFICATION_INTERNAL_PROCESS);
+	f.viewport->add_child(bubble);
+	bubble->set_speech(f.sprite, true, "pending", 2);
+	f.sprite->set_position(Vector2(380, 200));
+	f.viewport->add_child(f.sprite);
+	f.flush_layout();
+	CHECK(f.variant(bubble, SpxSayBubbleType::RightThink)->is_visible_in_tree());
+	CHECK(bubble->get_position() == Vector2(380, 180));
+	f.viewport->remove_child(f.sprite);
+	f.flush_layout();
+	CHECK_FALSE(bubble->is_visible());
+	f.viewport->add_child(f.sprite);
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker preserves legacy placement when horizontal fitting is impossible") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	auto *legacy = f.speech(false);
+	f.sprite->set_position(Vector2(100, 2));
+	// No space, less than one glyph, or an authored left edge outside the viewport.
+	for (int offset : { 376, 373, -110 }) {
+		for (auto *panel : { bubble, legacy }) {
+			f.variant(panel, SpxSayBubbleType::LeftSay)->set_position(Vector2(offset, -40));
+			panel->set_speech(f.sprite, false, "Wide", f.next_speech_sequence());
+		}
+		f.flush_layout();
+		f.check_same(bubble, legacy);
+		CHECK(bubble->get_position() == Vector2(100, -18));
 	}
-	CHECK(f.sprite->get_transform() == before);
-	CHECK(f.sprite->get_velocity() == Vector2(17, -3));
+}
+
+TEST_CASE("[SceneTree][SPX] Speaker fits two lines at the fixed anchor by splitting words") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	Label *label = f.label(bubble, SpxSayBubbleType::LeftSay);
+	const String word = "MMMMMMMM";
+	const real_t width = label->get_theme_font("font")->get_string_size(
+			word, HORIZONTAL_ALIGNMENT_LEFT, -1, label->get_theme_font_size("font_size")).x;
+	bubble->set_ideal_text_width(Math::ceil(width));
+	// Two words cannot share a line, but three words can fit in two split lines.
+	bubble->set_max_auto_expand_width(width * 1.75);
+	const int line_height = label->get_theme_font("font")->get_height(label->get_theme_font_size("font_size"));
+	const int anchor_y = 4 + 2 * (line_height + 1) + label->get_theme_constant("line_spacing") + 2;
+	f.sprite->set_position(Vector2(100, anchor_y + 20));
+	bubble->set_speech(f.sprite, false, word + " " + word + " " + word, 1);
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(100, anchor_y));
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_ARBITRARY);
+	CHECK(label->get_custom_minimum_size().x > width);
+	CHECK(label->get_line_count() == 2);
+	CHECK(label->get_max_lines_visible() == -1);
 }
 
 TEST_CASE("[SceneTree][SPX] Speaker follows rendered camera and changes direction only beyond the center band") {
@@ -301,6 +534,21 @@ TEST_CASE("[SceneTree][SPX] Speaker restores an offscreen truncated baseline and
 	CHECK(adaptive->get_target_global_rect().has_area());
 }
 
+TEST_CASE("[SceneTree][SPX] Speaker can move down without widening when auto expansion is disabled") {
+	SpeakerFixture f;
+	auto *bubble = f.speech();
+	bubble->set_auto_expand_to_fit(false);
+	bubble->set_ideal_text_width(60);
+	f.sprite->set_position(Vector2(40, 85));
+	bubble->set_speech(f.sprite, false, "one two three four five six seven eight nine ten", 1);
+	f.flush_layout();
+	Label *label = f.label(bubble, SpxSayBubbleType::LeftSay);
+	CHECK(label->get_custom_minimum_size().x == 60);
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(bubble->get_position().y > 65);
+	CHECK(f.viewport->get_visible_rect().encloses(bubble->get_target_global_rect()));
+}
+
 TEST_CASE("[SceneTree][SPX] Adaptive speaker expands before moving and restores the original origin") {
 	SpeakerFixture f;
 	auto *bubble = f.speech();
@@ -335,11 +583,77 @@ TEST_CASE("[SceneTree][SPX] Adaptive speaker expands before moving and restores 
 	}
 }
 
+TEST_CASE("[SceneTree][SPX] Playground speech uses the smallest width that fits after moving down") {
+	SpeakerFixture f;
+	f.viewport->set_size(Size2i(640, 480));
+	f.scene.engine->get_platform()->set_stage_metrics(Vector2(640, 480), 1);
+	f.sprite->set_position(Vector2(160, 2));
+	auto *bubble = f.speech();
+	bool think = false;
+	String text;
+	SUBCASE("Say") {
+		text =
+			"This deliberately oversized message exercises truncation and recovery. It contains enough words to "
+			"need many visual lines when the bubble is narrow. Move the actor near the top edge until vertical "
+			"space is severely limited, continue outside the viewport, and then return toward the center. The "
+			"bubble should use arbitrary wrapping and an ellipsis only when the complete message cannot fit. "
+			"When enough space returns, the full text should become visible again without width flicker.";
+	}
+	SUBCASE("Think") {
+		think = true;
+		text =
+			"This long thought checks the complete fitting path. Move the thinker close to the top of the fixed "
+			"viewport, across the center line, toward both side boundaries, and finally outside the viewport. "
+			"The cloud contour, tail ellipses, wrapping, width recovery, and truncation state should remain "
+			"stable throughout the trip.";
+	}
+	Label *label = f.label(bubble, think ? SpxSayBubbleType::LeftThink : SpxSayBubbleType::LeftSay);
+	if (think) {
+		label->add_theme_font_size_override("font_size", 24);
+	}
+	bubble->set_speech(f.sprite, think, text, 1);
+	f.flush_layout();
+	const real_t width = label->get_custom_minimum_size().x;
+	CHECK(width > bubble->get_ideal_text_width());
+	CHECK(label->get_max_lines_visible() == -1);
+	CHECK(label->get_autowrap_mode() == TextServer::AUTOWRAP_WORD_SMART);
+	CHECK(bubble->get_position().x == 160);
+	CHECK(bubble->get_position().y > 0);
+	CHECK(f.viewport->get_visible_rect().encloses(bubble->get_target_global_rect()));
+	CHECK(f.sprite->get_position() == Vector2(160, 2));
+
+	bubble->set_max_auto_expand_width(width - 1);
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(160, -18));
+	bubble->set_max_auto_expand_width(0);
+	for (int y : { 2, 240, 2 }) {
+		f.sprite->set_position(Vector2(160, y));
+		f.flush_layout();
+		CHECK(label->get_custom_minimum_size().x == width);
+		CHECK(f.viewport->get_visible_rect().encloses(bubble->get_target_global_rect()));
+	}
+
+	bubble->set_auto_expand_to_fit(false);
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(160, -18));
+
+	bubble->set_auto_expand_to_fit(true);
+	bubble->set_speech(f.sprite, think, "This fits at the ideal width after moving down.", 2);
+	f.flush_layout();
+	CHECK(label->get_custom_minimum_size().x == bubble->get_ideal_text_width());
+	CHECK(bubble->get_position().y > 0);
+	CHECK(f.viewport->get_visible_rect().encloses(bubble->get_target_global_rect()));
+	f.sprite->set_position(Vector2(160, 240));
+	f.flush_layout();
+	CHECK(bubble->get_position() == Vector2(160, 220));
+	CHECK(label->get_custom_minimum_size().x <= bubble->get_ideal_text_width());
+}
+
 TEST_CASE("[SceneTree][SPX] Adaptive speaker gates on pre-offset center and preserves legacy fallback") {
 	SpeakerFixture f;
 	auto *adaptive = f.speech();
 	auto *legacy = f.speech(false);
-	f.sprite->set_speech_offsets(Vector2(0, 10), Vector2(0, -30));
+	f.sprite->set_trigger_rect(Vector2(0, -10), Size2(10, 80));
 	for (auto *bubble : { adaptive, legacy }) {
 		bubble->set_speech(f.sprite, false, "hello\nthere", 1);
 	}

@@ -50,7 +50,6 @@ type SpriteSyncData struct {
 }
 
 type SpriteSyncBuffer struct {
-	speech     []float32
 	data       []SpriteSyncData
 	deleteIDs  []int64
 	serialized []float32
@@ -101,15 +100,6 @@ func (b *SpriteSyncBuffer) AddTransform(id int64, transform SpriteTransform) {
 	})
 }
 
-// AddSpeechOffsets appends two SPX world-axis offsets relative to the body.
-// A sparse suffix leaves all non-speaking transform records unchanged.
-func (b *SpriteSyncBuffer) AddSpeechOffsets(id int64, center, anchor mathf.Vec2) {
-	for field, value := range [...]float64{center.X, center.Y, anchor.X, anchor.Y} {
-		validateTransformField(id, field%2, value)
-	}
-	b.speech = append(b.speech, encodeLegacyBatchObjectID(id), float32(center.X), float32(center.Y), float32(anchor.X), float32(anchor.Y))
-}
-
 func (b *SpriteSyncBuffer) AddDelete(id int64) {
 	b.deleteIDs = append(b.deleteIDs, id)
 }
@@ -121,25 +111,20 @@ func (b *SpriteSyncBuffer) UpdateCount() int {
 func (b *SpriteSyncBuffer) Clear() {
 	b.data = b.data[:0]
 	b.deleteIDs = b.deleteIDs[:0]
-	b.speech = b.speech[:0]
 }
 
 // Serialize encodes [updateCount, deleteCount, updates..., deleteIDs...] for FFI.
 // Each update contains [id, x, y, rotation, scaleX, scaleY, offsetX, offsetY, visible].
-// Optional suffix: [speakerCount, (id, centerX, centerY, anchorX, anchorY)...].
 // Panics on negative or inexact float32 IDs, or non-finite float32 transforms.
 func (b *SpriteSyncBuffer) Serialize() []float32 {
 	updateCount := len(b.data)
 	deleteCount := len(b.deleteIDs)
 
-	if updateCount == 0 && deleteCount == 0 && len(b.speech) == 0 {
+	if updateCount == 0 && deleteCount == 0 {
 		return nil
 	}
 
 	totalSize := 2 + updateCount*SyncFieldsPerSprite + deleteCount
-	if len(b.speech) > 0 {
-		totalSize += 1 + len(b.speech)
-	}
 	b.serialized = ensureFloat32BufferSize(b.serialized, totalSize)
 	result := b.serialized
 
@@ -162,11 +147,6 @@ func (b *SpriteSyncBuffer) Serialize() []float32 {
 	for _, id := range b.deleteIDs {
 		result[idx] = encodeLegacyBatchObjectID(id)
 		idx++
-	}
-
-	if len(b.speech) > 0 {
-		result[idx] = float32(len(b.speech) / 5)
-		copy(result[idx+1:], b.speech)
 	}
 
 	// The returned view is backed by reusable scratch storage and remains valid

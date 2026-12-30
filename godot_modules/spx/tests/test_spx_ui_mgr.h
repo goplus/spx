@@ -122,22 +122,24 @@ TEST_CASE("[SceneTree][SPX] UI manager configures a say bubble through its root 
 	REQUIRE(sprite != nullptr);
 	scene.engine->get_platform()->set_stage_metrics(Vector2(960, 720), 4);
 	sprites->set_trigger_rect(speaker, Vector2(-2, 3), Size2(8, 12));
-	const float references[] = { 0, 0, 1, float(speaker), -2, 3, -2, 9 };
-	sprites->batch_update_transforms(references, 8);
-	CHECK(sprite->get_speech_center() == Vector2(-2, -3));
-	CHECK(sprite->get_speech_anchor() == Vector2(-2, -9));
 	REQUIRE(sprite->get_trigger() != nullptr);
 	const Transform2D trigger_transform = sprite->get_trigger()->get_transform();
 	const Ref<Shape2D> shape = sprite->get_trigger()->get_shape();
 	ui->set_say_bubble_text(id, speaker, 1, "  exact text  ", 1);
+	CHECK(bubble->get_position().is_equal_approx(sprite->get_canvas_transform().xform(Vector2(-2, -9))));
 	CHECK(bubble->get_scale().is_equal_approx(Vector2(0.5, 0.5)));
 	CHECK(sprite->get_trigger()->get_shape() == shape);
 	CHECK(sprite->get_trigger()->get_transform() == trigger_transform);
 	CHECK(bubble->is_fit_text_to_viewport());
 	CHECK(label->get_text() == "  exact text  ");
 
+	scene.engine->get_platform()->set_stage_metrics(Vector2(0, 720), 0);
+	ui->set_say_bubble_text(id, speaker, 1, "  exact text  ", 2);
+	CHECK(bubble->get_scale().is_equal_approx(Vector2(1, 1)));
 	const GdObj non_bubble = ui->create_label("", "unchanged");
 	ERR_PRINT_OFF;
+	bubble->set_speech(nullptr, false, "ignored", 3);
+	ui->set_say_bubble_text(id, NULL_OBJECT_ID, 2, "ignored", 3);
 	ui->set_say_bubble_text(NULL_OBJECT_ID, speaker, 1, "ignored", 2);
 	ui->set_say_bubble_text(id, speaker, -1, "ignored", 3);
 	ui->set_say_bubble_text(id, speaker, 4, "ignored", 4);

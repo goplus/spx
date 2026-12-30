@@ -168,10 +168,6 @@ func (uiRenderCamera) GetCameraPosition() mathf.Vec2 {
 
 func (uiRenderCamera) GetCameraZoom() mathf.Vec2 { return mathf.NewVec2(2, 2) }
 
-func (uiRenderCamera) GetGlobalCameraRect() mathf.Rect2 {
-	return mathf.NewRect2(-230, -200, 480, 360)
-}
-
 func assertVec2Near(t *testing.T, name string, got, want mathf.Vec2) {
 	t.Helper()
 	const epsilon = 1e-9

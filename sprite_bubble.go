@@ -150,19 +150,6 @@ func (p *SpriteImpl) newBubbleBase() bubbleBase {
 	return bubbleBase{sprite: p, isDirty: true}
 }
 
-// speechOffsets uses the original bubble geometry with the body at (0,0).
-// Rotation, flips, pivot and size are already included. Godot adds the live
-// body position to both SPX points, including motion driven by physics.
-func (p *SpriteImpl) speechOffsets() (center, anchor mathf.Vec2) {
-	if !p.hasCostume() {
-		return
-	}
-	_, height := p.adjustPositionAndGetDimensions(&center.X, &center.Y)
-	anchor = center
-	anchor.Y += height / 2
-	return
-}
-
 func (p *SpriteImpl) bubbleBounds() *mathf.Rect2 {
 	if !p.hasCostume() {
 		return nil

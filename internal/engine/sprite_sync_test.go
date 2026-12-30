@@ -354,25 +354,3 @@ func (s *transformBatchSpy) BatchUpdateTransforms(data []float32) {
 func (s *positionQuerySpy) BatchRetrievePositions(ids []int64, out []float32) bool {
 	return s.query(ids, out)
 }
-
-func TestSpeechOffsetsSerializeAfterTransformsAndDeletes(t *testing.T) {
-	b := NewSpriteSyncBuffer(2)
-	b.AddTransform(7, SpriteTransform{Position: mathf.NewVec2(50, 60), Scale: mathf.NewVec2(1, 1), Visible: true})
-	b.AddDelete(8)
-	b.AddSpeechOffsets(7, mathf.NewVec2(-3, 4), mathf.NewVec2(-3, 11))
-	b.AddSpeechOffsets(9, mathf.NewVec2(1, 2), mathf.NewVec2(1, 5))
-	want := []float32{1, 1, 7, 50, 60, 0, 1, 1, 0, 0, 1, 8, 2, 7, -3, 4, -3, 11, 9, 1, 2, 1, 5}
-	if got := b.Serialize(); !slices.Equal(got, want) {
-		t.Fatalf("packet %v, want %v", got, want)
-	}
-	b.Clear()
-	if len(b.Serialize()) != 0 {
-		t.Fatal("speech suffix leaked to next frame")
-	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("accepted invalid speech offset")
-		}
-	}()
-	b.AddSpeechOffsets(7, mathf.Vec2{}, mathf.NewVec2(1, math.Inf(1)))
-}

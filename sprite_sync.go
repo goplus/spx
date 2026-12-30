@@ -557,10 +557,7 @@ func (s *proxyQueue) collectProxyChanges(items []Shape, buffer *engine.SpriteSyn
 		}
 	}
 	for _, item := range items {
-		switch sprite := item.(type) {
-		case *textBubble:
-			sprite.collectSpeechOffsets(buffer)
-		case *SpriteImpl:
+		if sprite, ok := item.(*SpriteImpl); ok {
 			if update := sprite.collectProxyUpdate(buffer); update.sprite != nil {
 				batch.changes = append(batch.changes, update)
 			}

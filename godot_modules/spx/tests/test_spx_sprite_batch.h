@@ -325,21 +325,6 @@ TEST_CASE("[SceneTree][SPX] Transform batch uses destroy-wins semantics") {
 	ERR_PRINT_ON
 	CHECK_EQ(sprite->get_position(), Vector2(3, 4));
 
-	// Optional speech references share the transform batch's atomic validation.
-	float speech[] = { 1, 0, 7, 50, 60, 0, 1, 1, 0, 0, 1, 1, 7, -3, 4, -3, std::numeric_limits<float>::quiet_NaN() };
-	ERR_PRINT_OFF
-	manager.batch_update_transforms(speech, 17);
-	manager.batch_update_transforms(speech, 16);
-	ERR_PRINT_ON
-	CHECK_EQ(sprite->get_position(), Vector2(3, 4));
-	speech[16] = 11;
-	manager.batch_update_transforms(speech, 17);
-	CHECK_EQ(sprite->get_position(), Vector2(50, -60));
-	CHECK_EQ(sprite->get_speech_center(), Vector2(47, -64));
-	CHECK_EQ(sprite->get_speech_anchor(), Vector2(47, -71));
-	sprite->set_position(Vector2(3, 4));
-	CHECK_EQ(sprite->get_speech_anchor(), Vector2(0, -7));
-
 	// Header: one update and two duplicate deletes. The update would move the
 	// sprite if it were applied before deletion.
 	const float transform_batch[] = {

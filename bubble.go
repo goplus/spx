@@ -65,10 +65,7 @@ type textBubble struct {
 	speechSequence int64
 	panel          *ui.UiSay
 
-	speaker                    engine.Object
-	observedSpriteVersion      uint64
-	centerOffset, anchorOffset mathf.Vec2
-	offsetsPending             bool
+	speaker engine.Object
 }
 
 type quoteBubble struct {
@@ -316,25 +313,6 @@ func (p *textBubble) flushPendingRemoval(frame int64) {
 	p.sprite.bubble().flushPendingTextRemoval(p, frame)
 }
 
-// Collect after costume/trigger preparation and before the single transform
-// batch is sent. Pure translations change neither world-axis offset.
-func (p *textBubble) collectSpeechOffsets(buffer *engine.SpriteSyncBuffer) {
-	sprite := p.sprite
-	if p.panel == nil || !sprite.Visible() || sprite.runtimeState.proxy == nil {
-		return
-	}
-	id := sprite.proxyID()
-	if p.speaker != id || p.observedSpriteVersion != sprite.spriteState.visualVersion {
-		center, anchor := sprite.speechOffsets()
-		p.offsetsPending = p.offsetsPending || p.speaker != id || center != p.centerOffset || anchor != p.anchorOffset
-		p.centerOffset, p.anchorOffset = center, anchor
-		p.observedSpriteVersion = sprite.spriteState.visualVersion
-	}
-	if p.offsetsPending {
-		buffer.AddSpeechOffsets(id, p.centerOffset, p.anchorOffset)
-	}
-}
-
 func (p *textBubble) onUpdate() {
 	if !p.sprite.Visible() {
 		return
@@ -346,8 +324,6 @@ func (p *textBubble) onUpdate() {
 	if p.sprite.runtimeState.proxy == nil {
 		return
 	}
-	// This phase only runs after successful transform submission.
-	p.offsetsPending = false
 	speaker := p.sprite.proxyID()
 	if !p.isDirty && p.speaker == speaker {
 		return

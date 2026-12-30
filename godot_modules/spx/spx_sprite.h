@@ -157,13 +157,6 @@ public:
 
 	// Rendering
 	void set_render_offset(GdVec2 p_render_offset);
-	// Both offsets are already in world axes. Only translation follows the body.
-	void set_speech_offsets(Vector2 p_center, Vector2 p_anchor) {
-		speech_center_offset = p_center;
-		speech_anchor_offset = p_anchor;
-	}
-	Vector2 get_speech_center() const { return get_global_position() + speech_center_offset; }
-	Vector2 get_speech_anchor() const { return get_global_position() + speech_anchor_offset; }
 	GdVec2 get_render_offset() const { return render_offset; }
 	void set_render_scale(GdVec2 p_scale);
 	GdVec2 get_render_scale();
@@ -355,8 +348,6 @@ private:
 	// State
 	GdObj gid = 0;
 	Vector2 render_offset;
-	Vector2 speech_center_offset;
-	Vector2 speech_anchor_offset;
 
 	PhysicsMode physics_mode = NO_PHYSICS;
 	bool use_gravity = true;
