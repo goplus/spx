@@ -24,18 +24,8 @@ import (
 	"github.com/goplus/spx/v4/internal/engine"
 )
 
-var (
-	baseScreenWidth  int
-	baseScreenHeight int
-)
-
 type UiNode struct {
 	engine.UiNode
-}
-
-func SetBaseScreenSize(width, height int) {
-	baseScreenWidth = width
-	baseScreenHeight = height
 }
 
 // ViewToUI converts centered view coordinates to UI coordinates.

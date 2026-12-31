@@ -106,42 +106,12 @@ func TestUiSayDelegatesVariantSelectionToGodot(t *testing.T) {
 		t.Fatalf("UiSay bound %d child nodes, want none", len(mgr.bindings))
 	}
 
-	for _, test := range []struct {
-		name       string
-		left       bool
-		style      int
-		bubbleType int64
-	}{
-		{"left say", true, StyleSay, 0},
-		{"right say", false, StyleSay, 1},
-		{"left think", true, StyleThink, 2},
-		{"right think", false, StyleThink, 3},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			mgr.calls = nil
-			placement := SayBubblePlacement{
-				position: mathf.NewVec2(5, 7), renderScale: mathf.NewVec2(2, 3),
-				isLeft: test.left,
-			}
-			panel.UpdatePlacement(placement)
-			wantCalls := []string{"scale", "position"}
-			if !slices.Equal(mgr.calls, wantCalls) {
-				t.Fatalf("placement calls = %v, want %v", mgr.calls, wantCalls)
-			}
-
-			mgr.calls = nil
-			panel.UpdateContent("first\nsecond", test.style, placement.TailOnLeft(), 42)
-			wantCalls = []string{fmt.Sprintf("bubble:%d", test.bubbleType)}
-			if !slices.Equal(mgr.calls, wantCalls) {
-				t.Fatalf("content calls = %v, want %v", mgr.calls, wantCalls)
-			}
-			if mgr.text[panel.GetId()] != "first\nsecond" || mgr.bubbleTypes[panel.GetId()] != test.bubbleType {
-				t.Fatal("render did not pass the selected type and original text to Godot")
-			}
-			if got := mgr.positions[panel.GetId()]; got != mathf.NewVec2(240, 146) {
-				t.Fatalf("position = %v, want (240, 146)", got)
-			}
-		})
+	for _, style := range []int{StyleSay, StyleThink} {
+		mgr.calls = nil
+		panel.UpdateContent(76, "first\nsecond", style, 42)
+		if !slices.Equal(mgr.calls, []string{fmt.Sprintf("bubble:%d", style)}) || mgr.speaker != 76 || mgr.text[panel.GetId()] != "first\nsecond" {
+			t.Fatal("expected only speaker and speech content")
+		}
 	}
 }
 
@@ -310,9 +280,9 @@ func (m *uiLifecycleMgr) SetTextMaxWidth(id gdx.Object, text string, maxWidth fl
 	return m.uiRenderSpy.SetTextMaxWidth(id, text, maxWidth)
 }
 
-func (m *uiLifecycleMgr) SetSayBubbleText(id gdx.Object, bubbleType int64, text string, speechSequence int64) {
+func (m *uiLifecycleMgr) SetSayBubbleText(id, speaker gdx.Object, bubbleType int64, text string, speechSequence int64) {
 	m.calls = append(m.calls, fmt.Sprintf("bubble:%d", bubbleType))
-	m.uiRenderSpy.SetSayBubbleText(id, bubbleType, text, speechSequence)
+	m.uiRenderSpy.SetSayBubbleText(id, speaker, bubbleType, text, speechSequence)
 }
 
 func (uiLifecyclePlatform) IsMainThread() bool { return true }

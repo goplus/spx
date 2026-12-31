@@ -19,10 +19,6 @@ package ui
 import "github.com/goplus/spx/v4/internal/engine"
 
 const (
-	thinkScale = 0.8
-)
-
-const (
 	StyleSay   = 1
 	StyleThink = 2
 )
@@ -37,31 +33,7 @@ func NewUiSay() *UiSay {
 	return engine.NewUiNode[UiSay]()
 }
 
-// UpdatePlacement passes only the anchor and scale to Godot.
-func (s *UiSay) UpdatePlacement(placement SayBubblePlacement) {
-	engine.Managers().UiMgr.SetScale(s.GetId(), placement.renderScale)
-	engine.Managers().UiMgr.SetPosition(s.GetId(), ViewToUI(placement.position))
-}
-
-// UpdateContent passes a new speech event to Godot. SpxSayBubble owns text
-// measurement, wrapping, sizing, and overlap promotion.
-func (s *UiSay) UpdateContent(message string, style int, tailOnLeft bool, speechSequence int64) {
-	engine.Managers().UiMgr.SetSayBubbleText(
-		s.GetId(),
-		sayBubbleType(style, tailOnLeft),
-		message,
-		speechSequence,
-	)
-}
-
-// sayBubbleType maps the Go placement decision to SpxSayBubbleType.
-func sayBubbleType(style int, tailOnLeft bool) int64 {
-	var bubbleType int64
-	if !tailOnLeft {
-		bubbleType++
-	}
-	if style == StyleThink {
-		bubbleType += 2
-	}
-	return bubbleType
+// UpdateContent binds the speaker and delivers one speech event.
+func (s *UiSay) UpdateContent(speaker engine.Object, message string, style int, speechSequence int64) {
+	engine.Managers().UiMgr.SetSayBubbleText(s.GetId(), speaker, int64(style), message, speechSequence)
 }

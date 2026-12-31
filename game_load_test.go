@@ -136,7 +136,8 @@ func (*gameTestPlatformMgr) SetWindowFullscreen(bool) {}
 
 func (*gameTestPlatformMgr) SetMaxFps(int64) {}
 
-func (*gameTestPlatformMgr) SetStretch(bool, int64, int64) {}
+func (*gameTestPlatformMgr) SetStageMetrics(mathf.Vec2, float64) {}
+func (*gameTestPlatformMgr) SetStretch(bool, int64, int64)       {}
 
 func (*gameTestPlatformMgr) SetDebugMode(bool) {}
 

@@ -168,6 +168,7 @@ type IPhysicsMgr interface {
 }
 
 type IPlatformMgr interface {
+	SetStageMetrics(logical_size Vec2, window_scale float64)
 	SetStretch(enabled bool, content_width int64, content_height int64)
 	SetWindowPosition(pos Vec2)
 	GetWindowPosition() Vec2
@@ -397,7 +398,7 @@ type IUiMgr interface {
 	GetType(obj Object) int64
 	SetText(obj Object, text string)
 	SetTextMaxWidth(obj Object, text string, max_width float64) float64
-	SetSayBubbleText(obj Object, bubble_type int64, text string, speech_sequence int64)
+	SetSayBubbleText(obj Object, speaker Object, style int64, text string, speech_sequence int64)
 	SetListItems(obj Object, label string, items Array, color Color)
 	SetListState(obj Object, label string, items Array, color Color, editable bool)
 	TakeListOperations(obj Object, finish_edit bool) string

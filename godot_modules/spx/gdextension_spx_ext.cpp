@@ -444,6 +444,10 @@ static void gdextension_spx_physics_raycast_with_details(GdVec2 from, GdVec2 to,
 	*ret_val = physicsMgr->raycast_with_details(from, to, ignore_sprites, collision_mask, collide_with_areas, collide_with_bodies);
 }
 
+static void gdextension_spx_platform_set_stage_metrics(GdVec2 logical_size, GdFloat window_scale) {
+	platformMgr->set_stage_metrics(logical_size, window_scale);
+}
+
 static void gdextension_spx_platform_set_stretch(GdBool enabled, GdInt content_width, GdInt content_height) {
 	platformMgr->set_stretch(enabled, content_width, content_height);
 }
@@ -1288,8 +1292,8 @@ static void gdextension_spx_ui_set_text_max_width(GdObj obj, GdString text, GdFl
 	*ret_val = uiMgr->set_text_max_width(obj, text, max_width);
 }
 
-static void gdextension_spx_ui_set_say_bubble_text(GdObj obj, GdInt bubble_type, GdString text, GdInt speech_sequence) {
-	uiMgr->set_say_bubble_text(obj, bubble_type, text, speech_sequence);
+static void gdextension_spx_ui_set_say_bubble_text(GdObj obj, GdObj speaker, GdInt style, GdString text, GdInt speech_sequence) {
+	uiMgr->set_say_bubble_text(obj, speaker, style, text, speech_sequence);
 }
 
 static void gdextension_spx_ui_set_list_items(GdObj obj, GdString label, GdArray items, GdColor color) {
@@ -1543,6 +1547,7 @@ void gdextension_spx_setup_interface() {
 	REGISTER_SPX_INTERFACE_FUNC(spx_physics_check_collision_rect);
 	REGISTER_SPX_INTERFACE_FUNC(spx_physics_check_collision_circle);
 	REGISTER_SPX_INTERFACE_FUNC(spx_physics_raycast_with_details);
+	REGISTER_SPX_INTERFACE_FUNC(spx_platform_set_stage_metrics);
 	REGISTER_SPX_INTERFACE_FUNC(spx_platform_set_stretch);
 	REGISTER_SPX_INTERFACE_FUNC(spx_platform_set_window_position);
 	REGISTER_SPX_INTERFACE_FUNC(spx_platform_get_window_position);

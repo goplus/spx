@@ -147,6 +147,7 @@ type GDExtensionSpxPhysicsGetGlobalAirDrag C.GDExtensionSpxPhysicsGetGlobalAirDr
 type GDExtensionSpxPhysicsCheckCollisionRect C.GDExtensionSpxPhysicsCheckCollisionRect
 type GDExtensionSpxPhysicsCheckCollisionCircle C.GDExtensionSpxPhysicsCheckCollisionCircle
 type GDExtensionSpxPhysicsRaycastWithDetails C.GDExtensionSpxPhysicsRaycastWithDetails
+type GDExtensionSpxPlatformSetStageMetrics C.GDExtensionSpxPlatformSetStageMetrics
 type GDExtensionSpxPlatformSetStretch C.GDExtensionSpxPlatformSetStretch
 type GDExtensionSpxPlatformSetWindowPosition C.GDExtensionSpxPlatformSetWindowPosition
 type GDExtensionSpxPlatformGetWindowPosition C.GDExtensionSpxPlatformGetWindowPosition
@@ -1346,6 +1347,17 @@ func CallPhysicsRaycastWithDetails(
 	C.cgo_callfn_GDExtensionSpxPhysicsRaycastWithDetails(arg0, arg1, arg2, arg3, arg4, arg5, arg6, &ret_val)
 
 	return GdArray(ret_val)
+}
+func CallPlatformSetStageMetrics(
+	logical_size GdVec2,
+	window_scale GdFloat,
+) {
+	arg0 := (C.GDExtensionSpxPlatformSetStageMetrics)(api.SpxPlatformSetStageMetrics)
+	arg1 := (C.GdVec2)(logical_size)
+	arg2 := (C.GdFloat)(window_scale)
+
+	C.cgo_callfn_GDExtensionSpxPlatformSetStageMetrics(arg0, arg1, arg2)
+
 }
 func CallPlatformSetStretch(
 	enabled GdBool,
@@ -3606,17 +3618,19 @@ func CallUiSetTextMaxWidth(
 }
 func CallUiSetSayBubbleText(
 	obj GdObj,
-	bubble_type GdInt,
+	speaker GdObj,
+	style GdInt,
 	text GdString,
 	speech_sequence GdInt,
 ) {
 	arg0 := (C.GDExtensionSpxUiSetSayBubbleText)(api.SpxUiSetSayBubbleText)
 	arg1 := (C.GdObj)(obj)
-	arg2 := (C.GdInt)(bubble_type)
-	arg3 := (C.GdString)(text)
-	arg4 := (C.GdInt)(speech_sequence)
+	arg2 := (C.GdObj)(speaker)
+	arg3 := (C.GdInt)(style)
+	arg4 := (C.GdString)(text)
+	arg5 := (C.GdInt)(speech_sequence)
 
-	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleText(arg0, arg1, arg2, arg3, arg4)
+	C.cgo_callfn_GDExtensionSpxUiSetSayBubbleText(arg0, arg1, arg2, arg3, arg4, arg5)
 
 }
 func CallUiSetListItems(

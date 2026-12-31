@@ -614,6 +614,11 @@ func (p *physicsMgr) RaycastWithDetails(from Vec2, to Vec2, ignore_sprites Array
 	retValue := CallPhysicsRaycastWithDetails(arg0, arg1, arg2, arg3, arg4, arg5)
 	return ToArray(retValue)
 }
+func (p *platformMgr) SetStageMetrics(logical_size Vec2, window_scale float64) {
+	arg0 := ToGdVec2(logical_size)
+	arg1 := ToGdFloat(window_scale)
+	CallPlatformSetStageMetrics(arg0, arg1)
+}
 func (p *platformMgr) SetStretch(enabled bool, content_width int64, content_height int64) {
 	arg0 := ToGdBool(enabled)
 	arg1 := ToGdInt(content_width)
@@ -1931,14 +1936,15 @@ func (u *uiMgr) SetTextMaxWidth(obj Object, text string, max_width float64) floa
 	retValue := CallUiSetTextMaxWidth(arg0, arg1, arg2)
 	return ToFloat64(retValue)
 }
-func (u *uiMgr) SetSayBubbleText(obj Object, bubble_type int64, text string, speech_sequence int64) {
+func (u *uiMgr) SetSayBubbleText(obj Object, speaker Object, style int64, text string, speech_sequence int64) {
 	arg0 := ToGdObj(obj)
-	arg1 := ToGdInt(bubble_type)
-	arg2Str := C.CString(text)
-	arg2 := (GdString)(arg2Str)
-	defer C.free(unsafe.Pointer(arg2Str))
-	arg3 := ToGdInt(speech_sequence)
-	CallUiSetSayBubbleText(arg0, arg1, arg2, arg3)
+	arg1 := ToGdObj(speaker)
+	arg2 := ToGdInt(style)
+	arg3Str := C.CString(text)
+	arg3 := (GdString)(arg3Str)
+	defer C.free(unsafe.Pointer(arg3Str))
+	arg4 := ToGdInt(speech_sequence)
+	CallUiSetSayBubbleText(arg0, arg1, arg2, arg3, arg4)
 }
 func (u *uiMgr) SetListItems(obj Object, label string, items Array, color Color) {
 	arg0 := ToGdObj(obj)

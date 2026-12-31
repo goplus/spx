@@ -147,7 +147,7 @@ func (p *SpriteImpl) stopQuoteBubble() {
 }
 
 func (p *SpriteImpl) newBubbleBase() bubbleBase {
-	return bubbleBase{sprite: p, camera: p.g.camera, isDirty: true}
+	return bubbleBase{sprite: p, isDirty: true}
 }
 
 func (p *SpriteImpl) bubbleBounds() *mathf.Rect2 {

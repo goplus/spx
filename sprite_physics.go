@@ -175,6 +175,9 @@ func (p *SpriteImpl) SetColliderShape(isTrigger bool, shapeType ColliderShapeTyp
 	if err := cfg.setShape(shapeType, params); err != nil {
 		return err
 	}
+	if isTrigger {
+		p.markVisualDirty()
+	}
 	if proxy := p.runtimeState.proxy; proxy != nil {
 		cfg.applyShape(proxy, isTrigger, p)
 	}
@@ -189,6 +192,9 @@ func (p *SpriteImpl) ColliderShape(isTrigger bool) (ColliderShapeType, []float64
 func (p *SpriteImpl) SetColliderPivot(isTrigger bool, offsetX, offsetY float64) {
 	cfg := p.physics().colliderConfig(isTrigger)
 	cfg.Pivot = mathf.NewVec2(offsetX, offsetY)
+	if isTrigger {
+		p.markVisualDirty()
+	}
 	if proxy := p.runtimeState.proxy; proxy != nil {
 		cfg.syncShape(proxy, isTrigger, p)
 	}

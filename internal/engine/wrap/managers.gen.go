@@ -684,6 +684,12 @@ func (p *PhysicsMgrImpl) RaycastWithDetails(from Vec2, to Vec2, ignore_sprites g
 }
 
 // IPlatformMgr
+func (p *PlatformMgrImpl) SetStageMetrics(logical_size Vec2, window_scale float64) {
+	binding := p.resolve()
+	CallInMainThread(func() {
+		binding.target().SetStageMetrics(logical_size, window_scale)
+	})
+}
 func (p *PlatformMgrImpl) SetStretch(enabled bool, content_width int64, content_height int64) {
 	binding := p.resolve()
 	CallInMainThread(func() {
@@ -1960,10 +1966,10 @@ func (u *UiMgrImpl) SetTextMaxWidth(obj gdx.Object, text string, max_width float
 		return binding.target().SetTextMaxWidth(obj, text, max_width)
 	})
 }
-func (u *UiMgrImpl) SetSayBubbleText(obj gdx.Object, bubble_type int64, text string, speech_sequence int64) {
+func (u *UiMgrImpl) SetSayBubbleText(obj gdx.Object, speaker gdx.Object, style int64, text string, speech_sequence int64) {
 	binding := u.resolve()
 	CallInMainThread(func() {
-		binding.target().SetSayBubbleText(obj, bubble_type, text, speech_sequence)
+		binding.target().SetSayBubbleText(obj, speaker, style, text, speech_sequence)
 	})
 }
 func (u *UiMgrImpl) SetListItems(obj gdx.Object, label string, items gdx.Array, color Color) {

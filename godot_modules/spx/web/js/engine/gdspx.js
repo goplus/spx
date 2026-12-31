@@ -870,6 +870,16 @@ gdspx_physics_raycast_with_details(from,to,ignore_sprites,collision_mask_low,col
 		if (_resultPtr) FreeGdArray(_resultPtr);
 	}
 }
+gdspx_platform_set_stage_metrics(logical_size,window_scale) {
+	var _call = Module['_gdspx_platform_set_stage_metrics'];
+	var _arg0;
+	try {
+		_arg0 = ToGdVec2(logical_size);
+		_call(_arg0, window_scale);
+	} finally {
+		if (_arg0) FreeGdVec2(_arg0);
+	}
+}
 gdspx_platform_set_stretch(enabled,content_width_low,content_width_high,content_height_low,content_height_high) {
 	var _call = Module['_gdspx_platform_set_stretch'];
 	_call(enabled ? 1 : 0, GdInt64FromParts(content_width_low, content_width_high), GdInt64FromParts(content_height_low, content_height_high));
@@ -3022,14 +3032,14 @@ gdspx_ui_set_text_max_width(obj_low,obj_high,text,max_width) {
 		if (_resultPtr) FreeGdFloat(_resultPtr);
 	}
 }
-gdspx_ui_set_say_bubble_text(obj_low,obj_high,bubble_type_low,bubble_type_high,text,speech_sequence_low,speech_sequence_high) {
+gdspx_ui_set_say_bubble_text(obj_low,obj_high,speaker_low,speaker_high,style_low,style_high,text,speech_sequence_low,speech_sequence_high) {
 	var _call = Module['_gdspx_ui_set_say_bubble_text'];
-	var _arg2;
+	var _arg3;
 	try {
-		_arg2 = ToGdString(text);
-		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(bubble_type_low, bubble_type_high), _arg2, GdInt64FromParts(speech_sequence_low, speech_sequence_high));
+		_arg3 = ToGdString(text);
+		_call(GdInt64FromParts(obj_low, obj_high), GdInt64FromParts(speaker_low, speaker_high), GdInt64FromParts(style_low, style_high), _arg3, GdInt64FromParts(speech_sequence_low, speech_sequence_high));
 	} finally {
-		if (_arg2) FreeGdString(_arg2);
+		if (_arg3) FreeGdString(_arg3);
 	}
 }
 gdspx_ui_set_list_items(obj_low,obj_high,label,items,color) {
@@ -3490,6 +3500,7 @@ GdspxFuncs.prototype['gdspx_physics_get_global_air_drag'] = GdspxFuncs.prototype
 GdspxFuncs.prototype['gdspx_physics_check_collision_rect'] = GdspxFuncs.prototype.gdspx_physics_check_collision_rect;
 GdspxFuncs.prototype['gdspx_physics_check_collision_circle'] = GdspxFuncs.prototype.gdspx_physics_check_collision_circle;
 GdspxFuncs.prototype['gdspx_physics_raycast_with_details'] = GdspxFuncs.prototype.gdspx_physics_raycast_with_details;
+GdspxFuncs.prototype['gdspx_platform_set_stage_metrics'] = GdspxFuncs.prototype.gdspx_platform_set_stage_metrics;
 GdspxFuncs.prototype['gdspx_platform_set_stretch'] = GdspxFuncs.prototype.gdspx_platform_set_stretch;
 GdspxFuncs.prototype['gdspx_platform_set_window_position'] = GdspxFuncs.prototype.gdspx_platform_set_window_position;
 GdspxFuncs.prototype['gdspx_platform_get_window_position'] = GdspxFuncs.prototype.gdspx_platform_get_window_position;

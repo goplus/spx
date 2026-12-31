@@ -29,16 +29,22 @@
 
 #include "spx_say_bubble.h"
 #include "spx_say_bubble_overlap_manager.h"
+#include "spx_engine.h"
+#include "spx_platform_mgr.h"
+#include "spx_pixel_query.h"
+#include "spx_sprite.h"
 
 #include "scene/gui/label.h"
 #include "scene/main/scene_tree.h"
 #include "scene/main/viewport.h"
+#include "scene/resources/2d/shape_2d.h"
 #include "scene/resources/text_paragraph.h"
 
 namespace spx_say_bubble_detail
 {
 	namespace config
 	{
+		constexpr real_t DIRECTION_HYSTERESIS = 8.0;
 		constexpr real_t VIEWPORT_INSET = 4.0;
 		constexpr real_t MINIMUM_TEXT_WIDTH = 1.0;
 		constexpr real_t NORMAL_MINIMUM_TEXT_WIDTH = 30.0;
@@ -386,6 +392,7 @@ namespace spx_say_bubble_detail
 		struct BubbleLayoutResult
 		{
 			bool truncated = false;
+			bool complete = false;
 			LabelLayoutTarget label;
 			Rect2 variant_rect;
 		};
@@ -406,7 +413,7 @@ namespace spx_say_bubble_detail
 		{
 		public:
 			static bool capture(Control *p_owner, Control *p_variant, Label *p_label,
-								Context &r_context)
+								Context &r_context, const Vector2 &p_origin_delta)
 			{
 				ERR_FAIL_NULL_V(p_owner, false); // GCOVR_EXCL_BR_LINE
 				ERR_FAIL_NULL_V(p_variant, false); // GCOVR_EXCL_BR_LINE
@@ -414,7 +421,7 @@ namespace spx_say_bubble_detail
 
 				Viewport *viewport = p_owner->get_viewport();
 				if (viewport == nullptr || // GCOVR_EXCL_BR_LINE
-					!is_anchor_inside_viewport(p_owner, viewport))
+					!viewport->get_visible_rect().has_point(p_owner->get_global_transform_with_canvas().get_origin() + p_origin_delta))
 				{
 					return false;
 				}
@@ -426,6 +433,7 @@ namespace spx_say_bubble_detail
 				}
 
 				r_context.variantInViewport = p_variant->get_global_transform_with_canvas();
+				r_context.variantInViewport.set_origin(r_context.variantInViewport.get_origin() + p_origin_delta);
 				r_context.variant_rect_InViewport =
 					r_context.variantInViewport.xform(Rect2(Vector2(), p_variant->get_size()));
 
@@ -451,18 +459,6 @@ namespace spx_say_bubble_detail
 
 				const real_t center = (p_begin + p_end) * 0.5;
 				return (real_t)2.0 * MIN(center - p_bound_begin, p_bound_end - center);
-			}
-
-		private:
-			static bool is_anchor_inside_viewport(Control *p_bubble, Viewport *p_viewport)
-			{
-				ERR_FAIL_NULL_V(p_bubble, false); // GCOVR_EXCL_BR_LINE
-				ERR_FAIL_NULL_V(p_viewport, false); // GCOVR_EXCL_BR_LINE
-
-				// Resizing cannot fix overflow while preserving an offscreen anchor.
-				const Vector2 anchor_InViewport =
-					p_bubble->get_global_transform_with_canvas().xform(Vector2());
-				return p_viewport->get_visible_rect().has_point(anchor_InViewport);
 			}
 		};
 	} // namespace viewport_layout
@@ -559,6 +555,9 @@ public:
 	explicit Internal(SpxSayBubble *p_owner) : owner(p_owner) {}
 
 	void notification(int p_what);
+	void bind_speaker(SpxSprite *p_sprite, bool p_think, const String &p_text, int64_t p_sequence);
+	void refresh_placement();
+	bool adaptive_placement_enabled = true;
 	void set_label_text(SpxSayBubbleType p_type, const String &p_text,
 			int64_t p_speech_sequence);
 	int64_t get_speech_sequence() const;
@@ -589,6 +588,20 @@ private:
 	Label *get_label(SpxSayBubbleType p_type) const;
 
 	SpxSayBubble *owner = nullptr;
+	ObjectID speaker;
+	Vector2 original_origin;
+	bool center_inside = false;
+	bool tail_on_left = true;
+	bool think = false;
+	// Offscreen legacy fitting preserves the last label, even while another
+	// candidate is displayed. Keep that baseline separate from the live Label.
+	layout_state::LabelLayoutTarget legacy_label;
+	bool has_legacy_label = false;
+
+	bool read_placement(SpxSprite *p_sprite, bool p_initial);
+	SpxSayBubbleType speech_type() const;
+	void try_adaptive_layout(Control *p_variant, int p_index, const layout_engine::FitRequest &p_request,
+			const Transform2D &p_original, layout_state::BubbleLayoutResult &r_result, real_t &r_dy) const;
 	bool layout_running = false;
 	bool committing_layout = false;
 	bool fit_text_to_viewport = true;
@@ -617,6 +630,10 @@ SpxSayBubble::~SpxSayBubble() {}
 
 void SpxSayBubble::_bind_methods()
 {
+	ClassDB::bind_method(D_METHOD("set_adaptive_placement_enabled", "enabled"), &SpxSayBubble::set_adaptive_placement_enabled);
+	ClassDB::bind_method(D_METHOD("is_adaptive_placement_enabled"), &SpxSayBubble::is_adaptive_placement_enabled);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "adaptive_placement_enabled", PROPERTY_HINT_NONE),
+			"set_adaptive_placement_enabled", "is_adaptive_placement_enabled");
 	ClassDB::bind_method(D_METHOD("set_fit_text_to_viewport", "enabled"),
 						 &SpxSayBubble::set_fit_text_to_viewport);
 	ClassDB::bind_method(D_METHOD("is_fit_text_to_viewport"),
@@ -650,6 +667,142 @@ void SpxSayBubble::_bind_methods()
 				 "set_ideal_text_width", "get_ideal_text_width");
 }
 
+void SpxSayBubble::set_adaptive_placement_enabled(bool p_enabled)
+{
+	if (data->adaptive_placement_enabled != p_enabled)
+	{
+		data->adaptive_placement_enabled = p_enabled;
+		data->queue_layout();
+	}
+}
+
+bool SpxSayBubble::is_adaptive_placement_enabled() const
+{
+	return data->adaptive_placement_enabled;
+}
+
+void SpxSayBubble::set_speech(SpxSprite *p_sprite, bool p_think, const String &p_text, int64_t p_sequence)
+{
+	ERR_FAIL_NULL(p_sprite);
+	data->bind_speaker(p_sprite, p_think, p_text, p_sequence);
+}
+
+SpxSayBubbleType SpxSayBubble::Internal::speech_type() const
+{
+	if (think)
+	{
+		return tail_on_left ? SpxSayBubbleType::LeftThink : SpxSayBubbleType::RightThink;
+	}
+	return tail_on_left ? SpxSayBubbleType::LeftSay : SpxSayBubbleType::RightSay;
+}
+
+static void get_speech_geometry(SpxSprite *p_sprite, Vector2 &r_center, Vector2 &r_anchor)
+{
+	Transform2D transform;
+	Rect2 rect;
+	const Ref<Shape2D> shape = p_sprite->get_collision_shape(true, transform);
+	if (shape.is_valid())
+	{
+		rect = shape->get_rect();
+	}
+	else
+	{
+		AnimatedSprite2D *anim = p_sprite->get_anim2d();
+		const Ref<Texture2D> texture = SpxPixelQuery::frame_texture(anim);
+		if (texture.is_null())
+		{
+			// Follow the body until the first frame is available.
+			r_center = r_anchor = p_sprite->get_global_position();
+			return;
+		}
+		rect = SpxPixelQuery::local_rect(anim, texture->get_size());
+		transform = anim->get_global_transform();
+	}
+
+	r_center = transform.xform(rect.get_center());
+	// Measure local height in world units, then move along world up.
+	const real_t height = rect.size.y * transform.columns[1].length();
+	r_anchor = r_center - Vector2(0, height * 0.5);
+}
+
+bool SpxSayBubble::Internal::read_placement(SpxSprite *p_sprite, bool p_initial)
+{
+	const Transform2D canvas = p_sprite->get_canvas_transform();
+	Vector2 center, anchor;
+	get_speech_geometry(p_sprite, center, anchor);
+	const Vector2 origin = canvas.xform(anchor);
+	const Rect2 viewport = owner->get_viewport_rect();
+	const bool inside = viewport.has_point(canvas.xform(center));
+	SpxEngine *engine = SpxEngine::get_singleton();
+	const SpxPlatformMgr *platform = engine ? engine->get_platform() : nullptr;
+	const real_t window_scale = platform ? platform->get_stage_window_scale() : 1;
+	const Vector2 stage = platform ? platform->get_logical_stage_size() : Vector2(480, 360);
+	const real_t uniform = stage.x > 0 && stage.y > 0 ? MIN(stage.x / 480, stage.y / 360) : 1;
+	const Vector2 zoom(canvas.columns[0].length(), canvas.columns[1].length());
+	const Vector2 scale = zoom * (uniform / window_scale * (think ? 0.8 : 1.0));
+	const real_t x = (origin.x - viewport.get_center().x) / window_scale;
+	const bool left = p_initial ? x <= 0 : (tail_on_left ? x <= DIRECTION_HYSTERESIS : x < -DIRECTION_HYSTERESIS);
+	if (!p_initial && origin == original_origin && center_inside == inside &&
+			tail_on_left == left && owner->get_scale().is_equal_approx(scale))
+	{
+		return false;
+	}
+	original_origin = origin;
+	center_inside = inside;
+	tail_on_left = left;
+	if (!owner->get_scale().is_equal_approx(scale))
+	{
+		owner->set_scale(scale);
+	}
+	return true;
+}
+
+void SpxSayBubble::Internal::bind_speaker(SpxSprite *p_sprite, bool p_think, const String &p_text, int64_t p_sequence)
+{
+	const bool initial = speaker != p_sprite->get_instance_id();
+	const bool replacing_lost_speaker = speaker.is_valid() && !owner->is_processing_internal();
+	speaker = p_sprite->get_instance_id();
+	think = p_think;
+	// Follow Camera2D's idle smoothing before the scene's layout queue is flushed.
+	owner->set_process_priority(100);
+	owner->set_process_internal(true);
+	if (owner->is_inside_tree() && p_sprite->is_inside_tree())
+	{
+		read_placement(p_sprite, initial);
+	}
+	set_label_text(speech_type(), p_text, p_sequence);
+	if (replacing_lost_speaker)
+	{
+		owner->show();
+	}
+}
+
+void SpxSayBubble::Internal::refresh_placement()
+{
+	if (speaker.is_null() || !owner->is_inside_tree())
+	{
+		return;
+	}
+	SpxSprite *sprite = Object::cast_to<SpxSprite>(ObjectDB::get_instance(speaker));
+	if (!sprite || sprite->is_queued_for_deletion() || !sprite->is_inside_tree())
+	{
+		owner->set_process_internal(false);
+		owner->hide();
+		return;
+	}
+	if (read_placement(sprite, false))
+	{
+		if (speech_type() != current_type)
+		{
+			set_label_text(speech_type(), current_text, current_speech_sequence);
+		}
+		else
+		{
+			queue_layout();
+		}
+	}
+}
+
 void SpxSayBubble::_notification(int p_what)
 {
 	data->notification(p_what);
@@ -681,8 +834,16 @@ void SpxSayBubble::Internal::notification(int p_what)
 		connect_layout_signals();
 		queue_layout();
 		break;
+	// Single steps commit sprite transforms after idle processing, just before pausing.
+	case NOTIFICATION_PAUSED:
+	case NOTIFICATION_INTERNAL_PROCESS:
+		refresh_placement();
+		break;
 	case NOTIFICATION_TRANSFORM_CHANGED:
-		queue_layout();
+		if (speaker.is_null())
+		{
+			queue_layout();
+		}
 		break;
 	case NOTIFICATION_THEME_CHANGED:
 		text_fitter.invalidate();
@@ -906,9 +1067,15 @@ void SpxSayBubble::Internal::perform_layout()
 			? authored_label_minimum_heights[type_index]
 			: 0.0;
 
+	Transform2D original = owner->get_global_transform_with_canvas();
+	// Measure against the unadjusted origin without moving the live Control.
+	// This keeps the previous frame's correction out of both layout paths.
+	const Vector2 origin_delta = speaker.is_valid() ? original_origin - original.get_origin() : Vector2();
+	original.set_origin(original.get_origin() + origin_delta);
+	const bool adaptive = speaker.is_valid() && adaptive_placement_enabled && center_inside && fit_text_to_viewport;
 	viewport_layout::Context context;
 	if (fit_text_to_viewport &&
-		viewport_layout::Geometry::capture(owner, variant, label, context))
+		viewport_layout::Geometry::capture(owner, variant, label, context, origin_delta))
 	{
 		const real_t available_outer_width =
 			viewport_layout::Geometry::get_available_extent(
@@ -932,9 +1099,32 @@ void SpxSayBubble::Internal::perform_layout()
 	}
 
 	layout_state::BubbleLayoutResult result = text_fitter.solve(request);
+	if (speaker.is_valid())
+	{
+		if (has_legacy_label && request.preserve_layout_without_viewport && !request.has_viewport_space && fit_text_to_viewport)
+		{
+			result.label = legacy_label;
+		}
+		legacy_label = result.label;
+		has_legacy_label = true;
+	}
 	const Size2 target_size = get_target_variant_size(type_index, result.label.size);
 	result.variant_rect = resize_variant_rect(variant,
 		Rect2(variant->get_position(), variant->get_size()), target_size);
+	real_t dy = 0;
+	if (adaptive)
+	{
+		try_adaptive_layout(variant, type_index, request, original, result, dy);
+	}
+	if (speaker.is_valid())
+	{
+		const Vector2 final_origin = original_origin + Vector2(0, dy);
+		const Vector2 position = owner->get_canvas_transform().affine_inverse().xform(final_origin);
+		if (owner->get_global_position() != position)
+		{
+			owner->set_global_position(position);
+		}
+	}
 	commit_layout(variant, label, result);
 	offscreen_layout_initialization_pending = false;
 
@@ -945,6 +1135,106 @@ void SpxSayBubble::Internal::perform_layout()
 	if (!had_promotion_request)
 	{
 		overlap_manager.reconcile_layout(owner);
+	}
+}
+
+// The legacy solver already probes word wrapping and expansion. Its history
+// and result remain authoritative if no complete candidate fits.
+void SpxSayBubble::Internal::try_adaptive_layout(Control *p_variant, int p_index,
+		const layout_engine::FitRequest &p_request, const Transform2D &p_original,
+		layout_state::BubbleLayoutResult &r_result, real_t &r_dy) const
+{
+	const Rect2 viewport = owner->get_viewport_rect();
+	const Rect2 bounds = viewport.grow(-VIEWPORT_INSET);
+	const Rect2 fixed = p_original.xform(r_result.variant_rect).abs();
+	if (!bounds.has_area() || Math::is_zero_approx(p_original.determinant()))
+	{
+		return;
+	}
+	if (p_request.has_viewport_space && r_result.complete && viewport.encloses(fixed))
+	{
+		return;
+	}
+
+	const Vector2 scale = p_original.get_scale().abs();
+	const Size2 decoration = variant_decoration_sizes[p_index];
+	const real_t space = viewport_layout::Geometry::get_available_extent(
+			p_variant->get_h_grow_direction(), fixed.position.x, fixed.get_end().x,
+			bounds.position.x, bounds.get_end().x);
+	const real_t available = Math::floor(space / scale.x - decoration.x);
+	if (available < MINIMUM_TEXT_WIDTH)
+	{
+		return;
+	}
+
+	auto try_width = [&](text_layout::TextMeasurer &p_measurer, real_t p_width,
+						 TextServer::AutowrapMode p_wrap, bool p_move) {
+		const text_layout::LineMeasurement lines = p_measurer.measure(p_width);
+		if (lines.total_line_count == 0 || lines.max_line_width > p_width + CMP_EPSILON)
+		{
+			return false;
+		}
+		layout_state::BubbleLayoutResult candidate;
+		candidate.label.autowrap_mode = p_wrap;
+		candidate.label.size = Size2(p_width, MAX(p_request.authored_minimum_height, lines.full_text_height));
+		candidate.label.minimum_size = candidate.label.size;
+		candidate.variant_rect = resize_variant_rect(p_variant, r_result.variant_rect,
+				get_target_variant_size(p_index, candidate.label.size));
+		Rect2 rect = p_original.xform(candidate.variant_rect).abs();
+		real_t dy = 0;
+		if (p_move)
+		{
+			// Prefer the normal inset, but allow the entire visible height.
+			const Rect2 vertical = rect.size.y <= bounds.size.y ? bounds : viewport;
+			const real_t lo = vertical.position.y - rect.position.y;
+			const real_t hi = vertical.get_end().y - rect.get_end().y;
+			if (lo > hi)
+			{
+				return false;
+			}
+			dy = CLAMP((real_t)0, lo, hi);
+			rect.position.y += dy;
+		}
+		if (!viewport.encloses(rect))
+		{
+			return false;
+		}
+		r_result = candidate;
+		r_dy = dy;
+		return true;
+	};
+
+	const real_t ideal = text_fitter.get_ideal_text_width();
+	const real_t limit = text_fitter.get_max_auto_expand_width();
+	const real_t maximum = limit > 0 ? MIN(available, MAX(limit, ideal)) : available;
+	if (p_request.has_viewport_space && p_request.available_text_height > 0 &&
+			r_result.truncated && text_fitter.is_auto_expand_to_fit())
+	{
+		// Word wrapping may have failed at maximum width while grapheme
+		// wrapping at a wider width still allows the original origin.
+		text_layout::TextMeasurer arbitrary(p_request.label, p_request.text, TextServer::AUTOWRAP_ARBITRARY);
+		const real_t width = arbitrary.find_minimum_width(MIN(ideal, maximum), maximum, p_request.available_text_height);
+		if (width > 0 && try_width(arbitrary, width, TextServer::AUTOWRAP_ARBITRARY, false))
+		{
+			return;
+		}
+	}
+
+	text_layout::TextMeasurer words(p_request.label, p_request.text, TextServer::AUTOWRAP_WORD_SMART);
+	const real_t natural = MAX(MINIMUM_TEXT_WIDTH, Math::ceil(words.get_non_wrapped_width()));
+	const real_t preferred = MIN(available, MIN(ideal, natural));
+	if (try_width(words, preferred, TextServer::AUTOWRAP_WORD_SMART, true) ||
+			!text_fitter.is_auto_expand_to_fit() || preferred >= maximum || preferred >= natural)
+	{
+		return;
+	}
+
+	// Once the origin can move, the entire viewport height is available.
+	const real_t height = viewport.size.y / scale.y - decoration.y;
+	const real_t width = words.find_minimum_width(Math::floor(preferred) + 1, maximum, height);
+	if (width > 0)
+	{
+		try_width(words, width, TextServer::AUTOWRAP_WORD_SMART, true);
 	}
 }
 
@@ -1185,6 +1475,7 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 	{
 		result.label.minimum_size = compact_size(word_measurer, target_width, word_measurement);
 		result.truncated = false;
+		result.complete = word_measurement.max_line_width <= target_width + CMP_EPSILON;
 	}
 	else
 	{
@@ -1195,6 +1486,8 @@ spx_say_bubble_detail::layout_engine::TextViewportFitter::solve(
 		result.label.autowrap_mode = TextServer::AUTOWRAP_ARBITRARY;
 		result.label.minimum_size = compact_size(arbitrary_measurer, target_width, partial_measurement);
 		result.truncated = partial_measurement.fitting_line_count < partial_measurement.total_line_count;
+		result.complete = !result.truncated && partial_measurement.full_text_height <= available_height + CMP_EPSILON &&
+				partial_measurement.max_line_width <= target_width + CMP_EPSILON;
 		if (result.truncated)
 		{
 			result.label.max_lines_visible = partial_measurement.fitting_line_count;
